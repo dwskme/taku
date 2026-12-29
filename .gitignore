@@ -1,0 +1,19 @@
+# Local config & state
+taku.toml
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+
+# Dependencies & build outputs
+node_modules/
+web/node_modules/
+web/dist/
+target/
+spikes/**/build/
+
+# OS / editor noise
+.DS_Store
+*.log

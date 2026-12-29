@@ -1,0 +1,36 @@
+# Copy to taku.toml (gitignored) and adjust paths for your machine.
+
+[studio]
+name = "Taku"
+host = "127.0.0.1"
+port = 4177
+vault_path = "~/StudioVault"
+index_db_path = "~/StudioVault/.taku/index.db"
+
+[brand]
+# Dynamic SSoT for samirkc.dev exports (never duplicated here)
+brand_kit_path = "/Users/dwskme/Development/web/samirkc.dev/src/data/brand-kit.json"
+site_root = "/Users/dwskme/Development/web/samirkc.dev"
+
+[radar]
+# Shallow scan only: README, manifest, recent git log, latest tag
+dev_roots = ["~/Development/apps", "~/Development/ai", "~/Development/web"]
+ignore_dirs = ["node_modules", "target", ".git", "dist"]
+
+[adapters]
+kiroku_enabled = true
+kiroku_db_path = "~/.kiroku/library.db"
+apple_reminders_enabled = true
+kept_enabled = false
+kept_url = "http://127.0.0.1:8000"
+
+[tools]
+# Optional 2026 lightweight OSS CLIs (~0 MB idle)
+qmd = "qmd"
+takumi = "takumi"
+typst = "typst"
+d2 = "d2"
+freeze = "freeze"
+vhs = "vhs"
+ffmpeg = "ffmpeg"
+dagu = "dagu"

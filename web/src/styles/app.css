@@ -1,0 +1,86 @@
+@import "tailwindcss";
+@import "@fontsource-variable/newsreader";
+@import "@fontsource-variable/geist";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+@theme {
+  --font-serif: "Newsreader Variable", Georgia, serif;
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --bg: #f7f5f0;
+  --surface: #fbfaf7;
+  --surface-raised: #f0ede5;
+  --ink: #1a1917;
+  --muted: #64615b;
+  --rule: #e4dfd6;
+  --accent: #b85334;
+  --accent-soft: #f3e4de;
+  color-scheme: light;
+}
+
+[data-theme="obsidian"] {
+  --bg: #121110;
+  --surface: #1a1917;
+  --surface-raised: #242220;
+  --ink: #f0ede6;
+  --muted: #9a958d;
+  --rule: #2c2926;
+  --accent: #d46a49;
+  --accent-soft: #2e1d17;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-code {
+  font-family: var(--font-mono);
+}
+
+.hairline {
+  border-color: var(--rule);
+}
+
+/* CodeMirror 6 editorial styling */
+.cm-editor {
+  height: 100%;
+  background: transparent !important;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.cm-editor.cm-focused {
+  outline: none;
+}
+
+.cm-editor .cm-gutters {
+  background: transparent;
+  border-right: 1px solid var(--rule);
+  color: var(--muted);
+}
+
+.cm-editor .cm-activeLine,
+.cm-editor .cm-activeLineGutter {
+  background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
+}

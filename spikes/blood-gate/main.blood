@@ -1,0 +1,55 @@
+namespace blood_gate
+
+@derive(std.Json, Eq, Show)
+pub struct Health {
+    pub ok: bool
+    pub engine: str
+}
+
+@derive(http.Api)
+pub service StudioHealth {
+    @http.get(path: "/api/health")
+    fn health() -> Health
+}
+
+pub fn lint_linkedin_len(chars: u64) -> bool {
+    chars <= 210
+}
+
+pub fn main() -> u8 {
+    0
+}
+
+test "gate 1: http JSON health model serializes" {
+    let h = Health { ok: true, engine: "blood" }
+    let encoded = std.json.encode(h)
+    assert encoded.contains("\"engine\":\"blood\"")
+    assert encoded.contains("\"ok\":true")
+}
+
+test "gate 2: bsqlite FTS5 insert and MATCH on file db" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("taku-gate2-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let db_path = std.path.join(dir.path(), "index.db")
+        let db = bsqlite.Database.open_rw(db_path)?
+        defer bsqlite.Database.close(move db)
+        db.exec("CREATE TABLE docs (id INTEGER PRIMARY KEY, title TEXT, body TEXT);")?
+        db.exec("CREATE VIRTUAL TABLE docs_fts USING fts5(title, body);")?
+        db.exec("INSERT INTO docs_fts (title, body) VALUES ('Taku Studio', 'local-first obsidian markdown studio');")?
+        let rows = db.query_params("SELECT title FROM docs_fts WHERE docs_fts MATCH 'obsidian';", [])?
+        assert rows.len() == 1
+    }
+}
+
+test "gate 3: mcp dual-era version and JSON-RPC framing available" {
+    let modern = mcp.Version.latest()
+    let handshake = mcp.Version.latest_handshake()
+    assert modern.era() == mcp.Version.Era.Modern
+    assert handshake.era() == mcp.Version.Era.Handshake
+}
+
+test "gate 4: pure function ready for wasm" {
+    assert lint_linkedin_len(120)
+    assert !lint_linkedin_len(250)
+}
