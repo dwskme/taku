@@ -115,6 +115,77 @@ export interface DailyBrief {
   pending_approvals: number;
 }
 
+export interface ToolStatus {
+  name: string;
+  category: string;
+  installed: boolean;
+  path: string;
+}
+
+export interface DecisionRecord {
+  slug: string;
+  title: string;
+  date: string;
+  status: string;
+  project: string;
+  chosen: string;
+  body: string;
+  path: string;
+}
+
+export interface DecisionInput {
+  slug?: string;
+  title: string;
+  project: string;
+  chosen: string;
+  status?: string;
+  body: string;
+}
+
+export interface MediaAsset {
+  project: string;
+  filename: string;
+  kind: string;
+  path: string;
+}
+
+export type VisualTool = "d2" | "typst" | "freeze" | "takumi";
+
+export interface VisualRenderInput {
+  tool: VisualTool;
+  project: string;
+  name: string;
+  source: string;
+}
+
+export interface VisualRenderResult {
+  status: string;
+  source_path: string;
+  output_path: string;
+  note: string;
+}
+
+export interface StoryboardInput {
+  project: string;
+  title: string;
+  hook: string;
+  demo_steps: string[];
+}
+
+export interface StoryboardResult {
+  storyboard_path: string;
+  tape_path: string;
+}
+
+export interface JobRun {
+  id: string | number;
+  job_name: string;
+  status: string;
+  log_tail: string;
+  started_at: string;
+  finished_at: string;
+}
+
 export type ApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; offline: true }
@@ -271,6 +342,78 @@ export function fetchDaily(fetcher?: Fetcher): Promise<ApiResult<DailyBrief>> {
 
 export function fetchKiroku(fetcher?: Fetcher): Promise<ApiResult<KirokuResponse>> {
   return requestJson<KirokuResponse>("/kiroku", { method: "GET" }, fetcher);
+}
+
+export function fetchToolsStatus(fetcher?: Fetcher): Promise<ApiResult<ToolStatus[]>> {
+  return requestJson<ToolStatus[]>("/tools/status", { method: "GET" }, fetcher);
+}
+
+export function fetchDecisions(fetcher?: Fetcher): Promise<ApiResult<DecisionRecord[]>> {
+  return requestJson<DecisionRecord[]>("/decisions", { method: "GET" }, fetcher);
+}
+
+export function createDecision(
+  input: DecisionInput,
+  fetcher?: Fetcher,
+): Promise<ApiResult<DecisionRecord>> {
+  return requestJson<DecisionRecord>(
+    "/decisions",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: input.slug ?? slugifyTitle(input.title),
+        title: input.title,
+        project: input.project,
+        chosen: input.chosen,
+        status: input.status ?? "accepted",
+        body: input.body,
+      }),
+    },
+    fetcher,
+  );
+}
+
+export function fetchMedia(fetcher?: Fetcher): Promise<ApiResult<MediaAsset[]>> {
+  return requestJson<MediaAsset[]>("/media", { method: "GET" }, fetcher);
+}
+
+export function renderVisual(
+  input: VisualRenderInput,
+  fetcher?: Fetcher,
+): Promise<ApiResult<VisualRenderResult>> {
+  return requestJson<VisualRenderResult>(
+    "/visual/render",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function createStoryboard(
+  input: StoryboardInput,
+  fetcher?: Fetcher,
+): Promise<ApiResult<StoryboardResult>> {
+  return requestJson<StoryboardResult>(
+    "/media/storyboard",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function fetchJobs(fetcher?: Fetcher): Promise<ApiResult<JobRun[]>> {
+  return requestJson<JobRun[]>("/jobs", { method: "GET" }, fetcher);
+}
+
+export function triggerHook(name: string, fetcher?: Fetcher): Promise<ApiResult<JobRun>> {
+  return requestJson<JobRun>(`/hooks/${encodeURIComponent(name)}`, { method: "POST" }, fetcher);
 }
 
 export function repoDisplayName(repo: RadarRepo): string {

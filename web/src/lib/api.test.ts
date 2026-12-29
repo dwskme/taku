@@ -3,19 +3,27 @@ import {
   approveItem,
   buildProjectDraft,
   contentRecordToMarkdown,
+  createDecision,
+  createStoryboard,
   fetchApprovals,
   fetchContent,
   fetchDaily,
+  fetchDecisions,
   fetchHealth,
+  fetchJobs,
   fetchKiroku,
+  fetchMedia,
   fetchProjects,
+  fetchToolsStatus,
   formatCopyBundle,
   queuePublishSite,
   rejectItem,
+  renderVisual,
   saveContent,
   scanRadar,
   searchVault,
   slugifyTitle,
+  triggerHook,
 } from "./api";
 import { parseFrontmatter } from "./preview";
 
@@ -234,5 +242,94 @@ describe("taku api client", () => {
       body: "Body",
     });
     expect(parseFrontmatter(rebuilt).errors).toEqual([]);
+  });
+
+  test("Wave 2 labs and webhook endpoints parse cleanly", async () => {
+    const tools = await fetchToolsStatus(async (url) => {
+      expect(url).toBe("/api/tools/status");
+      return jsonResponse([{ name: "d2", category: "visual", installed: true, path: "/opt/d2" }]);
+    });
+    expect(tools.ok).toBe(true);
+
+    const decs = await fetchDecisions(async (url) => {
+      expect(url).toBe("/api/decisions");
+      return jsonResponse([]);
+    });
+    expect(decs).toEqual({ ok: true, data: [] });
+
+    const createdDec = await createDecision(
+      { title: "Use D2", project: "taku", chosen: "d2", body: "Zero Chromium." },
+      async (url, init) => {
+        expect(url).toBe("/api/decisions");
+        expect(init?.method).toBe("POST");
+        return jsonResponse({
+          slug: "use-d2",
+          title: "Use D2",
+          date: "2026-12-30",
+          status: "accepted",
+          project: "taku",
+          chosen: "d2",
+          body: "Zero Chromium.",
+          path: "decisions/use-d2.md",
+        });
+      },
+    );
+    expect(createdDec.ok).toBe(true);
+
+    const rendered = await renderVisual(
+      { tool: "d2", project: "taku", name: "arch", source: "a -> b" },
+      async (url, init) => {
+        expect(url).toBe("/api/visual/render");
+        expect(init?.method).toBe("POST");
+        return jsonResponse({
+          status: "saved_source_only",
+          source_path: "media/taku/arch.d2",
+          output_path: "",
+          note: "d2 not installed",
+        });
+      },
+    );
+    expect(rendered.ok).toBe(true);
+
+    const media = await fetchMedia(async (url) => {
+      expect(url).toBe("/api/media");
+      return jsonResponse([
+        { project: "taku", filename: "arch.d2", kind: "diagram", path: "media/taku/arch.d2" },
+      ]);
+    });
+    expect(media.ok).toBe(true);
+
+    const story = await createStoryboard(
+      { project: "taku", title: "Demo", hook: "Fast local studio", demo_steps: ["Scan", "Draft"] },
+      async (url, init) => {
+        expect(url).toBe("/api/media/storyboard");
+        expect(init?.method).toBe("POST");
+        return jsonResponse({
+          storyboard_path: "media/taku/storyboard.md",
+          tape_path: "media/taku/demo.tape",
+        });
+      },
+    );
+    expect(story.ok).toBe(true);
+
+    const job = await triggerHook("demo-render", async (url, init) => {
+      expect(url).toBe("/api/hooks/demo-render");
+      expect(init?.method).toBe("POST");
+      return jsonResponse({
+        id: 1,
+        job_name: "demo-render",
+        status: "triggered",
+        log_tail: "ok",
+        started_at: "2026-12-30T00:00:00Z",
+        finished_at: "",
+      });
+    });
+    expect(job.ok).toBe(true);
+
+    const jobs = await fetchJobs(async (url) => {
+      expect(url).toBe("/api/jobs");
+      return jsonResponse([]);
+    });
+    expect(jobs).toEqual({ ok: true, data: [] });
   });
 });

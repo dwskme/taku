@@ -1,5 +1,6 @@
 import { render } from "@solidjs/web";
 import { createEffect, createSignal, onCleanup } from "solid-js";
+import { MediaPage, VisualPage } from "./components/LabsPages";
 import { MarkdownEditor } from "./components/MarkdownEditor";
 import { Shell } from "./components/Shell";
 import {
@@ -941,32 +942,6 @@ function LibraryPage() {
   );
 }
 
-function SimpleModulePage(props: {
-  code: string;
-  title: string;
-  subtitle: string;
-  items: string[];
-}) {
-  return (
-    <div class="space-y-8">
-      <header class="border-b hairline pb-6">
-        <p class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
-          {props.code}
-        </p>
-        <h1 class="font-editorial mt-2 text-3xl font-normal">{props.title}</h1>
-        <p class="mt-2 text-sm" style={{ color: "var(--muted)" }}>
-          {props.subtitle}
-        </p>
-      </header>
-      <ul class="divide-y hairline border-t border-b hairline text-sm">
-        {props.items.map((item) => (
-          <li class="py-3">{item}</li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 function App() {
   const view = () => {
     switch (pathname()) {
@@ -977,33 +952,9 @@ function App() {
       case "/library":
         return <LibraryPage />;
       case "/visual":
-        return (
-          <SimpleModulePage
-            code="05 · Visual Lab"
-            title="Editorial graphics, diagrams & design decisions."
-            subtitle="Powered by lightweight native CLIs — zero Chromium overhead."
-            items={[
-              "Takumi — Rust HTML/CSS → PNG/WebP/SVG cards",
-              "Typst — multi-page LinkedIn PDF/PNG carousels",
-              "D2 --sketch — hand-drawn architecture SVGs",
-              "Charmbracelet Freeze — syntax-highlighted code snippets",
-            ]}
-          />
-        );
+        return <VisualPage />;
       case "/media":
-        return (
-          <SimpleModulePage
-            code="07 · Offline Media Lab"
-            title="Repeatable 45–60s product showcase videos."
-            subtitle="100% offline Apple Silicon pipeline (~0 MB idle RAM)."
-            items={[
-              "Capture: Cap (GUI demos) + Charmbracelet VHS (.tape CLI demos)",
-              "Voiceover: Kokoro-82M (fast narration) / chatterbox-mlx (voice clone)",
-              "Captions & QC: Parakeet-MLX (<500ms STT)",
-              "Assembly: FFmpeg + Dagu YAML workflow runner",
-            ]}
-          />
-        );
+        return <MediaPage />;
       default:
         return <DeskPage />;
     }

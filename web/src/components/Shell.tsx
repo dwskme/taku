@@ -47,7 +47,7 @@ export function Shell(props: { children: JSX.Element }) {
         <div class="mb-9">
           <div class="font-editorial text-2xl font-medium tracking-tight">Taku</div>
           <div class="font-code text-[11px] tracking-wide" style={{ color: "var(--muted)" }}>
-            卓 · personal studio
+            卓 · v0.5.0-beta
           </div>
         </div>
 
