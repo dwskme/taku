@@ -1,4 +1,6 @@
 import type { JSX } from "@solidjs/web";
+import { createEffect, createSignal, onCleanup } from "solid-js";
+import { type HealthData, fetchHealth } from "../lib/api";
 import { navigate, pathname } from "../lib/router";
 import { theme, toggleTheme } from "../lib/theme";
 import { Icon, type IconName } from "./Icon";
@@ -13,6 +15,29 @@ const NAV_ITEMS: ReadonlyArray<{ to: string; label: string; icon: IconName }> = 
 ];
 
 export function Shell(props: { children: JSX.Element }) {
+  const [health, setHealth] = createSignal<HealthData | null>(null);
+
+  createEffect(
+    () => true,
+    () => {
+      let active = true;
+      void fetchHealth().then((res) => {
+        if (active && res.ok) {
+          setHealth(res.data);
+        }
+      });
+      onCleanup(() => {
+        active = false;
+      });
+    },
+  );
+
+  const pendingApprovals = () => health()?.pending_approvals ?? 0;
+  const statusLabel = () => {
+    const h = health();
+    return h ? `online: ${h.engine}` : "offline: local preview";
+  };
+
   return (
     <div class="flex min-h-screen w-full" style={{ background: "var(--bg)", color: "var(--ink)" }}>
       <aside
@@ -58,7 +83,7 @@ export function Shell(props: { children: JSX.Element }) {
             <span style={{ color: "var(--accent)" }}>
               <Icon name="shield" size={13} />
             </span>
-            <span>0 pending approvals</span>
+            <span>{pendingApprovals()} pending approvals</span>
           </div>
           <button
             type="button"
@@ -80,8 +105,16 @@ export function Shell(props: { children: JSX.Element }) {
           <span class="font-code text-xs" style={{ color: "var(--muted)" }}>
             vault: ~/StudioVault · local-first
           </span>
-          <span class="font-code text-xs" style={{ color: "var(--muted)" }}>
-            Solid 2.0 · Swiss Editorial
+          <span
+            class="inline-flex items-center gap-2 font-code text-xs"
+            style={{ color: health() ? "var(--ink)" : "var(--muted)" }}
+          >
+            <span
+              class="h-1.5 w-1.5 rounded-full"
+              style={{ background: health() ? "var(--accent)" : "var(--muted)" }}
+              aria-hidden="true"
+            />
+            <span>{statusLabel()}</span>
           </span>
         </header>
         <main class="mx-auto w-full max-w-5xl flex-1 px-8 py-10">{props.children}</main>

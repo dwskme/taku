@@ -1,9 +1,19 @@
 import { render } from "@solidjs/web";
-import { createSignal } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { MarkdownEditor } from "./components/MarkdownEditor";
 import { Shell } from "./components/Shell";
+import {
+  type RadarRepo,
+  type SearchHit,
+  buildProjectDraft,
+  fetchProjects,
+  repoDisplayName,
+  repoLatestCommit,
+  scanRadar,
+  searchVault,
+} from "./lib/api";
 import { lintLinkedIn, parseFrontmatter, splitXThread } from "./lib/preview";
-import { pathname } from "./lib/router";
+import { navigate, pathname } from "./lib/router";
 import "./styles/app.css";
 
 const SAMPLE_DRAFT = `---
@@ -20,6 +30,45 @@ Taku keeps every draft, project card, and daily note as plain Markdown + YAML in
 Honest limit: you still approve every publish by hand. Zero ban risk, zero surprise posts.
 
 How do you keep your drafts portable across tools?`;
+
+const [studioDraft, setStudioDraft] = createSignal(SAMPLE_DRAFT);
+
+const STARTER_REPOS: RadarRepo[] = [
+  {
+    slug: "kiroku",
+    name: "Kiroku",
+    tech: ["TypeScript", "SQLite", "MCP"],
+    latest_commit: "local-first media tracker",
+    summary: "Local-first media tracker + MCP",
+  },
+  {
+    slug: "kept",
+    name: "Kept",
+    tech: ["Python", "Ollama", "MLX"],
+    latest_commit: "offline archive",
+    summary: "Offline Ollama + MLX Whisper archive",
+  },
+  {
+    slug: "lumenfilm",
+    name: "LumenFilm",
+    tech: ["Swift", "Metal"],
+    latest_commit: "color science pipeline",
+    summary: "Physically based film looks",
+  },
+  {
+    slug: "taku",
+    name: "Taku",
+    tech: ["Solid 2.0", "Blood", "SQLite"],
+    latest_tag: "v0.2.0",
+    latest_commit: "Phase 2 Blood HTTP API + FTS5 index",
+    summary: "Solid 2.0 + Markdown + MCP studio engine",
+  },
+];
+
+function openStudioWithRepo(repo: RadarRepo): void {
+  setStudioDraft(buildProjectDraft(repo));
+  navigate("/studio");
+}
 
 function DeskPage() {
   return (
@@ -80,47 +129,144 @@ function DeskPage() {
 }
 
 function RadarPage() {
-  const repos = [
-    { name: "Kiroku", area: "Browser Extension", note: "Local-first media tracker + MCP" },
-    { name: "Kept", area: "Knowledge Library", note: "Offline Ollama + MLX Whisper archive" },
-    { name: "LumenFilm", area: "iOS / Color Science", note: "Physically based film looks" },
-    { name: "Taku", area: "Studio Engine", note: "Solid 2.0 + Markdown + MCP" },
-  ];
+  const [repos, setRepos] = createSignal<RadarRepo[]>(STARTER_REPOS);
+  const [scanning, setScanning] = createSignal(false);
+  const [statusLine, setStatusLine] = createSignal(
+    "Starter list · click Scan Repositories to index local dev roots.",
+  );
+
+  createEffect(
+    () => true,
+    () => {
+      let active = true;
+      void fetchProjects().then((res) => {
+        if (!active) return;
+        if (res.ok && res.data.length > 0) {
+          setRepos(
+            res.data.map((p) => ({
+              slug: p.slug,
+              name: p.title || p.slug,
+              summary: p.summary,
+              tech: [],
+              latest_commit: p.updated ? `updated ${p.updated}` : "",
+              repo_path: p.repo_path,
+            })),
+          );
+          setStatusLine(`Online · ${res.data.length} indexed projects from vault.`);
+        } else if (!res.ok && res.offline) {
+          setStatusLine("Offline · showing starter list (backend not running on 127.0.0.1:4177).");
+        }
+      });
+      onCleanup(() => {
+        active = false;
+      });
+    },
+  );
+
+  const handleScan = async () => {
+    if (scanning()) return;
+    setScanning(true);
+    setStatusLine("Scanning configured dev roots…");
+    const res = await scanRadar();
+    setScanning(false);
+
+    if (res.ok) {
+      if (res.data.repos.length > 0) {
+        setRepos(res.data.repos);
+        setStatusLine(`Online · scanned ${res.data.scanned} repositories.`);
+      } else {
+        setRepos(STARTER_REPOS);
+        setStatusLine("Online · 0 repositories found in dev roots; showing starter list.");
+      }
+      return;
+    }
+
+    if (res.offline) {
+      setStatusLine(
+        "Offline · showing starter list (start taku-backend on 127.0.0.1:4177 to scan).",
+      );
+      return;
+    }
+
+    setStatusLine(`Scan failed (${res.status}): ${res.error}`);
+  };
+
   return (
     <div class="space-y-8">
-      <header class="border-b hairline pb-6">
-        <p class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
-          02 · Project Radar
-        </p>
-        <h1 class="font-editorial mt-2 text-3xl font-normal">Shallow repository overview.</h1>
-        <p class="mt-2 text-sm" style={{ color: "var(--muted)" }}>
-          Reads only README, manifest, recent commits, and tags — never full source trees.
-        </p>
+      <header class="flex flex-wrap items-end justify-between gap-4 border-b hairline pb-6">
+        <div>
+          <p class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
+            02 · Project Radar
+          </p>
+          <h1 class="font-editorial mt-2 text-3xl font-normal">Shallow repository overview.</h1>
+          <p class="mt-2 text-sm" style={{ color: "var(--muted)" }}>
+            Reads only README, manifest, recent commits, and tags — never full source trees.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={scanning()}
+          onClick={() => void handleScan()}
+          class="rounded-sm border hairline px-3.5 py-2 font-code text-xs transition-colors cursor-pointer disabled:opacity-50"
+          style={{ background: "var(--surface)", color: "var(--ink)" }}
+        >
+          {scanning() ? "Scanning…" : "Scan Repositories"}
+        </button>
       </header>
+
+      <p class="font-code text-xs" style={{ color: "var(--muted)" }}>
+        {statusLine()}
+      </p>
+
       <div class="divide-y hairline border-t border-b hairline">
-        {repos.map((repo) => (
-          <div class="flex flex-col gap-1 py-4 sm:flex-row sm:items-baseline sm:justify-between">
-            <div>
-              <span class="font-editorial text-xl">{repo.name}</span>
-              <span class="ml-3 font-code text-xs" style={{ color: "var(--muted)" }}>
-                {repo.area}
-              </span>
+        {repos().map((repo) => {
+          const commit = repoLatestCommit(repo);
+          return (
+            <div class="flex flex-col gap-3 py-5 sm:flex-row sm:items-start sm:justify-between">
+              <div class="space-y-1.5 min-w-0">
+                <div class="flex flex-wrap items-baseline gap-2.5">
+                  <span class="font-editorial text-xl">{repoDisplayName(repo)}</span>
+                  {repo.tech.map((tag) => (
+                    <span
+                      class="rounded-sm border hairline px-1.5 py-0.5 font-code text-[11px]"
+                      style={{ color: "var(--muted)", background: "var(--surface)" }}
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+                {(repo.latest_tag || commit) && (
+                  <p class="font-code text-xs" style={{ color: "var(--muted)" }}>
+                    {repo.latest_tag ? `${repo.latest_tag}${commit ? " · " : ""}` : ""}
+                    {commit}
+                  </p>
+                )}
+                {repo.summary && (
+                  <p class="text-sm leading-relaxed" style={{ color: "var(--muted)" }}>
+                    {repo.summary}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => openStudioWithRepo(repo)}
+                class="shrink-0 self-start rounded-sm border hairline px-3 py-1.5 font-code text-xs transition-colors cursor-pointer"
+                style={{ background: "var(--surface)", color: "var(--ink)" }}
+              >
+                Draft Post →
+              </button>
             </div>
-            <span class="text-sm" style={{ color: "var(--muted)" }}>
-              {repo.note}
-            </span>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
 }
 
 function StudioPage() {
-  const [raw, setRaw] = createSignal(SAMPLE_DRAFT);
   const [platform, setPlatform] = createSignal<"linkedin" | "x" | "reddit">("linkedin");
 
-  const parsed = () => parseFrontmatter(raw());
+  const parsed = () => parseFrontmatter(studioDraft());
   const liLint = () => lintLinkedIn(parsed().body);
   const xThread = () => splitXThread(parsed().body);
 
@@ -167,7 +313,7 @@ function StudioPage() {
             <span>project: {String(parsed().frontmatter.project ?? "—")}</span>
           </div>
           <div class="flex-1">
-            <MarkdownEditor value={raw()} onChange={setRaw} />
+            <MarkdownEditor value={studioDraft()} onChange={setStudioDraft} />
           </div>
         </div>
 
@@ -238,6 +384,132 @@ function StudioPage() {
   );
 }
 
+function LibraryPage() {
+  const [query, setQuery] = createSignal("");
+  const [hits, setHits] = createSignal<SearchHit[]>([]);
+  const [searching, setSearching] = createSignal(false);
+  const [statusLine, setStatusLine] = createSignal("");
+
+  const handleSearch = async (e: Event) => {
+    e.preventDefault();
+    const q = query().trim();
+    if (!q) {
+      setHits([]);
+      setStatusLine("");
+      return;
+    }
+    setSearching(true);
+    setStatusLine("Searching vault FTS5 index…");
+    const res = await searchVault(q);
+    setSearching(false);
+
+    if (res.ok) {
+      setHits(res.data.hits);
+      setStatusLine(
+        `${res.data.hits.length} result${res.data.hits.length === 1 ? "" : "s"} for “${res.data.query}”.`,
+      );
+      return;
+    }
+
+    setHits([]);
+    if (res.offline) {
+      setStatusLine("Offline · start taku-backend on 127.0.0.1:4177 for live FTS5 search.");
+      return;
+    }
+    setStatusLine(`Search error (${res.status}): ${res.error}`);
+  };
+
+  return (
+    <div class="space-y-8">
+      <header class="border-b hairline pb-6">
+        <p class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
+          04 · Knowledge Library
+        </p>
+        <h1 class="font-editorial mt-2 text-3xl font-normal">
+          Lightweight link &amp; reference archive.
+        </h1>
+        <p class="mt-2 text-sm" style={{ color: "var(--muted)" }}>
+          Stored as Markdown notes in ~/StudioVault/library/ and indexed via SQLite FTS5 + qmd.
+        </p>
+      </header>
+
+      <section class="space-y-4">
+        <form onSubmit={(e) => void handleSearch(e)} class="flex gap-2">
+          <input
+            type="search"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            placeholder="Search vault notes (FTS5)…"
+            aria-label="Search vault notes"
+            class="flex-1 rounded-sm border hairline px-3 py-2 font-code text-xs focus:outline-none"
+            style={{ background: "var(--surface)", color: "var(--ink)" }}
+          />
+          <button
+            type="submit"
+            disabled={searching()}
+            class="rounded-sm border hairline px-3.5 py-2 font-code text-xs cursor-pointer disabled:opacity-50"
+            style={{ background: "var(--surface)", color: "var(--ink)" }}
+          >
+            {searching() ? "Searching…" : "Search"}
+          </button>
+          {query() && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setHits([]);
+                setStatusLine("");
+              }}
+              class="rounded-sm border hairline px-2.5 py-2 font-code text-xs cursor-pointer"
+              style={{ color: "var(--muted)" }}
+            >
+              Clear
+            </button>
+          )}
+        </form>
+
+        {statusLine() && (
+          <p class="font-code text-xs" style={{ color: "var(--muted)" }}>
+            {statusLine()}
+          </p>
+        )}
+
+        {hits().length > 0 && (
+          <ul class="divide-y hairline border-t border-b hairline">
+            {hits().map((hit) => (
+              <li class="space-y-1 py-4">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                  <span class="font-editorial text-lg">{hit.title || hit.path}</span>
+                  <span class="font-code text-[11px]" style={{ color: "var(--muted)" }}>
+                    {hit.kind} · {hit.path}
+                    {hit.status ? ` · ${hit.status}` : ""}
+                  </span>
+                </div>
+                {hit.snippet && (
+                  <p class="text-sm leading-relaxed" style={{ color: "var(--muted)" }}>
+                    {hit.snippet}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section class="space-y-3">
+        <h2 class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
+          Archive Notes
+        </h2>
+        <ul class="divide-y hairline border-t border-b hairline text-sm">
+          <li class="py-3">Preserve original URLs and track dead links</li>
+          <li class="py-3">Optional read-only bridge to Kept for saved social posts</li>
+          <li class="py-3">Zero bulk video downloads</li>
+        </ul>
+      </section>
+    </div>
+  );
+}
+
 function SimpleModulePage(props: {
   code: string;
   title: string;
@@ -272,18 +544,7 @@ function App() {
       case "/studio":
         return <StudioPage />;
       case "/library":
-        return (
-          <SimpleModulePage
-            code="04 · Knowledge Library"
-            title="Lightweight link & reference archive."
-            subtitle="Stored as Markdown notes in ~/StudioVault/library/ and indexed via SQLite FTS5 + qmd."
-            items={[
-              "Preserve original URLs and track dead links",
-              "Optional read-only bridge to Kept for saved social posts",
-              "Zero bulk video downloads",
-            ]}
-          />
-        );
+        return <LibraryPage />;
       case "/visual":
         return (
           <SimpleModulePage
