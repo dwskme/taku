@@ -4,6 +4,7 @@ pub struct TakuConfig {
     pub vault_path: str
     pub db_path: str
     pub cors_origin: str = "http://localhost:5173"
+    pub dev_roots: Vec<str> = []
 }
 
 @derive(http.Api)
@@ -17,6 +18,12 @@ pub service TakuApi {
     @http.put(path: "/api/projects/{slug}")
     @http.body(draft)
     fn upsert_project(slug: str, draft: ProjectUpsert) -> ProjectRecord fails { std.sys.IoError, std.Malformed }
+
+    @http.get(path: "/api/radar")
+    fn list_radar() -> Vec<ProjectRecord> fails { std.sys.IoError }
+
+    @http.post(path: "/api/radar/scan")
+    fn scan_radar() -> RadarScanResult fails { std.sys.IoError }
 
     @http.get(path: "/api/search")
     @http.query_params(q)
@@ -52,7 +59,7 @@ pub fn open_ready_db(db_path: str) -> bsqlite.Database needs { std.sys.Fs } fail
     db
 }
 
-pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs } {
+pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs, std.sys.Process } {
     fn health() -> Health fails { std.sys.IoError } {
         let db = open_ready_db(config.db_path)?
         defer bsqlite.Database.close(move db)
@@ -83,6 +90,8 @@ pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs } {
             summary: draft.summary.clone()
             repo_path: draft.repo_path.clone()
             repo_url: draft.repo_url.clone()
+            tech: draft.tech.clone()
+            latest_tag: draft.latest_tag.clone()
             body: draft.body.clone()
         }
         let _ = write_project(config.vault_path, record)?
@@ -96,6 +105,37 @@ pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs } {
         record
     }
 
+    fn list_radar() -> Vec<ProjectRecord> fails { std.sys.IoError } {
+        taku_backend.list_projects(config.vault_path)?
+    }
+
+    fn scan_radar() -> RadarScanResult fails { std.sys.IoError } {
+        let repos = scan_dev_roots(config.dev_roots)?
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        for i in 0..repos.len() {
+            let proj = radar_repo_to_project(repos[i])
+            let wrote = try {
+                let _ = write_project(config.vault_path, proj)?
+                true
+            } catch {
+                std.Malformed { .. } => false,
+                _ => ?,
+            }
+            if wrote {
+                try {
+                    upsert_record(mut db, project_to_vault_record(proj))?
+                } catch {
+                    e => fail db_err(e),
+                }
+            }
+        }
+        RadarScanResult {
+            scanned: repos.len()
+            repos: repos
+        }
+    }
+
     fn search(q: Option<str>) -> SearchResponse fails { std.sys.IoError } {
         let query = match q {
             .Some(v) => v.clone()
@@ -106,6 +146,7 @@ pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs } {
         let hits = try {
             search_records(mut db, query, 20)?
         } catch {
+            bsqlite.Error.Sql { .. } | bsqlite.Error.Usage | bsqlite.Error.Unsupported => [],
             e => fail db_err(e),
         }
         SearchResponse {

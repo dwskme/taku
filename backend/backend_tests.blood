@@ -157,3 +157,72 @@ test "validate_slug rejects path traversal and empty slugs" {
     assert bad_slash
     assert good
 }
+
+test "radar scan indexes shallow repo metadata and invalid FTS5 queries return empty hits" {
+    provide { std.sys.Host } {
+        let vault_dir = std.r#test.TempDir.with_prefix("taku-radar-vault-")?
+        defer std.r#test.TempDir.close(move vault_dir)?
+        let dev_dir = std.r#test.TempDir.with_prefix("taku-radar-dev-")?
+        defer std.r#test.TempDir.close(move dev_dir)?
+
+        let repo_a = std.path.join(dev_dir.path(), "kiroku-web")
+        std.sys.Fs.make_dir_all(repo_a)?
+        std.sys.write_text(
+            std.path.join(repo_a, "README.md"),
+            "# Kiroku Web\n\nMinimal offline media shelf built with Solid 2.0.\n\n## Usage\nRun bun dev.\n",
+        )?
+        std.sys.write_text(
+            std.path.join(repo_a, "package.json"),
+            "{\"name\":\"kiroku-web\"}\n",
+        )?
+
+        let repo_b = std.path.join(dev_dir.path(), "blood-engine")
+        std.sys.Fs.make_dir_all(repo_b)?
+        std.sys.write_text(
+            std.path.join(repo_b, "README.md"),
+            "# Blood Engine\n\nCapability-gated SQLite FTS5 studio engine.\n",
+        )?
+        std.sys.write_text(
+            std.path.join(repo_b, "package.blood"),
+            "Package { name: \"blood_engine\" }\n",
+        )?
+
+        // Ignored folder should not be scanned
+        let ignored = std.path.join(dev_dir.path(), "node_modules")
+        std.sys.Fs.make_dir_all(ignored)?
+        std.sys.write_text(std.path.join(ignored, "package.json"), "{}\n")?
+
+        let vault_path = vault_dir.path().clone()
+        let db_path = std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+        let cfg = TakuConfig {
+            vault_path: vault_path.clone()
+            db_path: db_path
+            dev_roots: [dev_dir.path().clone()]
+        }
+
+        provide { TakuApi.Live(cfg), TakuCorsApp(cfg.cors_origin), http.Call.Loopback } {
+            let api = TakuApi.Http.Client { base: "http://127.0.0.1:4177" }
+
+            let result = api.scan_radar()?
+            assert result.scanned == 2
+            assert result.repos.len() == 2
+
+            // Verify vault markdown cards were written
+            assert std.sys.Fs.exists(std.path.join(std.path.join(vault_path, "projects"), "kiroku-web.md"))?
+            assert std.sys.Fs.exists(std.path.join(std.path.join(vault_path, "projects"), "blood-engine.md"))?
+
+            // Verify GET /api/radar returns indexed project records
+            let listed = api.list_radar()?
+            assert listed.len() == 2
+
+            // Verify FTS5 search finds scanned repo metadata
+            let found = api.search(.Some("shelf"))?
+            assert found.hits.len() == 1
+            assert found.hits[0].title == "Kiroku Web"
+
+            // Verify invalid FTS5 query syntax returns 200 with empty hits instead of 500
+            let bad_q = api.search(.Some("foo AND (\"unclosed"))?
+            assert bad_q.hits.is_empty()
+        }
+    }
+}

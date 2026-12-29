@@ -1,14 +1,35 @@
 namespace taku_backend
 
+priv fn parse_dev_roots(raw: str) -> Vec<str> {
+    let parts = raw.split(":")
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        let item = parts[i].trim()
+        if !item.is_empty() {
+            out.push(item)
+        }
+    }
+    out
+}
+
 priv fn resolve_config() -> TakuConfig needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? "."
     let vault_path = std.sys.Env.var("TAKU_VAULT_PATH") ?? std.path.join(home, "StudioVault")
     let db_path = std.sys.Env.var("TAKU_DB_PATH") ?? std.path.join(std.path.join(vault_path, ".taku"), "index.db")
     let cors_origin = std.sys.Env.var("TAKU_CORS_ORIGIN") ?? "http://localhost:5173"
+    let dev_roots: Vec<str> = match std.sys.Env.var("TAKU_DEV_ROOTS") {
+        .Some(raw) => parse_dev_roots(raw)
+        .None => [
+            std.path.join(home, "Development/apps"),
+            std.path.join(home, "Development/ai"),
+            std.path.join(home, "Development/web"),
+        ]
+    }
     TakuConfig {
         vault_path: vault_path
         db_path: db_path
         cors_origin: cors_origin
+        dev_roots: dev_roots
     }
 }
 

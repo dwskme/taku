@@ -17,6 +17,8 @@ pub struct ProjectRecord {
     pub summary: str = ""
     pub repo_path: str = ""
     pub repo_url: str = ""
+    pub tech: Vec<str> = []
+    pub latest_tag: str = ""
     pub body: str = ""
 }
 
@@ -28,7 +30,26 @@ pub struct ProjectUpsert {
     pub summary: str = ""
     pub repo_path: str = ""
     pub repo_url: str = ""
+    pub tech: Vec<str> = []
+    pub latest_tag: str = ""
     pub body: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct RadarRepo {
+    pub slug: str
+    pub title: str
+    pub summary: str
+    pub repo_path: str
+    pub tech: Vec<str>
+    pub latest_tag: str
+    pub recent_commits: Vec<str>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct RadarScanResult {
+    pub scanned: u64
+    pub repos: Vec<RadarRepo>
 }
 
 @derive(std.Json, Eq, Show)
