@@ -1,0 +1,215 @@
+namespace taku_backend
+
+// Trust boundary: prevent path traversal in vault file slugs.
+pub fn validate_slug(slug: str) fails { std.Malformed } {
+    if slug.is_empty() { fail std.Malformed { at: 0 } }
+    for i in 0..slug.len() {
+        let b: u8 = slug.byte(i)
+        let is_lower = b >= 'a' && b <= 'z'
+        let is_upper = b >= 'A' && b <= 'Z'
+        let is_digit = b >= '0' && b <= '9'
+        let is_sep = b == '-' || b == '_'
+        if !(is_lower || is_upper || is_digit || is_sep) {
+            fail std.Malformed { at: i }
+        }
+    }
+}
+
+priv fn strip_quotes(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.len() >= 2 {
+        let first = trimmed.byte(0)
+        let last = trimmed.byte(trimmed.len() - 1)
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            return trimmed[1..(trimmed.len() - 1)].clone()
+        }
+    }
+    trimmed
+}
+
+// shortcut: flat key: value YAML frontmatter only; upgrade to pkg/yaml if nested YAML maps are needed.
+pub fn parse_frontmatter(raw: str) -> (Map<str, str>, str) {
+    let fields: Map<str, str> = Map.new()
+    let lines = raw.lines()
+    if lines.is_empty() || lines[0].trim() != "---" {
+        return (fields, raw.clone())
+    }
+    let close_idx: Option<u64> = .None
+    for i in 1..lines.len() {
+        if lines[i].trim() == "---" {
+            close_idx = .Some(i)
+            break
+        }
+        let line = lines[i]
+        let colon = try { line.find(":")? } catch { NotFound {} => continue }
+        let key = line[0..colon].trim()
+        if !key.is_empty() {
+            let val = strip_quotes(line[(colon + 1)..line.len()])
+            fields.insert(key, val)
+        }
+    }
+    let .Some(end_line) = close_idx else {
+        return (Map.new(), raw.clone())
+    }
+    let body_lines: Vec<str> = []
+    for i in (end_line + 1)..lines.len() {
+        body_lines.push(lines[i].clone())
+    }
+    let body = std.text.join(body_lines, "\n").trim()
+    (fields, body)
+}
+
+priv fn yaml_escape(v: str) -> str {
+    v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+}
+
+priv fn push_yaml_field(mut out: str, key: str, val: str) {
+    if !val.is_empty() {
+        out.push("$key: \"${yaml_escape(val)}\"\n")
+    }
+}
+
+pub fn render_project_markdown(p: ProjectRecord) -> str {
+    let out: str = "---\n"
+    out.push("title: \"${yaml_escape(p.title)}\"\n")
+    out.push("status: \"${yaml_escape(p.status)}\"\n")
+    out.push("updated: \"${yaml_escape(p.updated)}\"\n")
+    push_yaml_field(mut out, "summary", p.summary)
+    push_yaml_field(mut out, "repo_path", p.repo_path)
+    push_yaml_field(mut out, "repo_url", p.repo_url)
+    out.push("---\n")
+    if !p.body.is_empty() {
+        out.push("\n")
+        out.push(p.body)
+        if !p.body.ends_with("\n") {
+            out.push("\n")
+        }
+    }
+    out
+}
+
+priv fn slug_from_filename(name: str) -> Option<str> {
+    if !name.ends_with(".md") || name.len() <= 3 {
+        return .None
+    }
+    .Some(name[0..(name.len() - 3)].clone())
+}
+
+pub fn project_from_markdown(slug: str, raw: str) -> ProjectRecord {
+    let (fm, body) = parse_frontmatter(raw)
+    ProjectRecord {
+        slug: slug.clone()
+        title: fm.lookup("title") ?? slug.clone()
+        status: fm.lookup("status") ?? "active"
+        updated: fm.lookup("updated") ?? ""
+        summary: fm.lookup("summary") ?? ""
+        repo_path: fm.lookup("repo_path") ?? ""
+        repo_url: fm.lookup("repo_url") ?? ""
+        body: body
+    }
+}
+
+pub fn project_to_vault_record(p: ProjectRecord) -> VaultRecord {
+    let rel_path = "projects/${p.slug}.md"
+    let fm_json = std.json.encode(p)
+    VaultRecord {
+        id: "project:${p.slug}"
+        kind: "project"
+        path: rel_path
+        title: p.title.clone()
+        platform: ""
+        status: p.status.clone()
+        frontmatter_json: fm_json
+        body: p.body.clone()
+        updated_at: p.updated.clone()
+    }
+}
+
+pub fn write_project(vault_path: str, p: ProjectRecord) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    validate_slug(p.slug)?
+    let projects_dir = std.path.join(vault_path, "projects")
+    std.sys.Fs.make_dir_all(projects_dir)?
+    let file_path = std.path.join(projects_dir, "${p.slug}.md")
+    let md = render_project_markdown(p)
+    std.sys.write_text(file_path, md)?
+    "projects/${p.slug}.md"
+}
+
+pub fn read_project(vault_path: str, slug: str) -> ProjectRecord needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    validate_slug(slug)?
+    let file_path = std.path.join(std.path.join(vault_path, "projects"), "$slug.md")
+    let raw = std.sys.Fs.read_text(file_path)?
+    project_from_markdown(slug, raw)
+}
+
+pub fn list_projects(vault_path: str) -> Vec<ProjectRecord> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let projects_dir = std.path.join(vault_path, "projects")
+    let out: Vec<ProjectRecord> = []
+    if !std.sys.Fs.exists(projects_dir)? {
+        return out
+    }
+    let entries = std.sys.Fs.list(projects_dir)?
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if !(e.kind is std.sys.FileKind.File) { continue }
+        let .Some(slug) = slug_from_filename(e.name) else { continue }
+        let full = std.path.join(projects_dir, e.name)
+        let raw = try {
+            std.sys.Fs.read_text(full)?
+        } catch {
+            std.Malformed { .. } => continue,
+            _ => ?,
+        }
+        out.push(project_from_markdown(slug, raw))
+    }
+    out
+}
+
+priv fn collect_content_dir(vault_path: str, rel_dir: str, platform_hint: str, mut out: Vec<VaultRecord>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let abs_dir = std.path.join(vault_path, rel_dir)
+    if !std.sys.Fs.exists(abs_dir)? { return }
+    let entries = std.sys.Fs.list(abs_dir)?
+    for i in 0..entries.len() {
+        let e = entries[i]
+        let child_rel = "$rel_dir/${e.name}"
+        if e.kind is std.sys.FileKind.Dir {
+            let next_platform = if platform_hint.is_empty() { e.name } else { platform_hint }
+            collect_content_dir(vault_path, child_rel, next_platform, mut out)?
+        } else if e.kind is std.sys.FileKind.File {
+            let .Some(slug) = slug_from_filename(e.name) else { continue }
+            let full = std.path.join(vault_path, child_rel)
+            let raw = try {
+                std.sys.Fs.read_text(full)?
+            } catch {
+                std.Malformed { .. } => continue,
+                _ => ?,
+            }
+            let (fm, body) = parse_frontmatter(raw)
+            let platform = fm.lookup("platform") ?? platform_hint.clone()
+            let title = fm.lookup("title") ?? slug.clone()
+            let status = fm.lookup("status") ?? "draft"
+            let updated = fm.lookup("updated") ?? (fm.lookup("created") ?? "")
+            out.push(VaultRecord {
+                id: "content:$child_rel"
+                kind: "content"
+                path: child_rel
+                title: title
+                platform: platform
+                status: status
+                frontmatter_json: "{}"
+                body: body
+                updated_at: updated
+            })
+        }
+    }
+}
+
+pub fn scan_vault_records(vault_path: str) -> Vec<VaultRecord> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<VaultRecord> = []
+    let projects = list_projects(vault_path)?
+    for i in 0..projects.len() {
+        out.push(project_to_vault_record(projects[i]))
+    }
+    collect_content_dir(vault_path, "content", "", mut out)?
+    out
+}

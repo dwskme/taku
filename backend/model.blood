@@ -1,0 +1,62 @@
+namespace taku_backend
+
+@derive(std.Json, Eq, Show)
+pub struct Health {
+    pub ok: bool
+    pub engine: str
+    pub vault_path: str
+    pub pending_approvals: u64
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ProjectRecord {
+    pub slug: str
+    pub title: str
+    pub status: str
+    pub updated: str
+    pub summary: str = ""
+    pub repo_path: str = ""
+    pub repo_url: str = ""
+    pub body: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ProjectUpsert {
+    pub title: str
+    pub status: str = "active"
+    pub updated: str = ""
+    pub summary: str = ""
+    pub repo_path: str = ""
+    pub repo_url: str = ""
+    pub body: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct VaultRecord {
+    pub id: str
+    pub kind: str
+    pub path: str
+    pub title: str
+    pub platform: str = ""
+    pub status: str = ""
+    pub frontmatter_json: str = "{}"
+    pub body: str = ""
+    pub updated_at: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct SearchHit {
+    pub id: str
+    pub kind: str
+    pub path: str
+    pub title: str
+    pub status: str
+    pub snippet: str
+    pub rank: f64
+}
+
+@derive(std.Json, Eq, Show)
+pub struct SearchResponse {
+    pub query: str
+    pub hits: Vec<SearchHit>
+}

@@ -1,0 +1,149 @@
+namespace taku_backend
+
+pub struct TakuConfig {
+    pub vault_path: str
+    pub db_path: str
+    pub cors_origin: str = "http://localhost:5173"
+}
+
+@derive(http.Api)
+pub service TakuApi {
+    @http.get(path: "/api/health")
+    fn health() -> Health fails { std.sys.IoError }
+
+    @http.get(path: "/api/projects")
+    fn list_projects() -> Vec<ProjectRecord> fails { std.sys.IoError }
+
+    @http.put(path: "/api/projects/{slug}")
+    @http.body(draft)
+    fn upsert_project(slug: str, draft: ProjectUpsert) -> ProjectRecord fails { std.sys.IoError, std.Malformed }
+
+    @http.get(path: "/api/search")
+    @http.query_params(q)
+    fn search(q: Option<str>) -> SearchResponse fails { std.sys.IoError }
+}
+
+priv fn db_err(e: bsqlite.Error) -> std.sys.IoError {
+    std.sys.IoError { kind: .Other { code: 0 }, path: bsqlite.error_text(e) }
+}
+
+pub fn open_ready_db(db_path: str) -> bsqlite.Database needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent: Option<str> = try {
+        .Some(std.path.parent(db_path)?)
+    } catch {
+        NotFound {} => .None,
+    }
+    if parent is .Some(dir) && !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    let db = try {
+        bsqlite.Database.open_rw(db_path)?
+    } catch {
+        e => fail db_err(e),
+    }
+    try {
+        init_schema(mut db)?
+    } catch {
+        e => {
+            bsqlite.Database.close(move db)
+            fail db_err(e)
+        },
+    }
+    db
+}
+
+pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs } {
+    fn health() -> Health fails { std.sys.IoError } {
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        let pending = try {
+            count_pending_approvals(mut db)?
+        } catch {
+            e => fail db_err(e),
+        }
+        Health {
+            ok: true
+            engine: "blood"
+            vault_path: config.vault_path.clone()
+            pending_approvals: pending
+        }
+    }
+
+    fn list_projects() -> Vec<ProjectRecord> fails { std.sys.IoError } {
+        taku_backend.list_projects(config.vault_path)?
+    }
+
+    fn upsert_project(slug: str, draft: ProjectUpsert) -> ProjectRecord fails { std.sys.IoError, std.Malformed } {
+        validate_slug(slug)?
+        let record = ProjectRecord {
+            slug: slug.clone()
+            title: draft.title.clone()
+            status: if draft.status.is_empty() { "active" } else { draft.status.clone() }
+            updated: draft.updated.clone()
+            summary: draft.summary.clone()
+            repo_path: draft.repo_path.clone()
+            repo_url: draft.repo_url.clone()
+            body: draft.body.clone()
+        }
+        let _ = write_project(config.vault_path, record)?
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            upsert_record(mut db, project_to_vault_record(record))?
+        } catch {
+            e => fail db_err(e),
+        }
+        record
+    }
+
+    fn search(q: Option<str>) -> SearchResponse fails { std.sys.IoError } {
+        let query = match q {
+            .Some(v) => v.clone()
+            .None => ""
+        }
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        let hits = try {
+            search_records(mut db, query, 20)?
+        } catch {
+            e => fail db_err(e),
+        }
+        SearchResponse {
+            query: query
+            hits: hits
+        }
+    }
+}
+
+pub fn cors_config(origin: str) -> http.CorsConfig {
+    http.CorsConfig {
+        allow_origins: [origin.clone()]
+        allow_methods: "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        allow_headers: "Content-Type, Authorization"
+    }
+}
+
+pub layer TakuCorsApp(cors_origin: str): http.App needs { TakuApi } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let _ = TakuApi.Http.Routes.register(mut b, 0u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let cfg = cors_config(cors_origin)
+        if req.cors_preflight(cfg) is .Some(resp) {
+            return resp
+        }
+        let routes = try {
+            let b = http.RouterBuilder.new()
+            let (tbl, _) = TakuApi.Http.Routes.register(mut b, 0u32)?
+            tbl
+        } catch {
+            err => return http.Response.text(500, "route conflict: ${std.text.show(err)}"),
+        }
+        let at = http.At.new(move req, routes)
+        let resp = TakuApi.Http.handle(mut at)
+        at.apply_cors(mut resp, cfg)
+        req = http.At.into_request(move at)
+        resp
+    }
+}

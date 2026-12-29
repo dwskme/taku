@@ -1,0 +1,55 @@
+namespace taku_backend
+
+priv fn resolve_config() -> TakuConfig needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    let vault_path = std.sys.Env.var("TAKU_VAULT_PATH") ?? std.path.join(home, "StudioVault")
+    let db_path = std.sys.Env.var("TAKU_DB_PATH") ?? std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+    let cors_origin = std.sys.Env.var("TAKU_CORS_ORIGIN") ?? "http://localhost:5173"
+    TakuConfig {
+        vault_path: vault_path
+        db_path: db_path
+        cors_origin: cors_origin
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let config = resolve_config()
+        let port: u16 = 4177
+        let init_ok = try {
+            let db = open_ready_db(config.db_path)?
+            defer bsqlite.Database.close(move db)
+            let _ = reindex_vault(mut db, config.vault_path)?
+            true
+        } catch {
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("taku-backend: io error initializing ${config.db_path}: $path")
+                false
+            },
+            err => {
+                std.sys.Stdio.eprintln("taku-backend: sqlite error initializing ${config.db_path}: ${bsqlite.error_text(err)}")
+                false
+            },
+        }
+        if !init_ok {
+            return 1
+        }
+        provide { TakuApi.Live(config), TakuCorsApp(config.cors_origin) } {
+            std.sys.Stdio.eprintln("taku-backend (blood) listening on http://127.0.0.1:$port")
+            let served = try {
+                http.serve(port)?
+                true
+            } catch {
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("taku-backend: server io error: $path")
+                    false
+                },
+                err => {
+                    std.sys.Stdio.eprintln("taku-backend: route conflict: ${std.text.show(err)}")
+                    false
+                },
+            }
+            if served { 0 } else { 1 }
+        }
+    }
+}

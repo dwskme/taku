@@ -1,0 +1,157 @@
+namespace taku_backend
+
+pub fn init_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.exec("""
+        CREATE TABLE IF NOT EXISTS records (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            path TEXT UNIQUE NOT NULL,
+            title TEXT NOT NULL,
+            platform TEXT,
+            status TEXT,
+            frontmatter_json TEXT NOT NULL,
+            body TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+    """)?
+
+    db.exec("""
+        CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5(
+            title, body, content='records', content_rowid='rowid'
+        );
+    """)?
+
+    db.exec("""
+        CREATE TRIGGER IF NOT EXISTS records_ai AFTER INSERT ON records BEGIN
+            INSERT INTO records_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+        END;
+    """)?
+
+    db.exec("""
+        CREATE TRIGGER IF NOT EXISTS records_ad AFTER DELETE ON records BEGIN
+            INSERT INTO records_fts(records_fts, rowid, title, body) VALUES('delete', old.rowid, old.title, old.body);
+        END;
+    """)?
+
+    db.exec("""
+        CREATE TRIGGER IF NOT EXISTS records_au AFTER UPDATE ON records BEGIN
+            INSERT INTO records_fts(records_fts, rowid, title, body) VALUES('delete', old.rowid, old.title, old.body);
+            INSERT INTO records_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+        END;
+    """)?
+
+    let _ = db.exec("""
+        CREATE TABLE IF NOT EXISTS pending_approvals (
+            id TEXT PRIMARY KEY,
+            action TEXT NOT NULL,
+            target_path TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            requested_by TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            resolved_at TEXT
+        );
+    """)?
+}
+
+pub fn upsert_record(mut db: bsqlite.Database, rec: VaultRecord) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        """
+        INSERT INTO records (id, kind, path, title, platform, status, frontmatter_json, body, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            kind = excluded.kind,
+            path = excluded.path,
+            title = excluded.title,
+            platform = excluded.platform,
+            status = excluded.status,
+            frontmatter_json = excluded.frontmatter_json,
+            body = excluded.body,
+            updated_at = excluded.updated_at;
+        """,
+        [
+            bsqlite.OwnedVal.text(rec.id),
+            bsqlite.OwnedVal.text(rec.kind),
+            bsqlite.OwnedVal.text(rec.path),
+            bsqlite.OwnedVal.text(rec.title),
+            bsqlite.OwnedVal.text(rec.platform),
+            bsqlite.OwnedVal.text(rec.status),
+            bsqlite.OwnedVal.text(rec.frontmatter_json),
+            bsqlite.OwnedVal.text(rec.body),
+            bsqlite.OwnedVal.text(rec.updated_at),
+        ],
+    )?
+}
+
+priv fn cell_str(rows: bsqlite.RowSet, row: u64, col: u64) -> str {
+    let .Some(val) = rows.cell(row, col) else { return "" }
+    val.as_str() ?? ""
+}
+
+priv fn cell_f64(rows: bsqlite.RowSet, row: u64, col: u64) -> f64 {
+    let .Some(val) = rows.cell(row, col) else { return 0.0 }
+    val.as_f64() ?? 0.0
+}
+
+priv fn cell_i64(rows: bsqlite.RowSet, row: u64, col: u64) -> i64 {
+    let .Some(val) = rows.cell(row, col) else { return 0 }
+    val.as_i64() ?? 0
+}
+
+priv fn make_snippet(body: str) -> str {
+    let clean = body.trim()
+    if clean.len() <= 160 {
+        return clean
+    }
+    let cut = clean.floor_char_boundary(160)
+    "${clean[0..cut]}..."
+}
+
+pub fn search_records(mut db: bsqlite.Database, query: str, limit: i64 = 20) -> Vec<SearchHit> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let q = query.trim()
+    let hits: Vec<SearchHit> = []
+    if q.is_empty() {
+        return hits
+    }
+    let rows = db.query_params(
+        """
+        SELECT r.id, r.kind, r.path, r.title, COALESCE(r.status, ''), r.body, bm25(records_fts)
+        FROM records_fts
+        JOIN records r ON r.rowid = records_fts.rowid
+        WHERE records_fts MATCH ?
+        ORDER BY bm25(records_fts)
+        LIMIT ?;
+        """,
+        [bsqlite.OwnedVal.text(q), bsqlite.OwnedVal.Int(limit)],
+    )?
+    for i in 0..rows.len() {
+        hits.push(SearchHit {
+            id: cell_str(rows, i, 0)
+            kind: cell_str(rows, i, 1)
+            path: cell_str(rows, i, 2)
+            title: cell_str(rows, i, 3)
+            status: cell_str(rows, i, 4)
+            snippet: make_snippet(cell_str(rows, i, 5))
+            rank: cell_f64(rows, i, 6)
+        })
+    }
+    hits
+}
+
+pub fn count_pending_approvals(mut db: bsqlite.Database) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params(
+        "SELECT COUNT(*) FROM pending_approvals WHERE status = 'pending';",
+        [],
+    )?
+    if rows.is_empty() { return 0 }
+    let n = cell_i64(rows, 0, 0)
+    if n < 0 { 0 } else { n.to_u64() }
+}
+
+pub fn reindex_vault(mut db: bsqlite.Database, vault_path: str) -> u64 needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    let records = scan_vault_records(vault_path)?
+    for i in 0..records.len() {
+        upsert_record(mut db, records[i])?
+    }
+    records.len()
+}

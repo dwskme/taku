@@ -1,0 +1,159 @@
+namespace taku_backend
+
+test "health contract and JSON serialization match taku-backend-contract" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("taku-health-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let vault_path = dir.path().clone()
+        let db_path = std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+        let cfg = TakuConfig {
+            vault_path: vault_path.clone()
+            db_path: db_path
+            cors_origin: "http://localhost:5173"
+        }
+
+        provide { TakuApi.Live(cfg), TakuCorsApp(cfg.cors_origin), http.Call.Loopback } {
+            let api = TakuApi.Http.Client { base: "http://127.0.0.1:4177" }
+            let health = api.health()?
+            assert health.ok == true
+            assert health.engine == "blood"
+            assert health.vault_path == vault_path
+            assert health.pending_approvals == 0
+
+            let encoded = std.json.encode(health)
+            assert encoded.contains("\"ok\":true")
+            assert encoded.contains("\"engine\":\"blood\"")
+            assert encoded.contains("\"vault_path\":")
+            assert encoded.contains("\"pending_approvals\":0")
+
+            let resp = http.call(.Get, "/api/health", "Origin: http://localhost:5173\r\n")
+            assert resp.status == 200
+            assert resp.headers.contains("Access-Control-Allow-Origin: http://localhost:5173")
+
+            let preflight = http.call(.Options, "/api/projects/demo", "Origin: http://localhost:5173\r\n")
+            assert preflight.status == 204
+            assert preflight.headers.contains("Access-Control-Allow-Origin: http://localhost:5173")
+        }
+    }
+}
+
+test "project PUT persists markdown+yaml, indexes into bsqlite FTS5, and matches search" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("taku-roundtrip-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let vault_path = dir.path().clone()
+        let db_path = std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+        let cfg = TakuConfig {
+            vault_path: vault_path.clone()
+            db_path: db_path.clone()
+        }
+
+        provide { TakuApi.Live(cfg), TakuCorsApp(cfg.cors_origin), http.Call.Loopback } {
+            let api = TakuApi.Http.Client { base: "http://127.0.0.1:4177" }
+
+            // Create project via PUT /api/projects/{slug}
+            let created = api.upsert_project("kiroku", ProjectUpsert {
+                title: "Kiroku Media Tracker"
+                status: "active"
+                updated: "2026-12-29"
+                summary: "Offline-first media library"
+                repo_path: "~/Development/apps/kiroku"
+                repo_url: "https://github.com/samirkc/kiroku"
+                body: "Tracks books, anime, and films with SQLite FTS5 indexing."
+            })?
+            assert created.slug == "kiroku"
+            assert created.title == "Kiroku Media Tracker"
+
+            // Verify Markdown+YAML persisted on disk
+            let md_path = std.path.join(std.path.join(vault_path, "projects"), "kiroku.md")
+            assert std.sys.Fs.exists(md_path)?
+            let raw = std.sys.Fs.read_text(md_path)?
+            assert raw.contains("---")
+            assert raw.contains("title: \"Kiroku Media Tracker\"")
+            assert raw.contains("Tracks books, anime, and films")
+
+            // Verify GET /api/projects returns it
+            let list = api.list_projects()?
+            assert list.len() == 1
+            assert list[0].slug == "kiroku"
+
+            // Verify GET /api/search?q=... finds it via FTS5 MATCH
+            let found = api.search(.Some("anime"))?
+            assert found.hits.len() == 1
+            assert found.hits[0].id == "project:kiroku"
+            assert found.hits[0].path == "projects/kiroku.md"
+
+            // Update project and confirm FTS5 updates (old term gone, new term found)
+            let updated = api.upsert_project("kiroku", ProjectUpsert {
+                title: "Kiroku Vault Engine"
+                status: "shipping"
+                updated: "2026-12-30"
+                body: "Replaced anime tracker with obsidian editorial pipeline."
+            })?
+            assert updated.status == "shipping"
+
+            let after_update = api.search(.Some("editorial"))?
+            assert after_update.hits.len() == 1
+            assert after_update.hits[0].title == "Kiroku Vault Engine"
+            assert after_update.hits[0].status == "shipping"
+        }
+
+        // Direct bsqlite MATCH verification on persisted DB
+        let db = bsqlite.Database.open_rw(db_path)?
+        defer bsqlite.Database.close(move db)
+        let rows = db.query_params("SELECT title FROM records_fts WHERE records_fts MATCH 'obsidian';", [])?
+        assert rows.len() == 1
+    }
+}
+
+test "vault content scan indexes content/**/*.md and health counts pending_approvals" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("taku-vault-")?
+        defer std.r#test.TempDir.close(move dir)?
+        let vault_path = dir.path().clone()
+        let db_path = std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+
+        let linkedin_dir = std.path.join(std.path.join(vault_path, "content"), "linkedin")
+        std.sys.Fs.make_dir_all(linkedin_dir)?
+        std.sys.write_text(
+            std.path.join(linkedin_dir, "taku-launch.md"),
+            "---\ntitle: \"Launching Taku\"\nplatform: \"linkedin\"\nstatus: \"draft\"\ncreated: \"2026-12-29\"\n---\n\nBuilding a local-first Swiss editorial workbench in Blood.\n",
+        )?
+
+        {
+            let db = open_ready_db(db_path)?
+            defer bsqlite.Database.close(move db)
+            let indexed = reindex_vault(mut db, vault_path)?
+            assert indexed == 1
+
+            let hits = search_records(mut db, "workbench", 10)?
+            assert hits.len() == 1
+            assert hits[0].kind == "content"
+            assert hits[0].path == "content/linkedin/taku-launch.md"
+
+            let _ = db.exec("""
+                INSERT INTO pending_approvals (id, action, target_path, payload_json, requested_by, status, created_at)
+                VALUES ('apr-1', 'publish_site', 'content/linkedin/taku-launch.md', '{}', 'mcp', 'pending', '2026-12-29T00:00:00Z');
+            """)?
+            assert count_pending_approvals(mut db)? == 1
+        }
+
+        let cfg = TakuConfig { vault_path: vault_path, db_path: db_path }
+        provide { TakuApi.Live(cfg), TakuCorsApp(cfg.cors_origin), http.Call.Loopback } {
+            let api = TakuApi.Http.Client { base: "http://127.0.0.1:4177" }
+            let health = api.health()?
+            assert health.pending_approvals == 1
+        }
+    }
+}
+
+test "validate_slug rejects path traversal and empty slugs" {
+    let bad_empty = try { validate_slug("")?; false } catch { std.Malformed { .. } => true }
+    let bad_dot = try { validate_slug("../secret")?; false } catch { std.Malformed { .. } => true }
+    let bad_slash = try { validate_slug("a/b")?; false } catch { std.Malformed { .. } => true }
+    let good = try { validate_slug("taku-phase_2")?; true } catch { std.Malformed { .. } => false }
+    assert bad_empty
+    assert bad_dot
+    assert bad_slash
+    assert good
+}
