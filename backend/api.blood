@@ -58,6 +58,33 @@ pub service TakuApi {
     @http.get(path: "/api/daily")
     fn daily() -> DailyBrief fails { std.sys.IoError }
 
+    @http.get(path: "/api/tools/status")
+    fn tools_status() -> Vec<ToolStatus>
+
+    @http.get(path: "/api/decisions")
+    fn list_decisions() -> Vec<DecisionRecord> fails { std.sys.IoError }
+
+    @http.post(path: "/api/decisions")
+    @http.body(input)
+    fn create_decision(input: DecisionCreate) -> DecisionRecord fails { std.sys.IoError, std.Malformed }
+
+    @http.get(path: "/api/media")
+    fn list_media() -> Vec<MediaAsset> fails { std.sys.IoError }
+
+    @http.post(path: "/api/visual/render")
+    @http.body(req)
+    fn render_visual(req: VisualRenderRequest) -> VisualRenderResult fails { std.sys.IoError, std.Malformed }
+
+    @http.post(path: "/api/media/storyboard")
+    @http.body(req)
+    fn create_storyboard(req: StoryboardRequest) -> StoryboardResult fails { std.sys.IoError, std.Malformed }
+
+    @http.post(path: "/api/hooks/{name}")
+    fn trigger_hook(name: str) -> JobRun fails { std.sys.IoError, std.Malformed }
+
+    @http.get(path: "/api/jobs")
+    fn list_jobs() -> Vec<JobRun> fails { std.sys.IoError }
+
     @http.get(path: "/api/search")
     @http.query_params(q)
     fn search(q: Option<str>) -> SearchResponse fails { std.sys.IoError }
@@ -259,6 +286,59 @@ pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs, std.sys.
 
     fn daily() -> DailyBrief fails { std.sys.IoError } {
         read_daily_brief(config)?
+    }
+
+    fn tools_status() -> Vec<ToolStatus> {
+        probe_tools_status()
+    }
+
+    fn list_decisions() -> Vec<DecisionRecord> fails { std.sys.IoError } {
+        taku_backend.list_decisions(config.vault_path)?
+    }
+
+    fn create_decision(input: DecisionCreate) -> DecisionRecord fails { std.sys.IoError, std.Malformed } {
+        let rec = taku_backend.create_decision(config.vault_path, input)?
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            upsert_record(mut db, decision_to_vault_record(rec))?
+        } catch {
+            e => fail db_err(e),
+        }
+        rec
+    }
+
+    fn list_media() -> Vec<MediaAsset> fails { std.sys.IoError } {
+        list_media_assets(config.vault_path)?
+    }
+
+    fn render_visual(req: VisualRenderRequest) -> VisualRenderResult fails { std.sys.IoError, std.Malformed } {
+        taku_backend.render_visual(config.vault_path, req)?
+    }
+
+    fn create_storyboard(req: StoryboardRequest) -> StoryboardResult fails { std.sys.IoError, std.Malformed } {
+        generate_storyboard(config.vault_path, req)?
+    }
+
+    fn trigger_hook(name: str) -> JobRun fails { std.sys.IoError, std.Malformed } {
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            record_hook_job(mut db, name)?
+        } catch {
+            std.Malformed { at } => fail std.Malformed { at },
+            e => fail db_err(e),
+        }
+    }
+
+    fn list_jobs() -> Vec<JobRun> fails { std.sys.IoError } {
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            list_job_runs(mut db)?
+        } catch {
+            e => fail db_err(e),
+        }
     }
 
     fn search(q: Option<str>) -> SearchResponse fails { std.sys.IoError } {

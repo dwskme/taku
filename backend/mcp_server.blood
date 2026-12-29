@@ -58,6 +58,16 @@ pub fn build_mcp_catalog() -> mcp.Catalog fails { mcp.Error } {
             "Queue a vault content item for human-approved publish to samirkc.dev (never publishes autonomously).",
             r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#,
         )?,
+        make_tool(
+            "decision_create",
+            "Create a design decision record under decisions/ and reindex FTS5.",
+            r#"{"type":"object","properties":{"title":{"type":"string"},"slug":{"type":"string"},"date":{"type":"string"},"status":{"type":"string"},"project":{"type":"string"},"chosen":{"type":"string"},"body":{"type":"string"}},"required":["title"]}"#,
+        )?,
+        make_tool(
+            "media_list",
+            "List media assets stored under vault media/.",
+            r#"{"type":"object","properties":{}}"#,
+        )?,
     ]
     mcp.Catalog.new(mcp.Catalog.Spec { tools: tools })?
 }
@@ -191,6 +201,37 @@ pub fn dispatch_mcp_tool(config: TakuConfig, call: mcp.Tool.Call) -> mcp.Tool.Re
             std.sys.IoError { path, .. } => return mcp.Tool.Result.error("content_publish_site failed: $path"),
         }
         return mcp.Tool.Result.text(std.json.encode(queued))
+    }
+
+    if call.name == "decision_create" {
+        let input = match try call.decode<DecisionCreate>() {
+            .Ok(d) => d,
+            .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+        }
+        let rec = try {
+            let created = create_decision(config.vault_path, input)?
+            let db = open_ready_db(config.db_path)?
+            defer bsqlite.Database.close(move db)
+            try {
+                upsert_record(mut db, decision_to_vault_record(created))?
+            } catch {
+                e => fail std.sys.IoError { kind: .Other { code: 0 }, path: bsqlite.error_text(e) },
+            }
+            created
+        } catch {
+            std.Malformed { .. } => return mcp.Tool.Result.error("invalid decision slug"),
+            std.sys.IoError { path, .. } => return mcp.Tool.Result.error("decision_create failed: $path"),
+        }
+        return mcp.Tool.Result.text(std.json.encode(rec))
+    }
+
+    if call.name == "media_list" {
+        let assets = try {
+            list_media_assets(config.vault_path)?
+        } catch {
+            std.sys.IoError { path, .. } => return mcp.Tool.Result.error("media_list failed: $path"),
+        }
+        return mcp.Tool.Result.text(std.json.encode(assets))
     }
 
     mcp.Tool.Result.error("unknown tool: ${call.name}")

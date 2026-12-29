@@ -1,0 +1,383 @@
+namespace taku_backend
+
+priv fn which_tool(name: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: "which"
+        args: [name.clone()]
+        cwd: ""
+        stdout: std.sys.Stream.Capture
+        stderr: std.sys.Stream.Capture
+        timeout_ns: 2_000_000_000
+    }
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+        std.sys.Nonzero { .. } => return .None,
+    }
+    let p = out.stdout.trim()
+    if p.is_empty() { .None } else { .Some(p) }
+}
+
+priv fn probe_one(name: str, category: str) -> ToolStatus needs { std.sys.Process } {
+    match which_tool(name) {
+        .Some(path) => ToolStatus { name: name.clone(), category: category.clone(), installed: true, path: path },
+        .None => ToolStatus { name: name.clone(), category: category.clone(), installed: false, path: "" },
+    }
+}
+
+pub fn probe_tools_status() -> Vec<ToolStatus> needs { std.sys.Process } {
+    [
+        probe_one("qmd", "search"),
+        probe_one("takumi", "visual"),
+        probe_one("typst", "visual"),
+        probe_one("d2", "visual"),
+        probe_one("freeze", "visual"),
+        probe_one("vhs", "media"),
+        probe_one("ffmpeg", "media"),
+        probe_one("dagu", "automation"),
+    ]
+}
+
+priv fn lab_yaml_escape(v: str) -> str {
+    v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+}
+
+priv fn push_lab_yaml(mut out: str, key: str, val: str) {
+    if !val.is_empty() {
+        out.push("$key: \"${lab_yaml_escape(val)}\"\n")
+    }
+}
+
+pub fn render_decision_markdown(d: DecisionRecord) -> str {
+    let out: str = "---\n"
+    out.push("title: \"${lab_yaml_escape(d.title)}\"\n")
+    out.push("date: \"${lab_yaml_escape(d.date)}\"\n")
+    out.push("status: \"${lab_yaml_escape(d.status)}\"\n")
+    push_lab_yaml(mut out, "project", d.project)
+    push_lab_yaml(mut out, "chosen", d.chosen)
+    out.push("---\n")
+    if !d.body.is_empty() {
+        out.push("\n")
+        out.push(d.body)
+        if !d.body.ends_with("\n") {
+            out.push("\n")
+        }
+    }
+    out
+}
+
+pub fn decision_from_markdown(slug: str, raw: str) -> DecisionRecord {
+    let (fm, body) = parse_frontmatter(raw)
+    DecisionRecord {
+        slug: slug.clone()
+        title: fm.lookup("title") ?? slug.clone()
+        date: fm.lookup("date") ?? ""
+        status: fm.lookup("status") ?? "accepted"
+        project: fm.lookup("project") ?? ""
+        chosen: fm.lookup("chosen") ?? ""
+        body: body
+        path: "decisions/$slug.md"
+    }
+}
+
+pub fn decision_to_vault_record(d: DecisionRecord) -> VaultRecord {
+    VaultRecord {
+        id: "decision:${d.slug}"
+        kind: "decision"
+        path: d.path.clone()
+        title: d.title.clone()
+        platform: ""
+        status: d.status.clone()
+        frontmatter_json: std.json.encode(d)
+        body: d.body.clone()
+        updated_at: d.date.clone()
+    }
+}
+
+pub fn list_decisions(vault_path: str) -> Vec<DecisionRecord> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(vault_path, "decisions")
+    let out: Vec<DecisionRecord> = []
+    if !std.sys.Fs.exists(dir)? { return out }
+    let entries = std.sys.Fs.list(dir)?
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if !(e.kind is std.sys.FileKind.File) { continue }
+        if !e.name.ends_with(".md") || e.name.len() <= 3 { continue }
+        let slug = e.name[0..(e.name.len() - 3)].clone()
+        let full = std.path.join(dir, e.name)
+        let raw = try {
+            std.sys.Fs.read_text(full)?
+        } catch {
+            std.Malformed { .. } => continue,
+            _ => ?,
+        }
+        out.push(decision_from_markdown(slug, raw))
+    }
+    out
+}
+
+pub fn create_decision(vault_path: str, input: DecisionCreate) -> DecisionRecord needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let slug = if !input.slug.is_empty() { input.slug.clone() } else { sanitize_slug(input.title) }
+    validate_slug(slug)?
+    let rec = DecisionRecord {
+        slug: slug.clone()
+        title: input.title.clone()
+        date: input.date.clone()
+        status: if input.status.is_empty() { "accepted" } else { input.status.clone() }
+        project: input.project.clone()
+        chosen: input.chosen.clone()
+        body: input.body.clone()
+        path: "decisions/$slug.md"
+    }
+    let dir = std.path.join(vault_path, "decisions")
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text(std.path.join(dir, "$slug.md"), render_decision_markdown(rec))?
+    rec
+}
+
+priv fn classify_media_kind(filename: str) -> str {
+    if filename.ends_with(".png") || filename.ends_with(".svg") || filename.ends_with(".jpg") || filename.ends_with(".webp") {
+        return "image"
+    }
+    if filename.ends_with(".mp4") || filename.ends_with(".mov") || filename.ends_with(".webm") || filename.ends_with(".gif") {
+        return "video"
+    }
+    if filename.ends_with(".tape") {
+        return "tape"
+    }
+    if filename.ends_with(".d2") || filename.ends_with(".typ") {
+        return "source"
+    }
+    if filename.ends_with(".md") || filename.ends_with(".pdf") {
+        return "doc"
+    }
+    "file"
+}
+
+pub fn list_media_assets(vault_path: str) -> Vec<MediaAsset> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = std.path.join(vault_path, "media")
+    let out: Vec<MediaAsset> = []
+    if !std.sys.Fs.exists(root)? { return out }
+    let dirs = std.sys.Fs.list(root)?
+    for i in 0..dirs.len() {
+        let d = dirs[i]
+        if !(d.kind is std.sys.FileKind.Dir) || d.name.starts_with(".") { continue }
+        let proj_dir = std.path.join(root, d.name)
+        let files = std.sys.Fs.list(proj_dir)?
+        for j in 0..files.len() {
+            let f = files[j]
+            if !(f.kind is std.sys.FileKind.File) || f.name.starts_with(".") { continue }
+            out.push(MediaAsset {
+                project: d.name.clone()
+                filename: f.name.clone()
+                kind: classify_media_kind(f.name)
+                path: "media/${d.name}/${f.name}"
+            })
+        }
+    }
+    out
+}
+
+priv fn visual_exts(tool: str) -> (str, str) fails { std.Malformed } {
+    if tool == "d2" { return ("d2", "svg") }
+    if tool == "typst" { return ("typ", "pdf") }
+    if tool == "freeze" { return ("txt", "svg") }
+    if tool == "takumi" { return ("json", "png") }
+    fail std.Malformed { at: 0 }
+}
+
+priv fn run_visual_cli(tool: str, src_abs: str, out_abs: str) -> bool needs { std.sys.Process } {
+    let args: Vec<str> = if tool == "d2" {
+        [src_abs.clone(), out_abs.clone()]
+    } else if tool == "typst" {
+        ["compile", src_abs.clone(), out_abs.clone()]
+    } else if tool == "freeze" {
+        [src_abs.clone(), "-o", out_abs.clone()]
+    } else {
+        ["render", src_abs.clone(), "-o", out_abs.clone()]
+    }
+    let cmd = std.sys.Command {
+        program: tool.clone()
+        args: args
+        cwd: ""
+        stdout: std.sys.Stream.Capture
+        stderr: std.sys.Stream.Capture
+        timeout_ns: 10_000_000_000
+    }
+    try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.sys.Nonzero { .. } => false,
+    }
+}
+
+pub fn render_visual(vault_path: str, req: VisualRenderRequest) -> VisualRenderResult needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let (src_ext, out_ext) = visual_exts(req.tool)?
+    validate_slug(req.project)?
+    validate_slug(req.name)?
+
+    let rel_dir = "media/${req.project}"
+    let abs_dir = std.path.join(vault_path, rel_dir)
+    std.sys.Fs.make_dir_all(abs_dir)?
+
+    let src_rel = "$rel_dir/${req.name}.$src_ext"
+    let src_abs = std.path.join(vault_path, src_rel)
+    std.sys.write_text(src_abs, req.source)?
+
+    let out_rel = "$rel_dir/${req.name}.$out_ext"
+    let out_abs = std.path.join(vault_path, out_rel)
+
+    if which_tool(req.tool) is .None {
+        return VisualRenderResult {
+            status: "saved_source_only"
+            source_path: src_rel
+            output_path: ""
+            note: "${req.tool} CLI not installed; saved source only"
+        }
+    }
+
+    if run_visual_cli(req.tool, src_abs, out_abs) && std.sys.Fs.exists(out_abs)? {
+        return VisualRenderResult {
+            status: "rendered"
+            source_path: src_rel
+            output_path: out_rel
+            note: "Rendered via ${req.tool}"
+        }
+    }
+
+    VisualRenderResult {
+        status: "saved_source_only"
+        source_path: src_rel
+        output_path: ""
+        note: "${req.tool} render failed; saved source only"
+    }
+}
+
+pub fn generate_storyboard(vault_path: str, req: StoryboardRequest) -> StoryboardResult needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    validate_slug(req.project)?
+    let rel_dir = "media/${req.project}"
+    let abs_dir = std.path.join(vault_path, rel_dir)
+    std.sys.Fs.make_dir_all(abs_dir)?
+
+    let hook = if req.hook.is_empty() { "Local-first workflow in under 60 seconds." } else { req.hook.clone() }
+    let sb: str = "# ${req.title} — 60s Demo Storyboard\n\n"
+    sb.push("- **Project:** `${req.project}`\n")
+    sb.push("- **Target Runtime:** 45–60s (16:9, 1280x720)\n\n")
+    sb.push("## 0:00–0:08 · Hook\n$hook\n\n")
+    sb.push("## 0:08–0:48 · Live Demo Beats\n")
+    if req.demo_steps.is_empty() {
+        sb.push("1. Show project overview and core command.\n")
+    } else {
+        for i in 0..req.demo_steps.len() {
+            sb.push("${i + 1}. ${req.demo_steps[i]}\n")
+        }
+    }
+    sb.push("\n## 0:48–1:00 · Call to Action\nLink repo, docs, and next milestone.\n")
+
+    let tape: str = "# Auto-generated by Taku Offline Media Lab\n"
+    tape.push("Output demo.mp4\n")
+    tape.push("Set FontSize 16\n")
+    tape.push("Set Width 1280\n")
+    tape.push("Set Height 720\n")
+    tape.push("Set Padding 24\n")
+    tape.push("Sleep 500ms\n")
+    if req.demo_steps.is_empty() {
+        tape.push("Type \"echo '${req.title}'\"\nEnter\nSleep 1s\n")
+    } else {
+        for i in 0..req.demo_steps.len() {
+            let escaped = req.demo_steps[i].replace("\"", "\\\"").replace("\n", " ")
+            tape.push("Type \"$escaped\"\n")
+            tape.push("Enter\n")
+            tape.push("Sleep 1500ms\n")
+        }
+    }
+    tape.push("Sleep 1s\n")
+
+    let sb_rel = "$rel_dir/storyboard.md"
+    let tape_rel = "$rel_dir/demo.tape"
+    std.sys.write_text(std.path.join(vault_path, sb_rel), sb)?
+    std.sys.write_text(std.path.join(vault_path, tape_rel), tape)?
+
+    StoryboardResult {
+        storyboard_path: sb_rel
+        tape_path: tape_rel
+    }
+}
+
+priv fn job_cell_str(rows: bsqlite.RowSet, row: u64, col: u64) -> str {
+    let .Some(val) = rows.cell(row, col) else { return "" }
+    val.as_str() ?? ""
+}
+
+priv fn job_cell_i64(rows: bsqlite.RowSet, row: u64, col: u64) -> i64 {
+    let .Some(val) = rows.cell(row, col) else { return 0 }
+    val.as_i64() ?? 0
+}
+
+priv fn row_to_job(rows: bsqlite.RowSet, i: u64) -> JobRun {
+    JobRun {
+        id: job_cell_str(rows, i, 0)
+        job_name: job_cell_str(rows, i, 1)
+        status: job_cell_str(rows, i, 2)
+        log_tail: job_cell_str(rows, i, 3)
+        started_at: job_cell_str(rows, i, 4)
+        finished_at: job_cell_str(rows, i, 5)
+    }
+}
+
+pub fn record_hook_job(mut db: bsqlite.Database, name: str) -> JobRun needs { std.sys.Fs } fails { bsqlite.Error, std.Malformed } {
+    validate_slug(name)?
+    let count_rows = db.query_params("SELECT COUNT(*) FROM job_runs;", [])?
+    let next_num = if count_rows.is_empty() { 1 } else { job_cell_i64(count_rows, 0, 0) + 1 }
+    let id = "job-$next_num"
+    let log_tail = "webhook hook '$name' triggered"
+    let _ = db.exec_params(
+        """
+        INSERT INTO job_runs (id, job_name, status, log_tail, started_at, finished_at)
+        VALUES (?, ?, 'ok', ?, datetime('now'), datetime('now'));
+        """,
+        [
+            bsqlite.OwnedVal.text(id),
+            bsqlite.OwnedVal.text(name),
+            bsqlite.OwnedVal.text(log_tail),
+        ],
+    )?
+    let rows = db.query_params(
+        """
+        SELECT id, job_name, status, COALESCE(log_tail, ''), started_at, COALESCE(finished_at, '')
+        FROM job_runs WHERE id = ?;
+        """,
+        [bsqlite.OwnedVal.text(id)],
+    )?
+    if rows.is_empty() {
+        return JobRun {
+            id: id
+            job_name: name.clone()
+            status: "ok"
+            log_tail: log_tail
+            started_at: ""
+            finished_at: ""
+        }
+    }
+    row_to_job(rows, 0)
+}
+
+pub fn list_job_runs(mut db: bsqlite.Database) -> Vec<JobRun> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params(
+        """
+        SELECT id, job_name, status, COALESCE(log_tail, ''), started_at, COALESCE(finished_at, '')
+        FROM job_runs
+        ORDER BY rowid DESC
+        LIMIT 25;
+        """,
+        [],
+    )?
+    let out: Vec<JobRun> = []
+    for i in 0..rows.len() {
+        out.push(row_to_job(rows, i))
+    }
+    out
+}

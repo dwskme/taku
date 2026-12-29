@@ -120,6 +120,85 @@ pub struct DailyBrief {
 }
 
 @derive(std.Json, Eq, Show)
+pub struct ToolStatus {
+    pub name: str
+    pub category: str
+    pub installed: bool
+    pub path: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct DecisionRecord {
+    pub slug: str
+    pub title: str
+    pub date: str
+    pub status: str
+    pub project: str = ""
+    pub chosen: str = ""
+    pub body: str = ""
+    pub path: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct DecisionCreate {
+    pub slug: str = ""
+    pub title: str
+    pub date: str = ""
+    pub status: str = "accepted"
+    pub project: str = ""
+    pub chosen: str = ""
+    pub body: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct MediaAsset {
+    pub project: str
+    pub filename: str
+    pub kind: str
+    pub path: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct VisualRenderRequest {
+    pub tool: str
+    pub project: str
+    pub name: str
+    pub source: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct VisualRenderResult {
+    pub status: str
+    pub source_path: str
+    pub output_path: str
+    pub note: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct StoryboardRequest {
+    pub project: str
+    pub title: str
+    pub hook: str = ""
+    pub demo_steps: Vec<str> = []
+}
+
+@derive(std.Json, Eq, Show)
+pub struct StoryboardResult {
+    pub storyboard_path: str
+    pub tape_path: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct JobRun {
+    pub id: str
+    pub job_name: str
+    pub status: str
+    pub log_tail: str
+    pub started_at: str
+    pub finished_at: str = ""
+}
+
+@derive(std.Json, Eq, Show)
 pub struct VaultRecord {
     pub id: str
     pub kind: str

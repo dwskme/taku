@@ -335,9 +335,9 @@ test "kiroku missing-DB fallback, daily brief, and MCP tool catalog + safety gat
             assert daily.kiroku_count == 0
         }
 
-        // MCP catalog has all 7 required tools and content_publish_site enqueues approval
+        // MCP catalog has all 9 required tools and content_publish_site enqueues approval
         let catalog = build_mcp_catalog()?
-        assert catalog.tools().len() == 7
+        assert catalog.tools().len() == 9
 
         let session = mcp.Session.new(mcp.Session.Config.new("taku", "0.4.0"), move catalog)?
         let init_msg = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"#
@@ -376,5 +376,76 @@ test "kiroku missing-DB fallback, daily brief, and MCP tool catalog + safety gat
         assert count_pending_approvals(mut db)? == 1
         let dest = std.path.join(std.path.join(site_dir.path(), "src/content/articles"), "mcp-draft.mdx")
         assert !std.sys.Fs.exists(dest)?
+    }
+}
+
+test "Wave 2: decisions CRUD, visual render fallback, storyboard+VHS, webhooks, and tool status" {
+    provide { std.sys.Host } {
+        let vault_dir = std.r#test.TempDir.with_prefix("taku-labs-vault-")?
+        defer std.r#test.TempDir.close(move vault_dir)?
+        let vault_path = vault_dir.path().clone()
+        let db_path = std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+        let cfg = TakuConfig { vault_path: vault_path.clone(), db_path: db_path }
+
+        provide { TakuApi.Live(cfg), TakuCorsApp(cfg.cors_origin), http.Call.Loopback } {
+            let api = TakuApi.Http.Client { base: "http://127.0.0.1:4177" }
+
+            // Toolbelt status probes all 8 CLIs
+            let tools = api.tools_status()?
+            assert tools.len() == 8
+
+            // Decisions CRUD + FTS5 index
+            let dec = api.create_decision(DecisionCreate {
+                slug: "blood-over-rust"
+                title: "Use Blood v0.0.26 for Studio Backend"
+                date: "2026-12-30"
+                status: "accepted"
+                project: "taku"
+                chosen: "Blood with Rust contract fallback"
+                body: "Zero-FFI bsqlite FTS5 and capability-gated HTTP passed all gates."
+            })?
+            assert dec.path == "decisions/blood-over-rust.md"
+            let decs = api.list_decisions()?
+            assert decs.len() == 1
+            let found = api.search(.Some("capability"))?
+            assert found.hits.len() == 1
+            assert found.hits[0].kind == "decision"
+
+            // Visual render saves source cleanly (renders if CLI present, else saved_source_only)
+            let vis = api.render_visual(VisualRenderRequest {
+                tool: "d2"
+                project: "taku"
+                name: "arch"
+                source: "web -> backend: HTTP 4177\nbackend -> vault: Markdown\n"
+            })?
+            assert vis.source_path == "media/taku/arch.d2"
+            assert vis.status == "rendered" || vis.status == "saved_source_only"
+            assert std.sys.Fs.exists(std.path.join(vault_path, vis.source_path))?
+
+            // Storyboard + VHS .tape generation
+            let sb = api.create_storyboard(StoryboardRequest {
+                project: "taku"
+                title: "Taku Beta 0.5 Demo"
+                hook: "Zero-bloat local studio for builders."
+                demo_steps: ["blood test", "bun run web:dev"]
+            })?
+            assert sb.storyboard_path == "media/taku/storyboard.md"
+            assert sb.tape_path == "media/taku/demo.tape"
+            let tape_raw = std.sys.Fs.read_text(std.path.join(vault_path, sb.tape_path))?
+            assert tape_raw.contains("Output demo.mp4")
+            assert tape_raw.contains("blood test")
+
+            // Media listing sees arch.d2, storyboard.md, demo.tape (and arch.svg if d2 installed)
+            let assets = api.list_media()?
+            assert assets.len() >= 3
+
+            // Webhook trigger logs into job_runs
+            let job = api.trigger_hook("dagu-nightly")?
+            assert job.job_name == "dagu-nightly"
+            assert job.status == "ok"
+            let jobs = api.list_jobs()?
+            assert jobs.len() == 1
+            assert jobs[0].id == job.id
+        }
     }
 }
