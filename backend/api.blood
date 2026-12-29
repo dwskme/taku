@@ -5,6 +5,9 @@ pub struct TakuConfig {
     pub db_path: str
     pub cors_origin: str = "http://localhost:5173"
     pub dev_roots: Vec<str> = []
+    pub site_root: str = "/Users/dwskme/Development/web/samirkc.dev"
+    pub kiroku_db_path: str = ""
+    pub enable_reminders: bool = false
 }
 
 @derive(http.Api)
@@ -24,6 +27,36 @@ pub service TakuApi {
 
     @http.post(path: "/api/radar/scan")
     fn scan_radar() -> RadarScanResult fails { std.sys.IoError }
+
+    @http.get(path: "/api/content")
+    @http.query_params(platform, status)
+    fn list_content(platform: Option<str>, status: Option<str>) -> Vec<ContentRecord> fails { std.sys.IoError }
+
+    @http.post(path: "/api/content")
+    @http.body(draft)
+    fn create_content(draft: ContentUpsert) -> ContentRecord fails { std.sys.IoError, std.Malformed }
+
+    @http.put(path: "/api/content/{id}")
+    @http.body(draft)
+    fn update_content(id: str, draft: ContentUpsert) -> ContentRecord fails { std.sys.IoError, std.Malformed }
+
+    @http.post(path: "/api/content/{id}/publish-site")
+    fn queue_publish_site(id: str) -> PublishQueuedResponse fails { std.sys.IoError, std.NotFound }
+
+    @http.get(path: "/api/approvals")
+    fn list_approvals() -> Vec<ApprovalItem> fails { std.sys.IoError }
+
+    @http.post(path: "/api/approvals/{id}/approve")
+    fn approve(id: str) -> ApprovalItem fails { std.sys.IoError, std.Malformed, std.NotFound }
+
+    @http.post(path: "/api/approvals/{id}/reject")
+    fn reject(id: str) -> ApprovalItem fails { std.sys.IoError, std.NotFound }
+
+    @http.get(path: "/api/kiroku")
+    fn kiroku() -> KirokuStatus fails { std.sys.IoError }
+
+    @http.get(path: "/api/daily")
+    fn daily() -> DailyBrief fails { std.sys.IoError }
 
     @http.get(path: "/api/search")
     @http.query_params(q)
@@ -134,6 +167,98 @@ pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs, std.sys.
             scanned: repos.len()
             repos: repos
         }
+    }
+
+    fn list_content(platform: Option<str>, status: Option<str>) -> Vec<ContentRecord> fails { std.sys.IoError } {
+        let p = platform ?? ""
+        let s = status ?? ""
+        taku_backend.list_content(config.vault_path, p, s)?
+    }
+
+    fn create_content(draft: ContentUpsert) -> ContentRecord fails { std.sys.IoError, std.Malformed } {
+        let rec = build_content_record("", draft)?
+        let _ = write_content(config.vault_path, rec)?
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            upsert_record(mut db, content_to_vault_record(rec))?
+        } catch {
+            e => fail db_err(e),
+        }
+        rec
+    }
+
+    fn update_content(id: str, draft: ContentUpsert) -> ContentRecord fails { std.sys.IoError, std.Malformed } {
+        let rec = build_content_record(id, draft)?
+        let _ = write_content(config.vault_path, rec)?
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            upsert_record(mut db, content_to_vault_record(rec))?
+        } catch {
+            e => fail db_err(e),
+        }
+        rec
+    }
+
+    fn queue_publish_site(id: str) -> PublishQueuedResponse fails { std.sys.IoError, std.NotFound } {
+        let found = find_content_by_id(config.vault_path, id)?
+        let .Some(item) = found else {
+            fail std.NotFound {}
+        }
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        let apr = try {
+            enqueue_approval(mut db, "publish_site", item.path, std.json.encode(item), "ui")?
+        } catch {
+            e => fail db_err(e),
+        }
+        PublishQueuedResponse {
+            status: "pending_approval"
+            approval_id: apr.id
+        }
+    }
+
+    fn list_approvals() -> Vec<ApprovalItem> fails { std.sys.IoError } {
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            taku_backend.list_approvals(mut db)?
+        } catch {
+            e => fail db_err(e),
+        }
+    }
+
+    fn approve(id: str) -> ApprovalItem fails { std.sys.IoError, std.Malformed, std.NotFound } {
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            approve_item(mut db, config.vault_path, config.site_root, id)?
+        } catch {
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+            std.Malformed { at } => fail std.Malformed { at },
+            std.NotFound {} => fail std.NotFound {},
+            e => fail db_err(e),
+        }
+    }
+
+    fn reject(id: str) -> ApprovalItem fails { std.sys.IoError, std.NotFound } {
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            reject_item(mut db, id)?
+        } catch {
+            std.NotFound {} => fail std.NotFound {},
+            e => fail db_err(e),
+        }
+    }
+
+    fn kiroku() -> KirokuStatus fails { std.sys.IoError } {
+        read_kiroku_status(config.kiroku_db_path)?
+    }
+
+    fn daily() -> DailyBrief fails { std.sys.IoError } {
+        read_daily_brief(config)?
     }
 
     fn search(q: Option<str>) -> SearchResponse fails { std.sys.IoError } {

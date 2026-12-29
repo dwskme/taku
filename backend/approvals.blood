@@ -1,0 +1,171 @@
+namespace taku_backend
+
+priv fn approval_cell_str(rows: bsqlite.RowSet, row: u64, col: u64) -> str {
+    let .Some(val) = rows.cell(row, col) else { return "" }
+    val.as_str() ?? ""
+}
+
+priv fn approval_cell_i64(rows: bsqlite.RowSet, row: u64, col: u64) -> i64 {
+    let .Some(val) = rows.cell(row, col) else { return 0 }
+    val.as_i64() ?? 0
+}
+
+priv fn row_to_approval(rows: bsqlite.RowSet, i: u64) -> ApprovalItem {
+    ApprovalItem {
+        id: approval_cell_str(rows, i, 0)
+        action: approval_cell_str(rows, i, 1)
+        target_path: approval_cell_str(rows, i, 2)
+        payload_json: approval_cell_str(rows, i, 3)
+        requested_by: approval_cell_str(rows, i, 4)
+        status: approval_cell_str(rows, i, 5)
+        created_at: approval_cell_str(rows, i, 6)
+        resolved_at: approval_cell_str(rows, i, 7)
+    }
+}
+
+pub fn enqueue_approval(
+    mut db: bsqlite.Database,
+    action: str,
+    target_path: str,
+    payload_json: str,
+    requested_by: str,
+) -> ApprovalItem needs { std.sys.Fs } fails { bsqlite.Error } {
+    let count_rows = db.query_params("SELECT COUNT(*) FROM pending_approvals;", [])?
+    let next_num = if count_rows.is_empty() { 1 } else { approval_cell_i64(count_rows, 0, 0) + 1 }
+    let id = "apr-$next_num"
+    let _ = db.exec_params(
+        """
+        INSERT INTO pending_approvals (id, action, target_path, payload_json, requested_by, status, created_at)
+        VALUES (?, ?, ?, ?, ?, 'pending', datetime('now'));
+        """,
+        [
+            bsqlite.OwnedVal.text(id),
+            bsqlite.OwnedVal.text(action),
+            bsqlite.OwnedVal.text(target_path),
+            bsqlite.OwnedVal.text(payload_json),
+            bsqlite.OwnedVal.text(requested_by),
+        ],
+    )?
+    let rows = db.query_params(
+        """
+        SELECT id, action, target_path, payload_json, requested_by, status, created_at, COALESCE(resolved_at, '')
+        FROM pending_approvals WHERE id = ?;
+        """,
+        [bsqlite.OwnedVal.text(id)],
+    )?
+    if rows.is_empty() {
+        return ApprovalItem {
+            id: id
+            action: action.clone()
+            target_path: target_path.clone()
+            payload_json: payload_json.clone()
+            requested_by: requested_by.clone()
+            status: "pending"
+            created_at: ""
+            resolved_at: ""
+        }
+    }
+    row_to_approval(rows, 0)
+}
+
+pub fn list_approvals(mut db: bsqlite.Database) -> Vec<ApprovalItem> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params(
+        """
+        SELECT id, action, target_path, payload_json, requested_by, status, created_at, COALESCE(resolved_at, '')
+        FROM pending_approvals
+        ORDER BY rowid DESC;
+        """,
+        [],
+    )?
+    let out: Vec<ApprovalItem> = []
+    for i in 0..rows.len() {
+        out.push(row_to_approval(rows, i))
+    }
+    out
+}
+
+priv fn get_approval(mut db: bsqlite.Database, id: str) -> Option<ApprovalItem> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params(
+        """
+        SELECT id, action, target_path, payload_json, requested_by, status, created_at, COALESCE(resolved_at, '')
+        FROM pending_approvals WHERE id = ?;
+        """,
+        [bsqlite.OwnedVal.text(id)],
+    )?
+    if rows.is_empty() { return .None }
+    .Some(row_to_approval(rows, 0))
+}
+
+priv fn extract_slug_from_rel_path(rel_path: str) -> str fails { std.Malformed } {
+    let parts = rel_path.split("/")
+    if parts.is_empty() { fail std.Malformed { at: 0 } }
+    let leaf = parts[parts.len() - 1]
+    let stem = if leaf.ends_with(".md") && leaf.len() > 3 {
+        leaf[0..(leaf.len() - 3)].clone()
+    } else if leaf.ends_with(".mdx") && leaf.len() > 4 {
+        leaf[0..(leaf.len() - 4)].clone()
+    } else {
+        leaf.clone()
+    }
+    validate_slug(stem)?
+    stem
+}
+
+priv fn execute_publish_site(vault_path: str, site_root: str, target_path: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if target_path.contains("..") {
+        fail std.Malformed { at: 0 }
+    }
+    let src_path = std.path.join(vault_path, target_path)
+    let raw = std.sys.Fs.read_text(src_path)?
+    let (fm, body) = parse_frontmatter(raw)
+    let title = fm.lookup("title") ?? ""
+    if title.is_empty() || body.is_empty() {
+        fail std.Malformed { at: 0 }
+    }
+    let slug = extract_slug_from_rel_path(target_path)?
+    let sub = if target_path.starts_with("projects/") {
+        "src/content/projects"
+    } else {
+        "src/content/articles"
+    }
+    let dest_dir = std.path.join(site_root, sub)
+    std.sys.Fs.make_dir_all(dest_dir)?
+    let dest_file = std.path.join(dest_dir, "$slug.mdx")
+    std.sys.write_text(dest_file, raw)?
+}
+
+pub fn approve_item(
+    mut db: bsqlite.Database,
+    vault_path: str,
+    site_root: str,
+    id: str,
+) -> ApprovalItem needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError, std.Malformed, std.NotFound } {
+    let .Some(item) = get_approval(mut db, id)? else {
+        fail std.NotFound {}
+    }
+    if item.action == "publish_site" && item.status == "pending" {
+        execute_publish_site(vault_path, site_root, item.target_path)?
+    }
+    let _ = db.exec_params(
+        "UPDATE pending_approvals SET status = 'approved', resolved_at = datetime('now') WHERE id = ?;",
+        [bsqlite.OwnedVal.text(id)],
+    )?
+    let .Some(updated) = get_approval(mut db, id)? else {
+        fail std.NotFound {}
+    }
+    updated
+}
+
+pub fn reject_item(mut db: bsqlite.Database, id: str) -> ApprovalItem needs { std.sys.Fs } fails { bsqlite.Error, std.NotFound } {
+    let .Some(_) = get_approval(mut db, id)? else {
+        fail std.NotFound {}
+    }
+    let _ = db.exec_params(
+        "UPDATE pending_approvals SET status = 'rejected', resolved_at = datetime('now') WHERE id = ?;",
+        [bsqlite.OwnedVal.text(id)],
+    )?
+    let .Some(updated) = get_approval(mut db, id)? else {
+        fail std.NotFound {}
+    }
+    updated
+}

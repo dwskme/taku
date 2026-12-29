@@ -1,0 +1,284 @@
+namespace taku_backend
+
+@derive(std.Json)
+priv struct McpSearchArgs {
+    pub q: str
+}
+
+@derive(std.Json)
+priv struct McpContentListArgs {
+    pub platform: Option<str> = .None
+    pub status: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct McpPublishArgs {
+    pub id: str
+}
+
+priv fn make_tool(name: str, desc: str, schema_json: str) -> mcp.Tool fails { mcp.Error } {
+    let schema = mcp.Schema.parse(schema_json)?
+    mcp.Tool.new(name.clone(), desc.clone(), move schema)
+}
+
+pub fn build_mcp_catalog() -> mcp.Catalog fails { mcp.Error } {
+    let tools: Vec<mcp.Tool> = [
+        make_tool(
+            "vault_search",
+            "Ranked SQLite FTS5 search across Taku vault records.",
+            r#"{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}"#,
+        )?,
+        make_tool(
+            "content_list",
+            "List vault content drafts optionally filtered by platform and status.",
+            r#"{"type":"object","properties":{"platform":{"type":"string"},"status":{"type":"string"}}}"#,
+        )?,
+        make_tool(
+            "content_create",
+            "Create or update a vault Markdown+YAML content draft and reindex FTS5.",
+            r#"{"type":"object","properties":{"title":{"type":"string"},"platform":{"type":"string"},"slug":{"type":"string"},"status":{"type":"string"},"body":{"type":"string"}},"required":["title","platform"]}"#,
+        )?,
+        make_tool(
+            "projects_scan",
+            "Run shallow Project Radar scan across configured dev_roots.",
+            r#"{"type":"object","properties":{}}"#,
+        )?,
+        make_tool(
+            "daily_brief",
+            "Read daily backlog, reminders, Kiroku count, and pending approvals.",
+            r#"{"type":"object","properties":{}}"#,
+        )?,
+        make_tool(
+            "kiroku_status",
+            "Read-only snapshot of active Kiroku media items.",
+            r#"{"type":"object","properties":{}}"#,
+        )?,
+        make_tool(
+            "content_publish_site",
+            "Queue a vault content item for human-approved publish to samirkc.dev (never publishes autonomously).",
+            r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#,
+        )?,
+    ]
+    mcp.Catalog.new(mcp.Catalog.Spec { tools: tools })?
+}
+
+pub fn dispatch_mcp_tool(config: TakuConfig, call: mcp.Tool.Call) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process } {
+    if call.name == "vault_search" {
+        let args = match try call.decode<McpSearchArgs>() {
+            .Ok(a) => a,
+            .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+        }
+        let resp = try {
+            let db = open_ready_db(config.db_path)?
+            defer bsqlite.Database.close(move db)
+            let hits = try {
+                search_records(mut db, args.q, 20)?
+            } catch {
+                bsqlite.Error.Sql { .. } | bsqlite.Error.Usage | bsqlite.Error.Unsupported => [],
+                e => fail std.sys.IoError { kind: .Other { code: 0 }, path: bsqlite.error_text(e) },
+            }
+            SearchResponse { query: args.q.clone(), hits: hits }
+        } catch {
+            std.sys.IoError { path, .. } => return mcp.Tool.Result.error("search failed: $path"),
+        }
+        return mcp.Tool.Result.text(std.json.encode(resp))
+    }
+
+    if call.name == "content_list" {
+        let args = match try call.decode<McpContentListArgs>() {
+            .Ok(a) => a,
+            .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+        }
+        let p = args.platform ?? ""
+        let s = args.status ?? ""
+        let items = try {
+            list_content(config.vault_path, p, s)?
+        } catch {
+            std.sys.IoError { path, .. } => return mcp.Tool.Result.error("content_list failed: $path"),
+        }
+        return mcp.Tool.Result.text(std.json.encode(items))
+    }
+
+    if call.name == "content_create" {
+        let draft = match try call.decode<ContentUpsert>() {
+            .Ok(d) => d,
+            .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+        }
+        let rec = try {
+            let built = build_content_record("", draft)?
+            let _ = write_content(config.vault_path, built)?
+            let db = open_ready_db(config.db_path)?
+            defer bsqlite.Database.close(move db)
+            try {
+                upsert_record(mut db, content_to_vault_record(built))?
+            } catch {
+                e => fail std.sys.IoError { kind: .Other { code: 0 }, path: bsqlite.error_text(e) },
+            }
+            built
+        } catch {
+            std.Malformed { .. } => return mcp.Tool.Result.error("invalid platform or slug"),
+            std.sys.IoError { path, .. } => return mcp.Tool.Result.error("content_create failed: $path"),
+        }
+        return mcp.Tool.Result.text(std.json.encode(rec))
+    }
+
+    if call.name == "projects_scan" {
+        let res = try {
+            let repos = scan_dev_roots(config.dev_roots)?
+            let db = open_ready_db(config.db_path)?
+            defer bsqlite.Database.close(move db)
+            for i in 0..repos.len() {
+                let proj = radar_repo_to_project(repos[i])
+                let wrote = try {
+                    let _ = write_project(config.vault_path, proj)?
+                    true
+                } catch {
+                    std.Malformed { .. } => false,
+                    _ => ?,
+                }
+                if wrote {
+                    try {
+                        upsert_record(mut db, project_to_vault_record(proj))?
+                    } catch {
+                        e => fail std.sys.IoError { kind: .Other { code: 0 }, path: bsqlite.error_text(e) },
+                    }
+                }
+            }
+            RadarScanResult { scanned: repos.len(), repos: repos }
+        } catch {
+            std.sys.IoError { path, .. } => return mcp.Tool.Result.error("projects_scan failed: $path"),
+        }
+        return mcp.Tool.Result.text(std.json.encode(res))
+    }
+
+    if call.name == "daily_brief" {
+        let brief = try {
+            read_daily_brief(config)?
+        } catch {
+            std.sys.IoError { path, .. } => return mcp.Tool.Result.error("daily_brief failed: $path"),
+        }
+        return mcp.Tool.Result.text(std.json.encode(brief))
+    }
+
+    if call.name == "kiroku_status" {
+        let status = try {
+            read_kiroku_status(config.kiroku_db_path)?
+        } catch {
+            std.sys.IoError { path, .. } => return mcp.Tool.Result.error("kiroku_status failed: $path"),
+        }
+        return mcp.Tool.Result.text(std.json.encode(status))
+    }
+
+    if call.name == "content_publish_site" {
+        let args = match try call.decode<McpPublishArgs>() {
+            .Ok(a) => a,
+            .Err(bad) => return mcp.Tool.Result.error(bad.format()),
+        }
+        let queued = try {
+            let found = find_content_by_id(config.vault_path, args.id)?
+            let .Some(item) = found else {
+                return mcp.Tool.Result.error("content item not found: ${args.id}")
+            }
+            let db = open_ready_db(config.db_path)?
+            defer bsqlite.Database.close(move db)
+            let apr = try {
+                enqueue_approval(mut db, "publish_site", item.path, std.json.encode(item), "mcp")?
+            } catch {
+                e => fail std.sys.IoError { kind: .Other { code: 0 }, path: bsqlite.error_text(e) },
+            }
+            PublishQueuedResponse { status: "pending_approval", approval_id: apr.id }
+        } catch {
+            std.sys.IoError { path, .. } => return mcp.Tool.Result.error("content_publish_site failed: $path"),
+        }
+        return mcp.Tool.Result.text(std.json.encode(queued))
+    }
+
+    mcp.Tool.Result.error("unknown tool: ${call.name}")
+}
+
+priv fn flush_mcp_outbound(mut session: mcp.Session) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let msgs = session.take_outbound()
+    for i in 0..msgs.len() {
+        let out = std.bytes.Bytes.with_capacity(msgs[i].bytes.len() + 1)
+        out.push_bytes(msgs[i].bytes.view_of())
+        out.push_byte('\n')
+        std.sys.Stdio.write_out(out.view_of())?
+    }
+}
+
+pub fn run_mcp_stdio(config: TakuConfig) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    let ok = try {
+        let catalog = build_mcp_catalog()?
+        let session = mcp.Session.new(mcp.Session.Config.new("taku", "0.4.0"), move catalog)?
+        let framer = mcp.LineFramer.new(session.max_message_bytes())?
+        let rx = std.bytes.Bytes.with_capacity(4096)
+        let line = std.bytes.Bytes.with_capacity(4096)
+
+        while true {
+            rx.clear()
+            let n = std.sys.Stdio.read_in(mut rx)?
+            if n == 0 {
+                line.clear()
+                match framer.finish_into(mut line) {
+                    .Line => {
+                        if session.feed(line.view_of()) is .Some(ev) {
+                            match move ev {
+                                .CallTool(call) => {
+                                    let res = dispatch_mcp_tool(config, call)
+                                    let _ = session.reply_tool(call.id, move res)
+                                },
+                                _ => (),
+                            }
+                        }
+                        flush_mcp_outbound(mut session)?
+                    },
+                    .TooLong => {
+                        session.reject_oversized()
+                        flush_mcp_outbound(mut session)?
+                    },
+                    .Empty => (),
+                }
+                break
+            }
+            let pos: u64 = 0
+            let view = rx.view_of()
+            while pos < view.len() {
+                line.clear()
+                match framer.feed(view[pos..view.len()], mut line) {
+                    .Line { consumed } => {
+                        pos += consumed
+                        if session.feed(line.view_of()) is .Some(ev) {
+                            match move ev {
+                                .CallTool(call) => {
+                                    let res = dispatch_mcp_tool(config, call)
+                                    let _ = session.reply_tool(call.id, move res)
+                                },
+                                _ => (),
+                            }
+                        }
+                        flush_mcp_outbound(mut session)?
+                    },
+                    .TooLong { consumed } => {
+                        pos += consumed
+                        session.reject_oversized()
+                        flush_mcp_outbound(mut session)?
+                    },
+                    .NeedMore => {
+                        pos = view.len()
+                    },
+                }
+            }
+        }
+        true
+    } catch {
+        mcp.Error { message, .. } => {
+            std.sys.Stdio.eprintln("taku-mcp: $message")
+            false
+        },
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("taku-mcp: io error: $path")
+            false
+        },
+    }
+    if ok { 0 } else { 1 }
+}

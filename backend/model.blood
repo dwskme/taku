@@ -53,6 +53,73 @@ pub struct RadarScanResult {
 }
 
 @derive(std.Json, Eq, Show)
+pub struct ContentRecord {
+    pub id: str
+    pub slug: str
+    pub title: str
+    pub platform: str
+    pub status: str
+    pub created: str = ""
+    pub updated: str = ""
+    pub project: str = ""
+    pub body: str = ""
+    pub path: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ContentUpsert {
+    pub slug: str = ""
+    pub title: str
+    pub platform: str
+    pub status: str = "draft"
+    pub created: str = ""
+    pub updated: str = ""
+    pub project: str = ""
+    pub body: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct PublishQueuedResponse {
+    pub status: str
+    pub approval_id: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ApprovalItem {
+    pub id: str
+    pub action: str
+    pub target_path: str
+    pub payload_json: str
+    pub requested_by: str
+    pub status: str
+    pub created_at: str
+    pub resolved_at: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct KirokuItem {
+    pub title: str
+    pub media_type: str
+    pub status: str
+    pub progress: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct KirokuStatus {
+    pub available: bool
+    pub items: Vec<KirokuItem>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct DailyBrief {
+    pub date: str
+    pub backlog: Vec<str>
+    pub reminders: Vec<str>
+    pub kiroku_count: u64
+    pub pending_approvals: u64
+}
+
+@derive(std.Json, Eq, Show)
 pub struct VaultRecord {
     pub id: str
     pub kind: str

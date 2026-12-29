@@ -226,3 +226,155 @@ test "radar scan indexes shallow repo metadata and invalid FTS5 queries return e
         }
     }
 }
+
+test "content CRUD, human approval publish-site flow, and reject flow" {
+    provide { std.sys.Host } {
+        let vault_dir = std.r#test.TempDir.with_prefix("taku-content-vault-")?
+        defer std.r#test.TempDir.close(move vault_dir)?
+        let site_dir = std.r#test.TempDir.with_prefix("taku-content-site-")?
+        defer std.r#test.TempDir.close(move site_dir)?
+
+        let vault_path = vault_dir.path().clone()
+        let db_path = std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+        let site_root = site_dir.path().clone()
+        let cfg = TakuConfig {
+            vault_path: vault_path.clone()
+            db_path: db_path
+            site_root: site_root.clone()
+        }
+
+        provide { TakuApi.Live(cfg), TakuCorsApp(cfg.cors_origin), http.Call.Loopback } {
+            let api = TakuApi.Http.Client { base: "http://127.0.0.1:4177" }
+
+            // Create content draft via POST /api/content
+            let created = api.create_content(ContentUpsert {
+                slug: "blood-backend"
+                title: "Why We Built Taku in Blood"
+                platform: "blog"
+                status: "draft"
+                created: "2026-12-30"
+                body: "Zero-FFI SQLite FTS5 and capability-gated HTTP in Blood."
+            })?
+            assert created.id == "blog--blood-backend"
+            assert created.path == "content/blog/blood-backend.md"
+
+            // Update via PUT /api/content/{id}
+            let updated = api.update_content(created.id, ContentUpsert {
+                title: "Why We Built Taku in Blood v0.0.26"
+                platform: "blog"
+                status: "ready"
+                created: "2026-12-30"
+                body: "Updated body with Swiss editorial architecture."
+            })?
+            assert updated.status == "ready"
+
+            // List filtered by platform and status
+            let listed = api.list_content(.Some("blog"), .Some("ready"))?
+            assert listed.len() == 1
+            assert listed[0].id == "blog--blood-backend"
+
+            // Queue publish-site: MUST NOT write to site_root until approved
+            let queued = api.queue_publish_site(created.id)?
+            assert queued.status == "pending_approval"
+            let dest_mdx = std.path.join(std.path.join(site_root, "src/content/articles"), "blood-backend.mdx")
+            assert !std.sys.Fs.exists(dest_mdx)?
+
+            let approvals = api.list_approvals()?
+            assert approvals.len() == 1
+            assert approvals[0].status == "pending"
+
+            // Approve -> writes validated MDX to site_root and marks approved
+            let approved = api.approve(queued.approval_id)?
+            assert approved.status == "approved"
+            assert std.sys.Fs.exists(dest_mdx)?
+
+            // Queue a second publish and reject it
+            let queued2 = api.queue_publish_site(created.id)?
+            let rejected = api.reject(queued2.approval_id)?
+            assert rejected.status == "rejected"
+        }
+    }
+}
+
+test "kiroku missing-DB fallback, daily brief, and MCP tool catalog + safety gate" {
+    provide { std.sys.Host } {
+        let vault_dir = std.r#test.TempDir.with_prefix("taku-hub-vault-")?
+        defer std.r#test.TempDir.close(move vault_dir)?
+        let site_dir = std.r#test.TempDir.with_prefix("taku-hub-site-")?
+        defer std.r#test.TempDir.close(move site_dir)?
+
+        let vault_path = vault_dir.path().clone()
+        let daily_dir = std.path.join(vault_path, "daily")
+        std.sys.Fs.make_dir_all(daily_dir)?
+        std.sys.write_text(
+            std.path.join(daily_dir, "backlog.md"),
+            "# Today\n- [ ] Ship Taku Beta 0.5\n- Review approval queue\n",
+        )?
+
+        let db_path = std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+        let cfg = TakuConfig {
+            vault_path: vault_path.clone()
+            db_path: db_path
+            site_root: site_dir.path().clone()
+            kiroku_db_path: std.path.join(vault_path, "missing-kiroku.db")
+            enable_reminders: false
+        }
+
+        provide { TakuApi.Live(cfg), TakuCorsApp(cfg.cors_origin), http.Call.Loopback } {
+            let api = TakuApi.Http.Client { base: "http://127.0.0.1:4177" }
+
+            // Kiroku missing DB returns available=false gracefully
+            let kiroku = api.kiroku()?
+            assert kiroku.available == false
+            assert kiroku.items.is_empty()
+
+            // Daily brief reads backlog.md
+            let daily = api.daily()?
+            assert daily.backlog.len() == 2
+            assert daily.backlog[0] == "Ship Taku Beta 0.5"
+            assert daily.kiroku_count == 0
+        }
+
+        // MCP catalog has all 7 required tools and content_publish_site enqueues approval
+        let catalog = build_mcp_catalog()?
+        assert catalog.tools().len() == 7
+
+        let session = mcp.Session.new(mcp.Session.Config.new("taku", "0.4.0"), move catalog)?
+        let init_msg = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"#
+        let _ = session.feed(std.bytes.of_str(init_msg).view_of())
+        let _ = session.take_outbound()
+
+        let create_msg = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"content_create","arguments":{"title":"MCP Draft","platform":"linkedin","slug":"mcp-draft","body":"Drafted over stdio MCP."}}}"#
+        if session.feed(std.bytes.of_str(create_msg).view_of()) is .Some(ev) {
+            match move ev {
+                .CallTool(call) => {
+                    let res = dispatch_mcp_tool(cfg, call)
+                    assert res.status == .Ok
+                },
+                _ => assert false,
+            }
+        } else {
+            assert false
+        }
+
+        let pub_msg = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"content_publish_site","arguments":{"id":"linkedin--mcp-draft"}}}"#
+        if session.feed(std.bytes.of_str(pub_msg).view_of()) is .Some(ev) {
+            match move ev {
+                .CallTool(call) => {
+                    let res = dispatch_mcp_tool(cfg, call)
+                    assert res.status == .Ok
+                },
+                _ => assert false,
+            }
+        } else {
+            assert false
+        }
+
+        // Confirm MCP publish queued an approval and did NOT write to site_root
+        let db = open_ready_db(cfg.db_path)?
+        defer bsqlite.Database.close(move db)
+        assert count_pending_approvals(mut db)? == 1
+        let dest = std.path.join(std.path.join(site_dir.path(), "src/content/articles"), "mcp-draft.mdx")
+        assert !std.sys.Fs.exists(dest)?
+    }
+}

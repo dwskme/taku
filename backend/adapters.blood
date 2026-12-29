@@ -1,0 +1,134 @@
+namespace taku_backend
+
+priv fn adapter_cell_str(rows: bsqlite.RowSet, row: u64, col: u64) -> str {
+    let .Some(val) = rows.cell(row, col) else { return "" }
+    val.as_str() ?? ""
+}
+
+// shortcut: expects a Kiroku `items(title, media_type, status, progress)` table; returns available=false on schema mismatch.
+pub fn read_kiroku_status(kiroku_db_path: str) -> KirokuStatus needs { std.sys.Fs } fails { std.sys.IoError } {
+    if kiroku_db_path.is_empty() || !std.sys.Fs.exists(kiroku_db_path)? {
+        return KirokuStatus { available: false, items: [] }
+    }
+    let db = try {
+        bsqlite.Database.open(kiroku_db_path)?
+    } catch {
+        err => {
+            let _ = bsqlite.error_text(err)
+            return KirokuStatus { available: false, items: [] }
+        },
+    }
+    defer bsqlite.Database.close(move db)
+    let rows = try {
+        db.query_params(
+            """
+            SELECT title, COALESCE(media_type, ''), COALESCE(status, ''), COALESCE(progress, '')
+            FROM items
+            WHERE status IN ('watching', 'reading', 'playing', 'in_progress')
+            LIMIT 10;
+            """,
+            [],
+        )?
+    } catch {
+        err => {
+            let _ = bsqlite.error_text(err)
+            return KirokuStatus { available: false, items: [] }
+        },
+    }
+    let items: Vec<KirokuItem> = []
+    for i in 0..rows.len() {
+        items.push(KirokuItem {
+            title: adapter_cell_str(rows, i, 0)
+            media_type: adapter_cell_str(rows, i, 1)
+            status: adapter_cell_str(rows, i, 2)
+            progress: adapter_cell_str(rows, i, 3)
+        })
+    }
+    KirokuStatus { available: true, items: items }
+}
+
+priv fn read_daily_backlog(vault_path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(std.path.join(vault_path, "daily"), "backlog.md")
+    if !std.sys.Fs.exists(path)? {
+        return []
+    }
+    let raw = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.Malformed { .. } => return [],
+        _ => ?,
+    }
+    let lines = raw.lines()
+    let items: Vec<str> = []
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.starts_with("- [ ] ") {
+            items.push(line[6..line.len()].trim())
+        } else if line.starts_with("- ") {
+            items.push(line[2..line.len()].trim())
+        } else if line.starts_with("* ") {
+            items.push(line[2..line.len()].trim())
+        }
+        if items.len() >= 10 { break }
+    }
+    items
+}
+
+priv fn read_apple_reminders() -> Vec<str> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: "osascript"
+        args: ["-e", "tell application \"Reminders\" to get name of (reminders whose completed is false)"]
+        cwd: ""
+        stdout: std.sys.Stream.Capture
+        stderr: std.sys.Stream.Capture
+        timeout_ns: 2_000_000_000
+    }
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return [],
+        std.sys.Nonzero { .. } => return [],
+    }
+    let trimmed = out.stdout.trim()
+    if trimmed.is_empty() { return [] }
+    let parts = trimmed.split(",")
+    let items: Vec<str> = []
+    for i in 0..parts.len() {
+        let item = parts[i].trim()
+        if !item.is_empty() {
+            items.push(item)
+        }
+        if items.len() >= 10 { break }
+    }
+    items
+}
+
+pub fn read_daily_brief(config: TakuConfig) -> DailyBrief needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let backlog = read_daily_backlog(config.vault_path)?
+    let reminders = if config.enable_reminders {
+        read_apple_reminders()
+    } else {
+        []
+    }
+    let kiroku = read_kiroku_status(config.kiroku_db_path)?
+    let db = open_ready_db(config.db_path)?
+    defer bsqlite.Database.close(move db)
+    let pending = try {
+        count_pending_approvals(mut db)?
+    } catch {
+        e => fail std.sys.IoError { kind: .Other { code: 0 }, path: bsqlite.error_text(e) },
+    }
+    let date = try {
+        let rows = db.query_params("SELECT date('now');", [])?
+        if rows.is_empty() { "today" } else { adapter_cell_str(rows, 0, 0) }
+    } catch {
+        err => fail std.sys.IoError { kind: .Other { code: 0 }, path: bsqlite.error_text(err) },
+    }
+    DailyBrief {
+        date: date
+        backlog: backlog
+        reminders: reminders
+        kiroku_count: kiroku.items.len()
+        pending_approvals: pending
+    }
+}
