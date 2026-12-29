@@ -13,6 +13,8 @@ export interface ProjectRecord {
   summary: string;
   repo_path: string;
   repo_url: string;
+  tech?: string[];
+  latest_tag?: string;
   body: string;
 }
 
@@ -48,6 +50,69 @@ export interface SearchHit {
 export interface SearchResponse {
   query: string;
   hits: SearchHit[];
+}
+
+export type ContentPlatform = "linkedin" | "x" | "reddit" | "blog";
+
+export interface ContentRecord {
+  id: string;
+  slug: string;
+  title: string;
+  platform: string;
+  status: string;
+  project?: string;
+  updated?: string;
+  path?: string;
+  body: string;
+  raw?: string;
+}
+
+export interface ContentDraftInput {
+  id?: string;
+  slug: string;
+  title: string;
+  platform: ContentPlatform;
+  status: string;
+  project?: string;
+  body: string;
+}
+
+export interface PublishQueueResult {
+  status: string;
+  approval_id: string | number;
+}
+
+export interface ApprovalItem {
+  id: string | number;
+  action: string;
+  status: string;
+  target_path?: string;
+  target?: string;
+  summary?: string;
+  requested_by?: string;
+  payload_json?: string;
+  created_at?: string;
+  resolved_at?: string;
+}
+
+export interface KirokuItem {
+  title: string;
+  media_type: string;
+  status: string;
+  progress: string;
+}
+
+export interface KirokuResponse {
+  available: boolean;
+  items: KirokuItem[];
+}
+
+export interface DailyBrief {
+  date: string;
+  backlog: string[];
+  reminders: string[];
+  kiroku_count: number;
+  pending_approvals: number;
 }
 
 export type ApiResult<T> =
@@ -123,12 +188,137 @@ export function searchVault(q: string, fetcher?: Fetcher): Promise<ApiResult<Sea
   return requestJson<SearchResponse>(`/search?q=${qs}`, { method: "GET" }, fetcher);
 }
 
+export function fetchContent(
+  platform?: string,
+  status?: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<ContentRecord[]>> {
+  const params = new URLSearchParams();
+  if (platform && platform !== "all") params.set("platform", platform);
+  if (status && status !== "all") params.set("status", status);
+  const query = params.toString();
+  return requestJson<ContentRecord[]>(
+    query ? `/content?${query}` : "/content",
+    { method: "GET" },
+    fetcher,
+  );
+}
+
+export function saveContent(
+  draft: ContentDraftInput,
+  fetcher?: Fetcher,
+): Promise<ApiResult<ContentRecord>> {
+  const payload = {
+    slug: draft.slug,
+    title: draft.title,
+    platform: draft.platform,
+    status: draft.status,
+    project: draft.project ?? "",
+    body: draft.body,
+  };
+  const path = draft.id ? `/content/${encodeURIComponent(draft.id)}` : "/content";
+  return requestJson<ContentRecord>(
+    path,
+    {
+      method: draft.id ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    fetcher,
+  );
+}
+
+export function queuePublishSite(
+  id: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<PublishQueueResult>> {
+  return requestJson<PublishQueueResult>(
+    `/content/${encodeURIComponent(id)}/publish-site`,
+    { method: "POST" },
+    fetcher,
+  );
+}
+
+export function fetchApprovals(fetcher?: Fetcher): Promise<ApiResult<ApprovalItem[]>> {
+  return requestJson<ApprovalItem[]>("/approvals", { method: "GET" }, fetcher);
+}
+
+export function approveItem(
+  id: string | number,
+  fetcher?: Fetcher,
+): Promise<ApiResult<ApprovalItem>> {
+  return requestJson<ApprovalItem>(
+    `/approvals/${encodeURIComponent(String(id))}/approve`,
+    { method: "POST" },
+    fetcher,
+  );
+}
+
+export function rejectItem(
+  id: string | number,
+  fetcher?: Fetcher,
+): Promise<ApiResult<ApprovalItem>> {
+  return requestJson<ApprovalItem>(
+    `/approvals/${encodeURIComponent(String(id))}/reject`,
+    { method: "POST" },
+    fetcher,
+  );
+}
+
+export function fetchDaily(fetcher?: Fetcher): Promise<ApiResult<DailyBrief>> {
+  return requestJson<DailyBrief>("/daily", { method: "GET" }, fetcher);
+}
+
+export function fetchKiroku(fetcher?: Fetcher): Promise<ApiResult<KirokuResponse>> {
+  return requestJson<KirokuResponse>("/kiroku", { method: "GET" }, fetcher);
+}
+
 export function repoDisplayName(repo: RadarRepo): string {
   return repo.name || repo.title || repo.slug;
 }
 
 export function repoLatestCommit(repo: RadarRepo): string {
   return repo.latest_commit || repo.recent_commits?.[0] || repo.commits?.[0] || "";
+}
+
+export function slugifyTitle(title: string): string {
+  const clean = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return clean || "untitled-draft";
+}
+
+export function contentRecordToMarkdown(item: ContentRecord): string {
+  if (item.raw?.trim()) return item.raw;
+  const safeTitle = (item.title || item.slug).replace(/"/g, '\\"');
+  const projectLine = item.project ? `\nproject: "${item.project}"` : "";
+  return `---
+title: "${safeTitle}"
+platform: "${item.platform || "linkedin"}"
+status: "${item.status || "draft"}"${projectLine}
+---
+
+${item.body.trim()}`;
+}
+
+export function formatCopyBundle(
+  platform: ContentPlatform,
+  title: string,
+  body: string,
+  xThread: string[],
+): string {
+  const cleanBody = body.trim();
+  if (platform === "x") {
+    return xThread.map((post, idx) => `${idx + 1}/${xThread.length} ${post}`).join("\n\n");
+  }
+  if (platform === "reddit") {
+    return `${title.trim() || "Untitled"}\n\n${cleanBody}`;
+  }
+  if (platform === "blog") {
+    return `# ${title.trim() || "Untitled"}\n\n${cleanBody}`;
+  }
+  return cleanBody;
 }
 
 export function buildProjectDraft(repo: RadarRepo): string {

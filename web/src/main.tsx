@@ -3,14 +3,30 @@ import { createEffect, createSignal, onCleanup } from "solid-js";
 import { MarkdownEditor } from "./components/MarkdownEditor";
 import { Shell } from "./components/Shell";
 import {
+  type ApprovalItem,
+  type ContentPlatform,
+  type ContentRecord,
+  type DailyBrief,
+  type KirokuResponse,
   type RadarRepo,
   type SearchHit,
+  approveItem,
   buildProjectDraft,
+  contentRecordToMarkdown,
+  fetchApprovals,
+  fetchContent,
+  fetchDaily,
+  fetchKiroku,
   fetchProjects,
+  formatCopyBundle,
+  queuePublishSite,
+  rejectItem,
   repoDisplayName,
   repoLatestCommit,
+  saveContent,
   scanRadar,
   searchVault,
+  slugifyTitle,
 } from "./lib/api";
 import { lintLinkedIn, parseFrontmatter, splitXThread } from "./lib/preview";
 import { navigate, pathname } from "./lib/router";
@@ -31,7 +47,23 @@ Honest limit: you still approve every publish by hand. Zero ban risk, zero surpr
 
 How do you keep your drafts portable across tools?`;
 
+const NEW_DRAFT_TEMPLATE = `---
+title: "Untitled draft"
+platform: "linkedin"
+status: "draft"
+project: ""
+---
+
+Write the concrete problem first, then the honest trade-off.`;
+
+const STARTER_FOCUS = [
+  "Review Blood backend contracts and FTS5 index",
+  "Draft next OSS launch post inside Studio",
+  "Scan local repositories in Project Radar",
+];
+
 const [studioDraft, setStudioDraft] = createSignal(SAMPLE_DRAFT);
+const [activeDraftId, setActiveDraftId] = createSignal<string | undefined>(undefined);
 
 const STARTER_REPOS: RadarRepo[] = [
   {
@@ -59,24 +91,95 @@ const STARTER_REPOS: RadarRepo[] = [
     slug: "taku",
     name: "Taku",
     tech: ["Solid 2.0", "Blood", "SQLite"],
-    latest_tag: "v0.2.0",
-    latest_commit: "Phase 2 Blood HTTP API + FTS5 index",
+    latest_tag: "v0.3.0",
+    latest_commit: "Phase 3 Project Radar + FTS5 search",
     summary: "Solid 2.0 + Markdown + MCP studio engine",
   },
 ];
 
 function openStudioWithRepo(repo: RadarRepo): void {
+  setActiveDraftId(undefined);
   setStudioDraft(buildProjectDraft(repo));
   navigate("/studio");
 }
 
+function normalizePlatform(value: unknown): ContentPlatform {
+  if (value === "x" || value === "reddit" || value === "blog") return value;
+  return "linkedin";
+}
+
 function DeskPage() {
+  const [daily, setDaily] = createSignal<DailyBrief | null>(null);
+  const [kiroku, setKiroku] = createSignal<KirokuResponse | null>(null);
+  const [approvals, setApprovals] = createSignal<ApprovalItem[]>([]);
+  const [offline, setOffline] = createSignal(false);
+  const [approvalNote, setApprovalNote] = createSignal("");
+  const [busyApproval, setBusyApproval] = createSignal<string | number | null>(null);
+
+  const loadDesk = async () => {
+    const [dailyRes, kirokuRes, approvalsRes] = await Promise.all([
+      fetchDaily(),
+      fetchKiroku(),
+      fetchApprovals(),
+    ]);
+
+    const allOffline =
+      !dailyRes.ok &&
+      dailyRes.offline &&
+      !kirokuRes.ok &&
+      kirokuRes.offline &&
+      !approvalsRes.ok &&
+      approvalsRes.offline;
+    setOffline(allOffline);
+
+    if (dailyRes.ok) setDaily(dailyRes.data);
+    if (kirokuRes.ok) setKiroku(kirokuRes.data);
+    if (approvalsRes.ok) setApprovals(approvalsRes.data);
+  };
+
+  createEffect(
+    () => true,
+    () => {
+      void loadDesk();
+    },
+  );
+
+  const handleDecision = async (id: string | number, decision: "approve" | "reject") => {
+    setBusyApproval(id);
+    setApprovalNote("");
+    const res = decision === "approve" ? await approveItem(id) : await rejectItem(id);
+    setBusyApproval(null);
+
+    if (res.ok) {
+      setApprovalNote(`Approval #${id} ${res.data.status}.`);
+      await loadDesk();
+      return;
+    }
+    if (res.offline) {
+      setApprovalNote("Offline · start taku-backend to process approvals.");
+      return;
+    }
+    setApprovalNote(`Action failed (${res.status}): ${res.error}`);
+  };
+
+  const focusItems = () => {
+    const list = daily()?.backlog ?? [];
+    return list.length > 0 ? list.slice(0, 3) : STARTER_FOCUS;
+  };
+  const reminders = () => (daily()?.reminders ?? []).slice(0, 3);
+  const pendingApprovals = () => approvals().filter((a) => a.status === "pending");
+
   return (
     <div class="space-y-10">
       <section class="border-b hairline pb-8">
-        <p class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
-          01 · Desk
-        </p>
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <p class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
+            01 · Desk
+          </p>
+          <span class="font-code text-xs" style={{ color: "var(--muted)" }}>
+            {daily()?.date ?? (offline() ? "offline · starter focus" : "local-first")}
+          </span>
+        </div>
         <h1 class="font-editorial mt-2 text-4xl font-normal tracking-tight">
           A quiet desk for engineering, writing, and local craft.
         </h1>
@@ -87,43 +190,137 @@ function DeskPage() {
       </section>
 
       <div class="grid gap-10 md:grid-cols-2">
-        <section>
-          <h2 class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
-            Today · Max 3 Focus
-          </h2>
-          <ul class="mt-4 divide-y hairline border-t border-b hairline text-sm">
-            <li class="py-3">Review Blood Go/No-Go spike report (`docs/BLOOD_SPIKE_REPORT.md`)</li>
-            <li class="py-3">Draft first OSS launch post inside Studio</li>
-            <li class="py-3">Connect shallow Project Radar scan to `~/Development`</li>
-          </ul>
+        <section class="space-y-5">
+          <div>
+            <h2
+              class="font-code text-xs uppercase tracking-widest"
+              style={{ color: "var(--muted)" }}
+            >
+              Today · Max 3 Focus
+            </h2>
+            <ul class="mt-4 divide-y hairline border-t border-b hairline text-sm">
+              {focusItems().map((item) => (
+                <li class="py-3">{item}</li>
+              ))}
+            </ul>
+          </div>
+
+          {reminders().length > 0 && (
+            <div>
+              <h3
+                class="font-code text-xs uppercase tracking-widest"
+                style={{ color: "var(--muted)" }}
+              >
+                Apple Reminders
+              </h3>
+              <ul class="mt-3 divide-y hairline border-t border-b hairline text-sm">
+                {reminders().map((rem) => (
+                  <li class="py-2.5" style={{ color: "var(--muted)" }}>
+                    {rem}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
 
-        <section>
-          <h2 class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
-            Hub Adapters (Read-Only)
-          </h2>
-          <ul class="mt-4 divide-y hairline border-t border-b hairline text-sm">
-            <li class="flex justify-between py-3">
-              <span>Obsidian Vault</span>
-              <span class="font-code text-xs" style={{ color: "var(--muted)" }}>
-                ~/StudioVault
+        <section class="space-y-4">
+          <div class="flex items-baseline justify-between">
+            <h2
+              class="font-code text-xs uppercase tracking-widest"
+              style={{ color: "var(--muted)" }}
+            >
+              Pending Approvals ({pendingApprovals().length})
+            </h2>
+            {approvalNote() && (
+              <span class="font-code text-[11px]" style={{ color: "var(--accent)" }}>
+                {approvalNote()}
               </span>
-            </li>
-            <li class="flex justify-between py-3">
-              <span>Kiroku Watchlist</span>
-              <span class="font-code text-xs" style={{ color: "var(--muted)" }}>
-                ~/.kiroku/library.db
-              </span>
-            </li>
-            <li class="flex justify-between py-3">
-              <span>Apple Reminders</span>
-              <span class="font-code text-xs" style={{ color: "var(--muted)" }}>
-                osascript bridge
-              </span>
-            </li>
-          </ul>
+            )}
+          </div>
+
+          {offline() ? (
+            <p class="border-t border-b hairline py-4 text-sm" style={{ color: "var(--muted)" }}>
+              Backend offline — start <span class="font-code">taku-backend</span> on{" "}
+              <span class="font-code">127.0.0.1:4177</span> to review queued actions.
+            </p>
+          ) : pendingApprovals().length === 0 ? (
+            <p class="border-t border-b hairline py-4 text-sm" style={{ color: "var(--muted)" }}>
+              No pending approvals. External publishes always wait here for your sign-off.
+            </p>
+          ) : (
+            <ul class="divide-y hairline border-t border-b hairline">
+              {pendingApprovals().map((item) => (
+                <li class="flex flex-col gap-2.5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div class="min-w-0 space-y-0.5">
+                    <div class="font-code text-xs">
+                      #{String(item.id)} · {item.action}
+                    </div>
+                    {(item.summary || item.target_path || item.target) && (
+                      <div class="truncate text-sm" style={{ color: "var(--muted)" }}>
+                        {item.summary || item.target_path || item.target}
+                      </div>
+                    )}
+                  </div>
+                  <div class="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      disabled={busyApproval() === item.id}
+                      onClick={() => void handleDecision(item.id, "approve")}
+                      class="rounded-sm border hairline px-2.5 py-1 font-code text-xs cursor-pointer disabled:opacity-50"
+                      style={{ background: "var(--surface)", color: "var(--ink)" }}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyApproval() === item.id}
+                      onClick={() => void handleDecision(item.id, "reject")}
+                      class="rounded-sm border hairline px-2.5 py-1 font-code text-xs cursor-pointer disabled:opacity-50"
+                      style={{ color: "var(--muted)" }}
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
+
+      <section class="border-t hairline pt-6 space-y-3">
+        <div class="flex items-baseline justify-between">
+          <h2 class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
+            Unwind · Kiroku
+          </h2>
+          <span class="font-code text-[11px]" style={{ color: "var(--muted)" }}>
+            ~/.kiroku/library.db (read-only)
+          </span>
+        </div>
+        {kiroku()?.available && (kiroku()?.items.length ?? 0) > 0 ? (
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {(kiroku()?.items ?? []).slice(0, 6).map((item) => (
+              <div
+                class="rounded-sm border hairline px-3.5 py-2.5 space-y-1"
+                style={{ background: "var(--surface)" }}
+              >
+                <div class="font-editorial text-base leading-snug">{item.title}</div>
+                <div class="font-code text-[11px]" style={{ color: "var(--muted)" }}>
+                  {item.media_type} · {item.status}
+                  {item.progress ? ` · ${item.progress}` : ""}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p class="text-sm" style={{ color: "var(--muted)" }}>
+            {offline()
+              ? "Offline · Kiroku read-only strip appears when taku-backend is running."
+              : "No active Kiroku watchlist items found."}
+          </p>
+        )}
+      </section>
     </div>
   );
 }
@@ -147,7 +344,8 @@ function RadarPage() {
               slug: p.slug,
               name: p.title || p.slug,
               summary: p.summary,
-              tech: [],
+              tech: p.tech ?? [],
+              latest_tag: p.latest_tag,
               latest_commit: p.updated ? `updated ${p.updated}` : "",
               repo_path: p.repo_path,
             })),
@@ -264,11 +462,130 @@ function RadarPage() {
 }
 
 function StudioPage() {
-  const [platform, setPlatform] = createSignal<"linkedin" | "x" | "reddit">("linkedin");
+  const [platform, setPlatform] = createSignal<ContentPlatform>("linkedin");
+  const [filter, setFilter] = createSignal<"all" | ContentPlatform>("all");
+  const [drafts, setDrafts] = createSignal<ContentRecord[]>([]);
+  const [vaultNote, setVaultNote] = createSignal("");
+  const [actionNote, setActionNote] = createSignal("");
+  const [copied, setCopied] = createSignal(false);
+  const [saving, setSaving] = createSignal(false);
+  const [queueing, setQueueing] = createSignal(false);
 
   const parsed = () => parseFrontmatter(studioDraft());
   const liLint = () => lintLinkedIn(parsed().body);
   const xThread = () => splitXThread(parsed().body);
+
+  const loadDrafts = async (nextFilter: "all" | ContentPlatform) => {
+    const res = await fetchContent(nextFilter === "all" ? undefined : nextFilter);
+    if (res.ok) {
+      setDrafts(res.data);
+      setVaultNote(res.data.length === 0 ? "No saved drafts yet." : "");
+      return;
+    }
+    if (res.offline) {
+      setDrafts([]);
+      setVaultNote("Offline · local editor active.");
+      return;
+    }
+    setVaultNote(`Error (${res.status}): ${res.error}`);
+  };
+
+  createEffect(
+    () => filter(),
+    (currentFilter) => {
+      void loadDrafts(currentFilter);
+    },
+  );
+
+  const handleNewDraft = () => {
+    setActiveDraftId(undefined);
+    setStudioDraft(NEW_DRAFT_TEMPLATE);
+    setPlatform("linkedin");
+    setActionNote("Started new draft.");
+  };
+
+  const handleSelectDraft = (item: ContentRecord) => {
+    setActiveDraftId(item.id);
+    setStudioDraft(contentRecordToMarkdown(item));
+    setPlatform(normalizePlatform(item.platform));
+    setActionNote(`Loaded ${item.slug}`);
+  };
+
+  const handleSave = async (): Promise<ContentRecord | null> => {
+    setSaving(true);
+    setActionNote("");
+    const fm = parsed().frontmatter;
+    const title = String(fm.title ?? "Untitled draft").trim() || "Untitled draft";
+    const fmPlatform = normalizePlatform(fm.platform ?? platform());
+    const status = String(fm.status ?? "draft").trim() || "draft";
+    const project = String(fm.project ?? "").trim();
+    const slug = slugifyTitle(String(fm.slug ?? title));
+
+    const res = await saveContent({
+      id: activeDraftId(),
+      slug,
+      title,
+      platform: fmPlatform,
+      status,
+      project,
+      body: parsed().body.trim(),
+    });
+    setSaving(false);
+
+    if (res.ok) {
+      setActiveDraftId(res.data.id);
+      setActionNote(`Saved ${res.data.path || `${res.data.platform}/${res.data.slug}.md`}`);
+      await loadDrafts(filter());
+      return res.data;
+    }
+    if (res.offline) {
+      setActionNote("Offline · start taku-backend on 127.0.0.1:4177 to save to vault.");
+      return null;
+    }
+    setActionNote(`Save failed (${res.status}): ${res.error}`);
+    return null;
+  };
+
+  const handleCopyBundle = async () => {
+    const title = String(parsed().frontmatter.title ?? "Untitled");
+    const text = formatCopyBundle(platform(), title, parsed().body, xThread());
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setActionNote(`Copied ${platform()} bundle to clipboard.`);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setActionNote("Clipboard unavailable in this browser context.");
+    }
+  };
+
+  const handleQueuePublish = async () => {
+    if (queueing()) return;
+    setQueueing(true);
+    let targetId = activeDraftId();
+    if (!targetId) {
+      const saved = await handleSave();
+      targetId = saved?.id;
+    }
+    if (!targetId) {
+      setQueueing(false);
+      return;
+    }
+    const res = await queuePublishSite(targetId);
+    setQueueing(false);
+
+    if (res.ok) {
+      setActionNote(
+        `Queued for approval (#${String(res.data.approval_id)}) — approve on Desk to publish.`,
+      );
+      return;
+    }
+    if (res.offline) {
+      setActionNote("Offline · start taku-backend to queue publish approval.");
+      return;
+    }
+    setActionNote(`Queue failed (${res.status}): ${res.error}`);
+  };
 
   return (
     <div class="space-y-6">
@@ -279,11 +596,42 @@ function StudioPage() {
           </p>
           <h1 class="font-editorial mt-2 text-3xl font-normal">Draft &amp; platform preview</h1>
         </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={saving()}
+            onClick={() => void handleSave()}
+            class="rounded-sm border hairline px-3 py-1.5 font-code text-xs cursor-pointer disabled:opacity-50"
+            style={{ background: "var(--surface)", color: "var(--ink)" }}
+          >
+            {saving() ? "Saving…" : "Save to Vault"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCopyBundle()}
+            class="rounded-sm border hairline px-3 py-1.5 font-code text-xs cursor-pointer"
+            style={{ background: "var(--surface)", color: "var(--ink)" }}
+          >
+            {copied() ? "Copied" : "Copy Bundle"}
+          </button>
+          <button
+            type="button"
+            disabled={queueing()}
+            onClick={() => void handleQueuePublish()}
+            class="rounded-sm border hairline px-3 py-1.5 font-code text-xs cursor-pointer disabled:opacity-50"
+            style={{ background: "var(--surface)", color: "var(--accent)" }}
+          >
+            {queueing() ? "Queueing…" : "Queue Publish → samirkc.dev"}
+          </button>
+        </div>
+      </header>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div
           class="flex gap-1 border hairline p-0.5 rounded-sm"
           style={{ background: "var(--surface)" }}
         >
-          {(["linkedin", "x", "reddit"] as const).map((tab) => (
+          {(["linkedin", "x", "reddit", "blog"] as const).map((tab) => (
             <button
               type="button"
               onClick={() => setPlatform(tab)}
@@ -297,9 +645,81 @@ function StudioPage() {
             </button>
           ))}
         </div>
-      </header>
+        {actionNote() && (
+          <span class="font-code text-xs" style={{ color: "var(--muted)" }}>
+            {actionNote()}
+          </span>
+        )}
+      </div>
 
-      <div class="grid gap-6 lg:grid-cols-2">
+      <div class="grid gap-6 lg:grid-cols-[210px_1fr_1fr]">
+        <aside
+          class="flex flex-col rounded-sm border hairline p-3.5 space-y-3"
+          style={{ background: "var(--surface)" }}
+        >
+          <div class="flex items-center justify-between">
+            <span
+              class="font-code text-[11px] uppercase tracking-wider"
+              style={{ color: "var(--muted)" }}
+            >
+              Vault Drafts
+            </span>
+            <button
+              type="button"
+              onClick={handleNewDraft}
+              class="font-code text-[11px] cursor-pointer"
+              style={{ color: "var(--accent)" }}
+            >
+              + New Draft
+            </button>
+          </div>
+
+          <div class="flex flex-wrap gap-1">
+            {(["all", "linkedin", "x", "reddit", "blog"] as const).map((tab) => (
+              <button
+                type="button"
+                onClick={() => setFilter(tab)}
+                class="rounded-sm px-1.5 py-0.5 font-code text-[10px] uppercase cursor-pointer"
+                style={{
+                  background: filter() === tab ? "var(--surface-raised)" : "transparent",
+                  color: filter() === tab ? "var(--ink)" : "var(--muted)",
+                }}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+
+          {drafts().length > 0 ? (
+            <ul class="divide-y hairline border-t hairline text-xs">
+              {drafts().map((item) => (
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDraft(item)}
+                    class="w-full py-2 text-left cursor-pointer transition-colors"
+                    style={{
+                      color: activeDraftId() === item.id ? "var(--ink)" : "var(--muted)",
+                    }}
+                  >
+                    <div class="truncate font-medium">{item.title || item.slug}</div>
+                    <div class="font-code text-[10px]" style={{ color: "var(--muted)" }}>
+                      {item.platform} · {item.status}
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p
+              class="border-t hairline pt-2 font-code text-[11px]"
+              style={{ color: "var(--muted)" }}
+            >
+              {vaultNote() || "No drafts."}
+            </p>
+          )}
+        </aside>
+
         <div
           class="flex flex-col rounded-sm border hairline overflow-hidden"
           style={{ background: "var(--surface)" }}
@@ -377,6 +797,17 @@ function StudioPage() {
                 {parsed().body.trim()}
               </p>
             </div>
+          )}
+
+          {platform() === "blog" && (
+            <article class="space-y-3 text-sm leading-relaxed">
+              <h2 class="font-editorial text-2xl font-normal">
+                {String(parsed().frontmatter.title ?? "Untitled Article")}
+              </h2>
+              <p class="whitespace-pre-wrap" style={{ color: "var(--muted)" }}>
+                {parsed().body.trim()}
+              </p>
+            </article>
           )}
         </div>
       </div>
