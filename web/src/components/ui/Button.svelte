@@ -23,15 +23,15 @@
 
   const variantClasses: Record<NonNullable<Props["variant"]>, string> = {
     default:
-      "border border-rule bg-surface text-ink shadow-[var(--shadow-control)] hover:bg-raised hover:border-rule-strong",
+      "border border-rule-strong bg-raised/70 text-ink shadow-[var(--shadow-control)] hover:bg-raised hover:border-rule-strong",
     primary:
       "border border-ink bg-ink text-canvas shadow-[var(--shadow-control)] hover:opacity-90",
     accent:
-      "border border-accent bg-accent text-accent-on shadow-[var(--shadow-control)] hover:bg-accent-hover hover:border-accent-hover",
+      "border border-accent bg-accent text-accent-on shadow-[var(--shadow-accent)] hover:bg-accent-hover hover:border-accent-hover",
     ghost:
       "border border-transparent bg-transparent text-muted hover:bg-raised hover:text-ink",
     danger:
-      "border border-danger/30 bg-danger-soft text-danger hover:bg-danger hover:text-accent-on hover:border-danger",
+      "border border-danger/35 bg-danger-soft text-danger hover:bg-danger hover:text-accent-on hover:border-danger",
   };
 
   const sizeClasses: Record<NonNullable<Props["size"]>, string> = {
@@ -46,8 +46,8 @@
   aria-busy={loading || undefined}
   class={cn(
     "inline-flex shrink-0 items-center justify-center rounded-[var(--radius-control)] font-medium cursor-pointer select-none",
-    "transition-[background-color,border-color,color,transform,opacity] duration-120 ease-out",
-    "active:scale-[0.985] active:translate-y-[0.5px]",
+    "transition-[background-color,border-color,color,transform,opacity] duration-110 ease-out",
+    "active:scale-[0.98] active:translate-y-[0.5px]",
     "disabled:pointer-events-none disabled:opacity-45 disabled:cursor-not-allowed",
     loading && "opacity-85",
     variantClasses[variant],

@@ -1,5 +1,5 @@
-/* hallmark: v2.0.0 | theme: swiss-editorial-atelier (by request) | scope: app | genre: editorial
- * critique: alabaster/obsidian 60-30-10 studio with 5-tier luminance ladder, terracotta signal, 8pt rhythm, paneforge workbenches; zero eyebrows, zero nested cards, zero glued arrows.
+/* hallmark: v2.0.0 | theme: blood-editorial-studio (by request) | scope: app | genre: editorial
+ * critique: blood-lang inspired 6-theme studio (blood/midnight/swiss/industrial/forest/mocha) with razor borders, 5-tier luminance ladder, machined CTAs, paneforge workbenches; zero eyebrows, zero nested cards, zero glued arrows.
  */
 @import "tailwindcss";
 @import "@fontsource-variable/newsreader";
@@ -13,7 +13,7 @@
   --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* Semantic Color Utilities (maps to :root / [data-theme="obsidian"]) */
+  /* Semantic Color Utilities (maps to active theme block) */
   --color-canvas: var(--bg);
   --color-sunken: var(--surface-sunken);
   --color-surface: var(--surface);
@@ -46,97 +46,264 @@
   --radius-overlay: 10px;
 }
 
+/* Shared motion curves & theme preview swatches (all hex literals live here) */
 :root {
-  /* 60% Architectural Canvas */
-  --bg: #f5f3ee;
-  --surface-sunken: #ece8df;
-
-  /* 30% Structural Surfaces & Hairlines */
-  --surface: #fdfcfa;
-  --surface-raised: #f0ece3;
-  --surface-overlay: #fffefb;
-  --rule: #e2dcd1;
-  --rule-strong: #cec6b8;
-  --highlight-top: rgba(255, 254, 251, 0.85);
-
-  /* Motion Curves (weighted deceleration, zero bounce) */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  --shadow-accent: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 
-  /* Typography Ink Spectrum */
-  --ink: #191816;
-  --ink-2: #45423d;
-  --muted: #615d56;
+  /* Swatch tokens for the 6-theme switcher */
+  --swatch-blood-bg: #09090b;
+  --swatch-blood-surface: #131316;
+  --swatch-blood-accent: #dc1f3a;
 
-  /* 10% Decisive Terracotta Accent */
-  --accent: #b85334;
-  --accent-hover: #a44629;
-  --accent-ink: #9d4024;
-  --accent-soft: #f6e7e1;
-  --accent-on: #fdfcfa;
+  --swatch-midnight-bg: #0a0c10;
+  --swatch-midnight-surface: #11151d;
+  --swatch-midnight-accent: #3b82f6;
 
-  /* Calibrated Semantic States */
-  --ok: #2f6b48;
-  --ok-soft: #e6f0ea;
-  --warn: #8f5b12;
-  --warn-soft: #f6edd9;
-  --danger: #a8322d;
-  --danger-soft: #f7e6e5;
+  --swatch-swiss-bg: #fafaf8;
+  --swatch-swiss-surface: #fffefb;
+  --swatch-swiss-accent: #d92d20;
 
-  /* Elevation & Scrim (multi-pass calibrated studio shadows) */
-  --scrim: rgba(25, 24, 22, 0.32);
-  --shadow-control: 0 1px 2px rgba(25, 24, 22, 0.05), inset 0 1px 0 var(--highlight-top);
-  --shadow-panel: 0 1px 2px rgba(25, 24, 22, 0.04), 0 4px 12px rgba(25, 24, 22, 0.03);
-  --shadow-overlay: 0 12px 32px -4px rgba(25, 24, 22, 0.14), 0 2px 6px rgba(25, 24, 22, 0.06);
+  --swatch-industrial-bg: #e6e4de;
+  --swatch-industrial-surface: #f2f0eb;
+  --swatch-industrial-accent: #cc400a;
 
-  /* Canvas Grid Dot (Visual Lab stage) */
-  --canvas-dot: rgba(25, 24, 22, 0.11);
+  --swatch-forest-bg: #0b110e;
+  --swatch-forest-surface: #121c17;
+  --swatch-forest-accent: #2ea86f;
 
+  --swatch-mocha-bg: #181825;
+  --swatch-mocha-surface: #1e1e2e;
+  --swatch-mocha-accent: #fab387;
+}
+
+/* ============================================================================
+ * 1. BLOOD (Flagship Default Dark — blood-lang.org inspired)
+ * ========================================================================== */
+:root,
+[data-theme="blood"] {
+  --bg: #09090b;
+  --surface-sunken: #050507;
+  --surface: #131316;
+  --surface-raised: #1b1b20;
+  --surface-overlay: #212127;
+  --rule: #26262c;
+  --rule-strong: #3a3a44;
+  --highlight-top: rgba(255, 255, 255, 0.07);
+
+  --ink: #f4f4f6;
+  --ink-2: #c4c4cc;
+  --muted: #90909c;
+
+  --accent: #dc1f3a;
+  --accent-hover: #f02846;
+  --accent-ink: #fb657c;
+  --accent-soft: #2a1018;
+  --accent-on: #fffafb;
+
+  --ok: #4ade80;
+  --ok-soft: #10261a;
+  --warn: #f5b942;
+  --warn-soft: #2b200e;
+  --danger: #f87171;
+  --danger-soft: #2f1416;
+
+  --scrim: rgba(4, 4, 6, 0.72);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--highlight-top);
+  --shadow-overlay: 0 24px 56px -8px rgba(0, 0, 0, 0.78), 0 4px 12px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --canvas-dot: rgba(244, 244, 246, 0.12);
+  color-scheme: dark;
+}
+
+/* ============================================================================
+ * 2. MIDNIGHT (Linear-Grade Cool Graphite Dark + Electric Cobalt)
+ * ========================================================================== */
+[data-theme="midnight"] {
+  --bg: #0a0c10;
+  --surface-sunken: #06070a;
+  --surface: #11151d;
+  --surface-raised: #181e2a;
+  --surface-overlay: #1f2736;
+  --rule: #242c3c;
+  --rule-strong: #374359;
+  --highlight-top: rgba(226, 236, 255, 0.07);
+
+  --ink: #f0f4fa;
+  --ink-2: #bcc6d8;
+  --muted: #8896ae;
+
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-ink: #76adff;
+  --accent-soft: #11213d;
+  --accent-on: #060b14;
+
+  --ok: #34d399;
+  --ok-soft: #0f2620;
+  --warn: #fbbf24;
+  --warn-soft: #2a200e;
+  --danger: #f87171;
+  --danger-soft: #2c1418;
+
+  --scrim: rgba(4, 6, 12, 0.72);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.48), 0 8px 24px rgba(0, 0, 0, 0.32), inset 0 1px 0 var(--highlight-top);
+  --shadow-overlay: 0 24px 56px -8px rgba(0, 0, 0, 0.76), 0 4px 12px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(226, 236, 255, 0.1);
+  --canvas-dot: rgba(240, 244, 250, 0.12);
+  color-scheme: dark;
+}
+
+/* ============================================================================
+ * 3. SWISS (Sharp Editorial Stark White + Deep Ink Black + Vermilion)
+ * ========================================================================== */
+[data-theme="swiss"] {
+  --bg: #fafaf8;
+  --surface-sunken: #f0efec;
+  --surface: #fffefb;
+  --surface-raised: #e9e7e2;
+  --surface-overlay: #fffefb;
+  --rule: #dad7d0;
+  --rule-strong: #b8b3a8;
+  --highlight-top: rgba(255, 255, 255, 0.92);
+
+  --ink: #0d0d0e;
+  --ink-2: #38383d;
+  --muted: #5c5c63;
+
+  --accent: #d92d20;
+  --accent-hover: #b42318;
+  --accent-ink: #b92217;
+  --accent-soft: #fdeceb;
+  --accent-on: #fffefb;
+
+  --ok: #1f6f43;
+  --ok-soft: #e5f3eb;
+  --warn: #94560a;
+  --warn-soft: #fbf0db;
+  --danger: #b42318;
+  --danger-soft: #fdeceb;
+
+  --scrim: rgba(13, 13, 14, 0.36);
+  --shadow-control: 0 1px 2px rgba(13, 13, 14, 0.06), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(13, 13, 14, 0.05), 0 6px 16px rgba(13, 13, 14, 0.04);
+  --shadow-overlay: 0 16px 40px -6px rgba(13, 13, 14, 0.18), 0 2px 6px rgba(13, 13, 14, 0.08);
+  --canvas-dot: rgba(13, 13, 14, 0.13);
   color-scheme: light;
 }
 
-[data-theme="obsidian"] {
-  /* 60% Architectural Canvas */
-  --bg: #11100f;
-  --surface-sunken: #0b0a09;
+/* ============================================================================
+ * 4. INDUSTRIAL (Teenage Engineering Tactile Warm Technical Grey + Signal Orange)
+ * ========================================================================== */
+[data-theme="industrial"] {
+  --bg: #e6e4de;
+  --surface-sunken: #dad7cf;
+  --surface: #f2f0eb;
+  --surface-raised: #dcd9d1;
+  --surface-overlay: #f7f6f2;
+  --rule: #c7c3b8;
+  --rule-strong: #a6a194;
+  --highlight-top: rgba(255, 255, 255, 0.78);
 
-  /* 30% Structural Surfaces & Hairlines */
-  --surface: #181715;
-  --surface-raised: #22201d;
-  --surface-overlay: #272522;
-  --rule: #2b2824;
-  --rule-strong: #3d3934;
-  --highlight-top: rgba(255, 255, 255, 0.06);
+  --ink: #141413;
+  --ink-2: #3a3936;
+  --muted: #57554f;
 
-  /* Typography Ink Spectrum */
-  --ink: #f0ede6;
-  --ink-2: #c2bdb4;
-  --muted: #938d84;
+  --accent: #cc400a;
+  --accent-hover: #b33607;
+  --accent-ink: #a83508;
+  --accent-soft: #f8e2d8;
+  --accent-on: #fffdfb;
 
-  /* 10% Decisive Terracotta Accent */
-  --accent: #df7554;
-  --accent-hover: #e78667;
-  --accent-ink: #e88a6b;
-  --accent-soft: #2a1a15;
-  --accent-on: #11100f;
+  --ok: #256441;
+  --ok-soft: #dfece4;
+  --warn: #8c540b;
+  --warn-soft: #f2e6cf;
+  --danger: #a82c25;
+  --danger-soft: #f5dfde;
 
-  /* Calibrated Semantic States */
-  --ok: #6cb98a;
-  --ok-soft: #16261d;
-  --warn: #e0a952;
-  --warn-soft: #2b2112;
-  --danger: #e5736e;
-  --danger-soft: #2d1716;
+  --scrim: rgba(20, 20, 19, 0.42);
+  --shadow-control: 0 1px 0 rgba(20, 20, 19, 0.08), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(20, 20, 19, 0.07), 0 4px 12px rgba(20, 20, 19, 0.05);
+  --shadow-overlay: 0 16px 40px -6px rgba(20, 20, 19, 0.22), 0 2px 6px rgba(20, 20, 19, 0.1);
+  --canvas-dot: rgba(20, 20, 19, 0.16);
+  color-scheme: light;
+}
 
-  /* Elevation & Scrim */
-  --scrim: rgba(0, 0, 0, 0.64);
-  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.32), inset 0 1px 0 var(--highlight-top);
-  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 16px rgba(0, 0, 0, 0.22), inset 0 1px 0 var(--highlight-top);
-  --shadow-overlay: 0 20px 48px -8px rgba(0, 0, 0, 0.65), 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+/* ============================================================================
+ * 5. FOREST (Deep Moss Dark + Warm Parchment Ink + Emerald/Sage)
+ * ========================================================================== */
+[data-theme="forest"] {
+  --bg: #0b110e;
+  --surface-sunken: #070b09;
+  --surface: #121c17;
+  --surface-raised: #19261f;
+  --surface-overlay: #203027;
+  --rule: #24362c;
+  --rule-strong: #374f41;
+  --highlight-top: rgba(239, 240, 230, 0.06);
 
-  /* Canvas Grid Dot (Visual Lab stage) */
-  --canvas-dot: rgba(240, 237, 230, 0.11);
+  --ink: #eff0e6;
+  --ink-2: #c4c7ba;
+  --muted: #8f998a;
 
+  --accent: #2ea86f;
+  --accent-hover: #3bc082;
+  --accent-ink: #57d195;
+  --accent-soft: #102b1e;
+  --accent-on: #07120c;
+
+  --ok: #57d195;
+  --ok-soft: #102b1e;
+  --warn: #e5b555;
+  --warn-soft: #2b2210;
+  --danger: #eb7873;
+  --danger-soft: #2d1717;
+
+  --scrim: rgba(4, 8, 6, 0.72);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.44), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.46), 0 8px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 var(--highlight-top);
+  --shadow-overlay: 0 24px 56px -8px rgba(0, 0, 0, 0.74), 0 4px 12px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(239, 240, 230, 0.09);
+  --canvas-dot: rgba(239, 240, 230, 0.12);
+  color-scheme: dark;
+}
+
+/* ============================================================================
+ * 6. MOCHA (Velvet Catppuccin Mocha Dark + Warm Peach/Lavender)
+ * ========================================================================== */
+[data-theme="mocha"] {
+  --bg: #181825;
+  --surface-sunken: #11111b;
+  --surface: #1e1e2e;
+  --surface-raised: #28283d;
+  --surface-overlay: #313244;
+  --rule: #313244;
+  --rule-strong: #45475a;
+  --highlight-top: rgba(205, 214, 244, 0.07);
+
+  --ink: #cdd6f4;
+  --ink-2: #bac2de;
+  --muted: #9399b2;
+
+  --accent: #fab387;
+  --accent-hover: #f9c4a2;
+  --accent-ink: #fab387;
+  --accent-soft: #312324;
+  --accent-on: #11111b;
+
+  --ok: #a6e3a1;
+  --ok-soft: #1d2e26;
+  --warn: #f9e2af;
+  --warn-soft: #302a1f;
+  --danger: #f38ba8;
+  --danger-soft: #331e28;
+
+  --scrim: rgba(11, 11, 18, 0.7);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.36), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--highlight-top);
+  --shadow-overlay: 0 24px 56px -8px rgba(0, 0, 0, 0.68), 0 4px 12px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(205, 214, 244, 0.1);
+  --canvas-dot: rgba(205, 214, 244, 0.12);
   color-scheme: dark;
 }
 
@@ -211,6 +378,26 @@ select:focus-visible {
   background-size: 16px 16px;
 }
 
+/* Theme Swatch Chips (zero raw hex in Svelte files) */
+.swatch-blood {
+  background: linear-gradient(135deg, var(--swatch-blood-bg) 50%, var(--swatch-blood-accent) 50%);
+}
+.swatch-midnight {
+  background: linear-gradient(135deg, var(--swatch-midnight-bg) 50%, var(--swatch-midnight-accent) 50%);
+}
+.swatch-swiss {
+  background: linear-gradient(135deg, var(--swatch-swiss-bg) 50%, var(--swatch-swiss-accent) 50%);
+}
+.swatch-industrial {
+  background: linear-gradient(135deg, var(--swatch-industrial-bg) 50%, var(--swatch-industrial-accent) 50%);
+}
+.swatch-forest {
+  background: linear-gradient(135deg, var(--swatch-forest-bg) 50%, var(--swatch-forest-accent) 50%);
+}
+.swatch-mocha {
+  background: linear-gradient(135deg, var(--swatch-mocha-bg) 50%, var(--swatch-mocha-accent) 50%);
+}
+
 /* Dialog / Sheet subtle entrance animation (transform + opacity only) */
 @keyframes taku-fade-in {
   from {
@@ -273,7 +460,7 @@ select:focus-visible {
   width: 1px;
   height: 100%;
   background-color: var(--rule);
-  transition: background-color 120ms ease-out;
+  transition: background-color 110ms var(--ease-snappy);
 }
 
 .taku-resizer::after {
@@ -285,7 +472,7 @@ select:focus-visible {
   background-color: var(--rule-strong);
   opacity: 0;
   transform: scaleY(0.8);
-  transition: opacity 120ms ease-out, transform 120ms ease-out, background-color 120ms ease-out;
+  transition: opacity 110ms var(--ease-snappy), transform 110ms var(--ease-snappy), background-color 110ms var(--ease-snappy);
 }
 
 .taku-resizer:hover::before,
@@ -347,13 +534,13 @@ select:focus-visible {
   color: var(--ink);
 }
 
-/* Streaming Markdown output styling (Ask Antigravity & Library preview) */
+/* Streaming Markdown output styling (Ask AI & Project README) */
 .taku-markdown h1,
 .taku-markdown h2,
 .taku-markdown h3 {
   font-family: var(--font-serif);
   color: var(--ink);
-  font-weight: 400;
+  font-weight: 500;
   margin-top: 0.75rem;
 }
 

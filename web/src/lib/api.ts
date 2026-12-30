@@ -5,6 +5,12 @@ export interface HealthData {
   pending_approvals: number;
 }
 
+export interface ProjectLink {
+  label: string;
+  url: string;
+  kind?: string;
+}
+
 export interface ProjectRecord {
   slug: string;
   title: string;
@@ -15,7 +21,74 @@ export interface ProjectRecord {
   repo_url: string;
   tech?: string[];
   latest_tag?: string;
+  pinned?: boolean;
+  tags?: string[];
+  links?: ProjectLink[];
   body: string;
+}
+
+export interface ProjectUpsert {
+  slug?: string;
+  title: string;
+  status?: string;
+  summary?: string;
+  repo_path?: string;
+  repo_url?: string;
+  tech?: string[];
+  pinned?: boolean;
+  tags?: string[];
+  links?: ProjectLink[];
+  body?: string;
+}
+
+export type TaskStatus = "backlog" | "todo" | "in_progress" | "done";
+export type TaskPriority = "low" | "medium" | "high";
+
+export interface TaskRecord {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  project: string;
+  tags: string[];
+  priority: TaskPriority;
+  notes: string;
+  created: string;
+  updated: string;
+}
+
+export interface TaskUpsert {
+  title: string;
+  status?: TaskStatus;
+  project?: string;
+  tags?: string[];
+  priority?: TaskPriority;
+  notes?: string;
+}
+
+export interface ProjectWorkspaceResponse {
+  project: ProjectRecord;
+  readme_markdown: string;
+  posts: ContentRecord[];
+  tasks: TaskRecord[];
+  decisions: DecisionRecord[];
+  github?: GitHubRepoInfo;
+}
+
+export interface LogEntry {
+  ts: string;
+  level: "info" | "warn" | "error";
+  source: string;
+  task: string;
+  msg: string;
+  error?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface LogsResponse {
+  entries: LogEntry[];
+  total: number;
+  error_count: number;
+  warn_count: number;
 }
 
 export interface RadarRepo {
@@ -269,19 +342,42 @@ export interface PluginDescriptor {
   capabilities?: string[];
 }
 
+export interface PluginCatalogEntry {
+  id: string;
+  name: string;
+  kind?: string;
+  stage: "experimental" | "coming_soon";
+  description: string;
+  template?: Record<string, unknown>;
+}
+
 export interface PluginsResponse {
   plugins: PluginDescriptor[];
+  catalog?: PluginCatalogEntry[];
   mcp_config_snippet?: Record<string, unknown>;
 }
+
+export type AiTier = "auto" | "instant" | "local" | "pro";
+export type AiEffort = "low" | "medium" | "high";
 
 export interface AiPromptInput {
   prompt: string;
   context?: string;
   mode?: "ask" | "draft" | "brief" | "review";
+  tier?: AiTier;
+  effort?: AiEffort;
+}
+
+export interface AiToolEvent {
+  name: string;
+  icon?: string;
+  status: "running" | "done";
+  summary?: string;
 }
 
 export interface StreamCallbacks {
   onStart?: (data: Record<string, unknown>) => void;
+  onTool?: (tool: AiToolEvent) => void;
   onChunk?: (text: string) => void;
   onDone?: (data: Record<string, unknown>) => void;
   onError?: (message: string) => void;
@@ -761,6 +857,13 @@ async function consumeSsePost(
 
           if (currentEvent === "start") {
             callbacks.onStart?.(parsed);
+          } else if (currentEvent === "tool") {
+            callbacks.onTool?.({
+              name: typeof parsed.name === "string" ? parsed.name : "tool",
+              icon: typeof parsed.icon === "string" ? parsed.icon : undefined,
+              status: parsed.status === "done" ? "done" : "running",
+              summary: typeof parsed.summary === "string" ? parsed.summary : undefined,
+            });
           } else if (
             currentEvent === "chunk" ||
             currentEvent === "log" ||
@@ -885,6 +988,163 @@ export function closeGitHubIssue(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ repo }),
     },
+    fetcher,
+  );
+}
+
+export function fetchLogs(
+  params?: { level?: string; source?: string; q?: string; limit?: number },
+  fetcher?: Fetcher,
+): Promise<ApiResult<LogsResponse>> {
+  const qs = new URLSearchParams();
+  if (params?.level) qs.set("level", params.level);
+  if (params?.source) qs.set("source", params.source);
+  if (params?.q) qs.set("q", params.q);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<LogsResponse>(`/logs${suffix}`, { method: "GET" }, fetcher);
+}
+
+export function clearLogs(fetcher?: Fetcher): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>("/logs", { method: "DELETE" }, fetcher);
+}
+
+export function createProject(
+  input: ProjectUpsert,
+  fetcher?: Fetcher,
+): Promise<ApiResult<ProjectRecord>> {
+  return requestJson<ProjectRecord>(
+    "/projects",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function updateProject(
+  slug: string,
+  input: Partial<ProjectUpsert>,
+  fetcher?: Fetcher,
+): Promise<ApiResult<ProjectRecord>> {
+  return requestJson<ProjectRecord>(
+    `/projects/${encodeURIComponent(slug)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function deleteProject(
+  slug: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>(
+    `/projects/${encodeURIComponent(slug)}`,
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function fetchProjectWorkspace(
+  slug: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<ProjectWorkspaceResponse>> {
+  return requestJson<ProjectWorkspaceResponse>(
+    `/projects/${encodeURIComponent(slug)}/workspace`,
+    { method: "GET" },
+    fetcher,
+  );
+}
+
+export function fetchTasks(
+  params?: { project?: string; status?: string; tag?: string },
+  fetcher?: Fetcher,
+): Promise<ApiResult<TaskRecord[]>> {
+  const qs = new URLSearchParams();
+  if (params?.project) qs.set("project", params.project);
+  if (params?.status) qs.set("status", params.status);
+  if (params?.tag) qs.set("tag", params.tag);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return requestJson<TaskRecord[]>(`/tasks${suffix}`, { method: "GET" }, fetcher);
+}
+
+export function createTask(input: TaskUpsert, fetcher?: Fetcher): Promise<ApiResult<TaskRecord>> {
+  return requestJson<TaskRecord>(
+    "/tasks",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function updateTask(
+  id: string,
+  input: Partial<TaskUpsert>,
+  fetcher?: Fetcher,
+): Promise<ApiResult<TaskRecord>> {
+  return requestJson<TaskRecord>(
+    `/tasks/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function deleteTask(id: string, fetcher?: Fetcher): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>(
+    `/tasks/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function createPlugin(
+  input: Record<string, unknown>,
+  fetcher?: Fetcher,
+): Promise<ApiResult<PluginDescriptor>> {
+  return requestJson<PluginDescriptor>(
+    "/plugins",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function togglePlugin(
+  id: string,
+  enabled: boolean,
+  fetcher?: Fetcher,
+): Promise<ApiResult<PluginDescriptor>> {
+  return requestJson<PluginDescriptor>(
+    `/plugins/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    },
+    fetcher,
+  );
+}
+
+export function deletePlugin(id: string, fetcher?: Fetcher): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>(
+    `/plugins/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
     fetcher,
   );
 }

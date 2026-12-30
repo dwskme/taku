@@ -2,30 +2,32 @@
   import NumberFlow from "@number-flow/svelte";
   import { Separator } from "bits-ui";
   import {
+    AlertTriangle,
     BookOpen,
     Compass,
     ExternalLink,
     Film,
+    Kanban,
     Layers,
-    Moon,
     PenLine,
     Search,
     ShieldCheck,
     SlidersHorizontal,
     Sparkles,
-    Sun,
     Terminal,
   } from "lucide-svelte";
   import type { Snippet } from "svelte";
   import { Toaster } from "svelte-sonner";
+  import { fetchLogs } from "../lib/api";
   import { cn } from "../lib/cn";
   import { obsidianUrl } from "../lib/obsidian";
-  import { app } from "../lib/state.svelte";
+  import { THEMES, app } from "../lib/state.svelte";
   import ApprovalsDrawer from "./ui/ApprovalsDrawer.svelte";
   import AskAntigravitySheet from "./ui/AskAntigravitySheet.svelte";
   import Badge from "./ui/Badge.svelte";
   import CommandPalette from "./ui/CommandPalette.svelte";
   import Kbd from "./ui/Kbd.svelte";
+  import LogsDrawer from "./ui/LogsDrawer.svelte";
 
   interface Props {
     children: Snippet;
@@ -36,6 +38,7 @@
   const navItems = [
     { to: "/", label: "Desk", icon: Compass },
     { to: "/radar", label: "Radar", icon: Terminal },
+    { to: "/board", label: "Board", icon: Kanban },
     { to: "/studio", label: "Studio", icon: PenLine },
     { to: "/library", label: "Library", icon: BookOpen },
     { to: "/visual", label: "Visual", icon: Layers },
@@ -44,7 +47,14 @@
   ] as const;
 
   const layoutMode = $derived.by<"editorial" | "index" | "workbench">(() => {
-    if (app.pathname === "/studio" || app.pathname === "/visual") return "workbench";
+    if (
+      app.pathname === "/studio" ||
+      app.pathname === "/visual" ||
+      app.pathname === "/board" ||
+      app.pathname.startsWith("/projects/")
+    ) {
+      return "workbench";
+    }
     if (app.pathname === "/radar" || app.pathname === "/media" || app.pathname === "/settings") {
       return "index";
     }
@@ -64,6 +74,9 @@
   $effect(() => {
     void app.refreshHealth();
     void app.refreshApprovals();
+    void fetchLogs({ level: "error", limit: 1 }).then((res) => {
+      if (res.ok) app.errorLogCount = res.data.error_count;
+    });
   });
 
   function handleNav(e: MouseEvent, to: string) {
@@ -75,17 +88,17 @@
 <div class="flex min-h-screen w-full bg-canvas text-ink">
   <aside class="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col border-r border-rule bg-surface px-3.5 py-5">
     <div class="mb-5 flex items-baseline gap-2 px-2">
-      <span class="font-editorial text-2xl font-normal tracking-[-0.02em] text-ink">Taku</span>
+      <span class="font-editorial text-2xl font-medium tracking-[-0.025em] text-ink">Taku</span>
       <span class="font-code text-xs text-muted">卓</span>
     </div>
 
     <button
       type="button"
       onclick={() => (app.commandOpen = true)}
-      class="mb-5 flex h-8.5 w-full cursor-pointer items-center justify-between rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 text-[13px] text-muted transition-[background-color,border-color,color] duration-120 ease-out hover:border-rule-strong hover:text-ink active:scale-[0.985]"
+      class="mb-5 flex h-8.5 w-full cursor-pointer items-center justify-between rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 text-[13px] text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink active:scale-[0.985]"
     >
       <span class="inline-flex items-center gap-2">
-        <Search class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+        <Search class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
         <span>Search or jump...</span>
       </span>
       <Kbd>⌘K</Kbd>
@@ -96,24 +109,34 @@
         <a
           href={item.to}
           onclick={(e) => handleNav(e, item.to)}
-          aria-current={app.pathname === item.to ? "page" : undefined}
+          aria-current={app.pathname === item.to ||
+          (item.to === "/radar" && app.pathname.startsWith("/projects/"))
+            ? "page"
+            : undefined}
           class={cn(
             "relative flex h-8.5 items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13px]",
-            "transition-[background-color,color] duration-120 ease-out",
-            app.pathname === item.to
+            "transition-[background-color,color] duration-110",
+            app.pathname === item.to ||
+              (item.to === "/radar" && app.pathname.startsWith("/projects/"))
               ? "bg-raised font-medium text-ink"
               : "font-normal text-muted hover:bg-raised/65 hover:text-ink",
           )}
         >
-          {#if app.pathname === item.to}
+          {#if app.pathname === item.to || (item.to === "/radar" && app.pathname.startsWith("/projects/"))}
             <span
               class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
               aria-hidden="true"
             ></span>
           {/if}
           <item.icon
-            class={cn("h-4 w-4 shrink-0", app.pathname === item.to ? "text-ink" : "text-muted")}
-            strokeWidth={1.65}
+            class={cn(
+              "h-4 w-4 shrink-0",
+              app.pathname === item.to ||
+                (item.to === "/radar" && app.pathname.startsWith("/projects/"))
+                ? "text-ink"
+                : "text-muted",
+            )}
+            strokeWidth={app.pathname === item.to ? 2 : 1.85}
           />
           <span>{item.label}</span>
         </a>
@@ -122,16 +145,16 @@
 
     <Separator.Root class="my-4 h-px bg-rule" />
 
-    <div class="flex flex-col gap-2">
+    <div class="flex flex-col gap-2.5">
       <button
         type="button"
         onclick={() => (app.approvalsOpen = true)}
-        class="flex h-8.5 w-full cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 text-[13px] text-muted transition-[background-color,color] duration-120 ease-out hover:bg-raised hover:text-ink active:scale-[0.985]"
+        class="flex h-8.5 w-full cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 text-[13px] text-muted transition-[background-color,color] duration-110 hover:bg-raised hover:text-ink active:scale-[0.985]"
       >
         <span class="inline-flex items-center gap-2">
           <ShieldCheck
             class={cn("h-4 w-4 shrink-0", app.pendingCount > 0 ? "text-accent" : "text-muted")}
-            strokeWidth={1.65}
+            strokeWidth={1.85}
           />
           <span>Approvals</span>
         </span>
@@ -141,48 +164,31 @@
       </button>
 
       <div
-        class="grid grid-cols-2 gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5"
+        class="flex items-center justify-between gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 py-1.5"
         role="group"
-        aria-label="Theme mode"
+        aria-label="Color theme"
       >
-        <button
-          type="button"
-          onclick={() => {
-            if (app.theme !== "alabaster") app.toggleTheme();
-          }}
-          aria-pressed={app.theme === "alabaster"}
-          class={cn(
-            "flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[4px] text-xs font-medium",
-            "transition-[background-color,color] duration-120 ease-out",
-            app.theme === "alabaster"
-              ? "bg-surface text-ink shadow-[var(--shadow-control)]"
-              : "text-muted hover:text-ink",
-          )}
-        >
-          <Sun class="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
-          <span>Alabaster</span>
-        </button>
-        <button
-          type="button"
-          onclick={() => {
-            if (app.theme !== "obsidian") app.toggleTheme();
-          }}
-          aria-pressed={app.theme === "obsidian"}
-          class={cn(
-            "flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[4px] text-xs font-medium",
-            "transition-[background-color,color] duration-120 ease-out",
-            app.theme === "obsidian"
-              ? "bg-surface text-ink shadow-[var(--shadow-control)]"
-              : "text-muted hover:text-ink",
-          )}
-        >
-          <Moon class="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
-          <span>Obsidian</span>
-        </button>
+        {#each THEMES as t (t.id)}
+          <button
+            type="button"
+            onclick={() => app.setTheme(t.id)}
+            aria-label={`${t.label} theme`}
+            aria-pressed={app.theme === t.id}
+            title={`${t.label} — ${t.vibe}`}
+            class={cn(
+              "flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border transition-[transform,border-color] duration-110 hover:scale-105 active:scale-95",
+              app.theme === t.id
+                ? "border-accent ring-2 ring-accent/40"
+                : "border-rule-strong opacity-80 hover:opacity-100",
+            )}
+          >
+            <span class={cn("h-4 w-4 rounded-full", t.swatchClass)} aria-hidden="true"></span>
+          </button>
+        {/each}
       </div>
 
-      <div class="flex items-center justify-between px-2 pt-1 font-code text-[11px] text-muted">
-        <span>Studio engine</span>
+      <div class="flex items-center justify-between px-2 pt-0.5 font-code text-[11px] text-muted">
+        <span>{THEMES.find((t) => t.id === app.theme)?.label ?? "Blood"}</span>
         <span class="tabular-nums">v0.7.5-beta</span>
       </div>
     </div>
@@ -194,25 +200,42 @@
         <span class="font-code text-muted">~/StudioVault</span>
         <a
           href={obsidianUrl()}
-          class="inline-flex items-center gap-1.5 text-accent-ink transition-opacity duration-120 hover:underline"
+          class="inline-flex items-center gap-1.5 text-accent-ink transition-opacity duration-110 hover:underline"
         >
-          <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
+          <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
           <span>Open in Obsidian</span>
         </a>
       </div>
 
-      <div class="flex items-center gap-3 text-xs">
+      <div class="flex items-center gap-2.5 text-xs">
+        <button
+          type="button"
+          onclick={() => (app.logsOpen = true)}
+          class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] border border-rule bg-surface px-2.5 text-xs font-medium text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink"
+          aria-label="Open diagnostic logs"
+        >
+          <AlertTriangle
+            class={cn("h-3.5 w-3.5 shrink-0", app.errorLogCount > 0 ? "text-danger" : "text-muted")}
+            strokeWidth={1.85}
+          />
+          <span>Logs</span>
+          {#if app.errorLogCount > 0}
+            <Badge variant="danger">{app.errorLogCount}</Badge>
+          {/if}
+        </button>
+
         <button
           type="button"
           onclick={() => app.openAsk()}
-          class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] border border-rule bg-surface px-2.5 text-xs font-medium text-ink shadow-[var(--shadow-control)] transition-[background-color,border-color] duration-120 hover:border-rule-strong hover:bg-raised active:scale-[0.985]"
+          class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] border border-rule-strong bg-raised/70 px-2.5 text-xs font-medium text-ink shadow-[var(--shadow-control)] transition-[background-color,border-color] duration-110 hover:bg-raised active:scale-[0.98]"
         >
-          <Sparkles class="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
-          <span>Ask Antigravity</span>
+          <Sparkles class="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.85} />
+          <span>Ask AI</span>
         </button>
+
         {#if app.health}
-          <span class="font-code text-ink-2">{app.health.engine} engine</span>
-          <span class="font-code text-muted tabular-nums">127.0.0.1:4177</span>
+          <span class="hidden font-code text-ink-2 sm:inline">{app.health.engine} engine</span>
+          <span class="hidden font-code text-muted tabular-nums md:inline">127.0.0.1:4177</span>
         {:else}
           <Badge variant="warn">Offline preview</Badge>
         {/if}
@@ -225,7 +248,8 @@
   </div>
 </div>
 
-<Toaster position="bottom-right" theme={app.theme === "obsidian" ? "dark" : "light"} />
+<Toaster position="bottom-right" theme={app.isDark ? "dark" : "light"} />
 <CommandPalette />
 <ApprovalsDrawer />
 <AskAntigravitySheet />
+<LogsDrawer />

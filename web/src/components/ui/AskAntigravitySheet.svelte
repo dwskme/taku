@@ -1,23 +1,49 @@
 <script lang="ts">
   import SvelteMarkdown from "@humanspeak/svelte-markdown";
   import { Dialog } from "bits-ui";
-  import { Check, Copy, Loader2, Send, Sparkles, Square, X } from "lucide-svelte";
+  import {
+    Check,
+    Copy,
+    Cpu,
+    FileText,
+    GitBranch,
+    Kanban,
+    Loader2,
+    Send,
+    Sparkles,
+    Square,
+    Terminal,
+    Wrench,
+    X,
+    Zap,
+  } from "lucide-svelte";
   import { toast } from "svelte-sonner";
-  import { streamAiPrompt } from "../../lib/api";
+  import { type AiEffort, type AiTier, type AiToolEvent, streamAiPrompt } from "../../lib/api";
+  import { cn } from "../../lib/cn";
   import { app } from "../../lib/state.svelte";
   import Badge from "./Badge.svelte";
   import Button from "./Button.svelte";
   import Textarea from "./Textarea.svelte";
 
+  const TIERS: ReadonlyArray<{ id: AiTier; label: string; hint: string }> = [
+    { id: "auto", label: "Auto", hint: "0 quota when possible" },
+    { id: "instant", label: "Instant", hint: "0 quota local" },
+    { id: "local", label: "Ollama", hint: "Local model" },
+    { id: "pro", label: "Pro", hint: "Antigravity CLI" },
+  ];
+
   const QUICK_PROMPTS = [
-    { label: "Plan top 3 focus items", prompt: "Suggest a calm, realistic top-3 focus plan for today." },
-    { label: "Tighten active draft", prompt: "Tighten this draft: cut fluff, keep concrete facts, and preserve my voice." },
-    { label: "Draft launch angle", prompt: "Give me 3 non-hype hooks for a technical LinkedIn post based on this context." },
+    { label: "Add task", prompt: "add task Ship 6-theme studio polish" },
+    { label: "Show errors", prompt: "show errors" },
+    { label: "Tighten draft", prompt: "Tighten this draft: cut fluff and keep concrete facts." },
   ] as const;
 
   let prompt = $state("");
-  let mode = $state<"ask" | "draft" | "brief" | "review">("ask");
+  let tier = $state<AiTier>("auto");
+  let effort = $state<AiEffort>("low");
   let output = $state("");
+  let activeTierLabel = $state("");
+  let toolEvents = $state<AiToolEvent[]>([]);
   let errorMsg = $state("");
   let streaming = $state(false);
   let copied = $state(false);
@@ -38,6 +64,15 @@
     streaming = false;
   }
 
+  function upsertToolEvent(ev: AiToolEvent) {
+    const idx = toolEvents.findIndex((t) => t.name === ev.name);
+    if (idx >= 0) {
+      toolEvents = toolEvents.map((t, i) => (i === idx ? ev : t));
+    } else {
+      toolEvents = [...toolEvents, ev];
+    }
+  }
+
   async function handleSubmit(e?: SubmitEvent) {
     e?.preventDefault();
     const clean = prompt.trim();
@@ -48,14 +83,23 @@
     streaming = true;
     output = "";
     errorMsg = "";
+    toolEvents = [];
+    activeTierLabel = "";
 
     await streamAiPrompt(
       {
         prompt: clean,
         context: app.askContext || undefined,
-        mode,
+        tier,
+        effort,
       },
       {
+        onStart: (data) => {
+          if (typeof data.tier === "string") activeTierLabel = data.tier;
+        },
+        onTool: (tool) => {
+          upsertToolEvent(tool);
+        },
         onChunk: (text) => {
           output += text;
         },
@@ -101,50 +145,77 @@
   <Dialog.Portal>
     <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
     <Dialog.Content
-      class="taku-sheet-anim fixed inset-y-0 right-0 z-50 flex w-full max-w-[520px] flex-col border-l border-rule-strong bg-overlay text-ink shadow-[var(--shadow-overlay)]"
+      class="taku-sheet-anim fixed inset-y-0 right-0 z-50 flex w-full max-w-[540px] flex-col border-l border-rule-strong bg-overlay text-ink shadow-[var(--shadow-overlay)]"
     >
       <div class="flex items-center justify-between border-b border-rule px-6 py-4">
         <div class="flex items-center gap-2.5">
-          <Sparkles class="h-4 w-4 shrink-0 text-accent" strokeWidth={1.75} />
-          <Dialog.Title class="font-editorial text-xl font-normal tracking-[-0.01em] text-ink">
-            Ask Antigravity
+          <div class="flex h-7 w-7 items-center justify-center rounded-[6px] border border-rule bg-raised">
+            <Sparkles class="h-4 w-4 text-accent" strokeWidth={1.85} />
+          </div>
+          <Dialog.Title class="font-editorial text-xl font-medium tracking-[-0.01em] text-ink">
+            Ask Taku AI
           </Dialog.Title>
-          <Badge variant="muted">agy -p</Badge>
+          {#if activeTierLabel}
+            <Badge variant="accent">{activeTierLabel}</Badge>
+          {/if}
         </div>
         <Dialog.Close
-          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-colors duration-120 hover:bg-raised hover:text-ink"
-          aria-label="Close Ask Antigravity"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-colors duration-110 hover:bg-raised hover:text-ink"
+          aria-label="Close Ask Taku AI"
         >
-          <X class="h-4 w-4" strokeWidth={1.75} />
+          <X class="h-4 w-4" strokeWidth={1.85} />
         </Dialog.Close>
       </div>
 
       <div class="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
         <Dialog.Description class="text-xs leading-relaxed text-muted">
-          Streams locally through your cached Google AI Pro login via <span class="font-code text-ink-2">POST /api/ai/prompt</span>. Zero API keys required.
+          3-tier router: deterministic local commands run in &lt;5ms at 0 Pro quota, Ollama handles
+          local summaries, and Antigravity Pro runs complex tasks with <span class="font-code text-ink-2">--effort {effort}</span>.
         </Dialog.Description>
 
         <form onsubmit={(e) => void handleSubmit(e)} class="space-y-3">
-          <div class="flex flex-wrap items-center gap-1.5">
-            {#each ["ask", "draft", "brief", "review"] as const as m (m)}
-              <button
-                type="button"
-                onclick={() => (mode = m)}
-                class={mode === m
-                  ? "cursor-pointer rounded-[4px] bg-raised px-2.5 py-1 text-xs font-medium text-ink"
-                  : "cursor-pointer rounded-[4px] px-2.5 py-1 text-xs text-muted hover:bg-raised/60 hover:text-ink"}
-              >
-                {m}
-              </button>
-            {/each}
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+              {#each TIERS as t (t.id)}
+                <button
+                  type="button"
+                  onclick={() => (tier = t.id)}
+                  title={t.hint}
+                  class={cn(
+                    "cursor-pointer rounded-[4px] px-2.5 py-1 text-xs font-medium transition-[background-color,color] duration-110",
+                    tier === t.id
+                      ? "bg-surface text-ink shadow-[var(--shadow-control)]"
+                      : "text-muted hover:text-ink",
+                  )}
+                >
+                  {t.label}
+                </button>
+              {/each}
+            </div>
+
+            <div class="inline-flex items-center gap-1 font-code text-[11px] text-muted">
+              <span>effort</span>
+              {#each ["low", "medium", "high"] as const as ef (ef)}
+                <button
+                  type="button"
+                  onclick={() => (effort = ef)}
+                  class={cn(
+                    "cursor-pointer rounded-[4px] px-1.5 py-0.5 text-[11px] transition-colors duration-100",
+                    effort === ef ? "bg-raised font-medium text-ink" : "hover:text-ink",
+                  )}
+                >
+                  {ef}
+                </button>
+              {/each}
+            </div>
           </div>
 
           <Textarea
             rows={4}
             surface="sunken"
             bind:value={prompt}
-            placeholder="Ask about your vault, tighten a draft, or plan today..."
-            aria-label="Prompt for Antigravity"
+            placeholder="Run a local command, add a task, inspect errors, or ask Antigravity Pro..."
+            aria-label="Prompt for Taku AI"
             onkeydown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                 e.preventDefault();
@@ -154,8 +225,11 @@
           />
 
           {#if app.askContext}
-            <div class="flex items-center justify-between gap-2 rounded-[var(--radius-control)] bg-sunken px-3 py-1.5 text-xs text-muted">
-              <span class="truncate font-code">Context attached ({app.askContext.length} chars)</span>
+            <div class="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-sunken px-3 py-1.5 text-xs text-muted">
+              <span class="inline-flex items-center gap-2 truncate font-code">
+                <FileText class="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.85} />
+                <span>Pre-fed context ({app.askContext.length} chars)</span>
+              </span>
               <button
                 type="button"
                 onclick={() => (app.askContext = "")}
@@ -186,12 +260,52 @@
               </Button>
             {:else}
               <Button type="submit" variant="accent" size="sm" disabled={!prompt.trim()}>
-                <Send class="h-3.5 w-3.5" strokeWidth={1.75} />
+                <Send class="h-3.5 w-3.5" strokeWidth={1.85} />
                 <span>Run</span>
               </Button>
             {/if}
           </div>
         </form>
+
+        {#if toolEvents.length > 0}
+          <div class="space-y-2 border-t border-rule pt-4">
+            <span class="text-xs font-medium text-muted">Active tools</span>
+            <div class="flex flex-col gap-2">
+              {#each toolEvents as ev (ev.name)}
+                <div class="flex items-center justify-between gap-3 rounded-[var(--radius-control)] border border-rule bg-surface px-3 py-2">
+                  <div class="flex min-w-0 items-center gap-2.5">
+                    <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] border border-rule bg-raised">
+                      {#if ev.icon === "zap" || ev.name.includes("instant")}
+                        <Zap class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+                      {:else if ev.icon === "git" || ev.name.includes("github") || ev.name.includes("radar")}
+                        <GitBranch class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+                      {:else if ev.icon === "kanban" || ev.name.includes("task")}
+                        <Kanban class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+                      {:else if ev.icon === "cpu" || ev.name.includes("ollama")}
+                        <Cpu class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+                      {:else if ev.icon === "terminal"}
+                        <Terminal class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+                      {:else}
+                        <Wrench class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+                      {/if}
+                    </div>
+                    <div class="min-w-0">
+                      <div class="font-code text-xs font-medium text-ink">{ev.name}</div>
+                      {#if ev.summary}
+                        <div class="truncate text-[11px] text-muted">{ev.summary}</div>
+                      {/if}
+                    </div>
+                  </div>
+                  {#if ev.status === "running"}
+                    <Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+                  {:else}
+                    <Badge variant="ok">done</Badge>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
 
         {#if errorMsg}
           <div class="rounded-[var(--radius-control)] bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
@@ -216,7 +330,7 @@
                     <Check class="h-3.5 w-3.5 text-ok" strokeWidth={2} />
                     <span>Copied</span>
                   {:else}
-                    <Copy class="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <Copy class="h-3.5 w-3.5" strokeWidth={1.85} />
                     <span>Copy</span>
                   {/if}
                 </Button>

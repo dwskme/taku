@@ -10,7 +10,60 @@ import {
   seedDemoWorkspace,
 } from "./api";
 
-export type Theme = "alabaster" | "obsidian";
+export type Theme = "blood" | "midnight" | "swiss" | "industrial" | "forest" | "mocha";
+
+export interface ThemeMeta {
+  id: Theme;
+  label: string;
+  vibe: string;
+  dark: boolean;
+  swatchClass: string;
+}
+
+export const THEMES: readonly ThemeMeta[] = [
+  {
+    id: "blood",
+    label: "Blood",
+    vibe: "Obsidian + crimson signal",
+    dark: true,
+    swatchClass: "swatch-blood",
+  },
+  {
+    id: "midnight",
+    label: "Midnight",
+    vibe: "Cool graphite + cobalt",
+    dark: true,
+    swatchClass: "swatch-midnight",
+  },
+  {
+    id: "swiss",
+    label: "Swiss",
+    vibe: "Gallery white + vermilion",
+    dark: false,
+    swatchClass: "swatch-swiss",
+  },
+  {
+    id: "industrial",
+    label: "Industrial",
+    vibe: "Warm grey + signal orange",
+    dark: false,
+    swatchClass: "swatch-industrial",
+  },
+  {
+    id: "forest",
+    label: "Forest",
+    vibe: "Deep moss + emerald",
+    dark: true,
+    swatchClass: "swatch-forest",
+  },
+  {
+    id: "mocha",
+    label: "Mocha",
+    vibe: "Velvet slate + warm peach",
+    dark: true,
+    swatchClass: "swatch-mocha",
+  },
+] as const;
 
 export const SAMPLE_DRAFT = `---
 title: "Why Taku splits engine from Obsidian vault"
@@ -37,24 +90,28 @@ project: ""
 Write the concrete problem first, then the honest trade-off.`;
 
 const THEME_KEY = "taku-theme";
+const VALID_THEMES = new Set<string>(THEMES.map((t) => t.id));
 
 function readInitialPath(): string {
   if (typeof window === "undefined") return "/";
   return window.location.pathname || "/";
 }
 
+function normalizeTheme(raw: string | null): Theme {
+  if (raw === "obsidian") return "blood";
+  if (raw === "alabaster") return "swiss";
+  if (raw && VALID_THEMES.has(raw)) return raw as Theme;
+  return "blood";
+}
+
 function readInitialTheme(): Theme {
-  if (typeof window === "undefined") return "alabaster";
-  return window.localStorage.getItem(THEME_KEY) === "obsidian" ? "obsidian" : "alabaster";
+  if (typeof window === "undefined") return "blood";
+  return normalizeTheme(window.localStorage.getItem(THEME_KEY));
 }
 
 function applyThemeDom(next: Theme): void {
   if (typeof document === "undefined") return;
-  if (next === "obsidian") {
-    document.documentElement.setAttribute("data-theme", "obsidian");
-  } else {
-    document.documentElement.removeAttribute("data-theme");
-  }
+  document.documentElement.setAttribute("data-theme", next);
 }
 
 class AppStore {
@@ -76,6 +133,10 @@ class AppStore {
   askContext = $state("");
   askPrompt = $state("");
 
+  logsOpen = $state(false);
+  errorLogCount = $state(0);
+
+  isDark = $derived(this.theme !== "swiss" && this.theme !== "industrial");
   pendingApprovals = $derived(this.approvals.filter((a) => a.status === "pending"));
   pendingCount = $derived(
     this.approvalsLoaded ? this.pendingApprovals.length : (this.health?.pending_approvals ?? 0),
@@ -97,12 +158,18 @@ class AppStore {
     this.pathname = to;
   }
 
-  toggleTheme(): void {
-    this.theme = this.theme === "alabaster" ? "obsidian" : "alabaster";
-    applyThemeDom(this.theme);
+  setTheme(next: Theme): void {
+    this.theme = next;
+    applyThemeDom(next);
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(THEME_KEY, this.theme);
+      window.localStorage.setItem(THEME_KEY, next);
     }
+  }
+
+  toggleTheme(): void {
+    const idx = THEMES.findIndex((t) => t.id === this.theme);
+    const next = THEMES[(idx + 1) % THEMES.length].id;
+    this.setTheme(next);
   }
 
   openStudioWithRepo(repo: RadarRepo): void {

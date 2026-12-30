@@ -1,12 +1,14 @@
 <script lang="ts">
   import { Command, Dialog } from "bits-ui";
   import {
+    AlertTriangle,
     BookOpen,
     Compass,
     ExternalLink,
     Film,
+    Kanban,
     Layers,
-    Moon,
+    Palette,
     PenLine,
     Plus,
     RefreshCw,
@@ -14,7 +16,6 @@
     ShieldCheck,
     SlidersHorizontal,
     Sparkles,
-    Sun,
     Terminal,
   } from "lucide-svelte";
   import { toast } from "svelte-sonner";
@@ -59,6 +60,7 @@
         const routes: Record<string, string> = {
           d: "/",
           r: "/radar",
+          b: "/board",
           s: "/studio",
           l: "/library",
           v: "/visual",
@@ -162,12 +164,26 @@
               class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
               <span class="inline-flex items-center gap-2.5">
-                <Terminal class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <Terminal class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.85} />
                 <span>Project Radar</span>
               </span>
               <span class="inline-flex items-center gap-1">
                 <Kbd>G</Kbd>
                 <Kbd>R</Kbd>
+              </span>
+            </Command.Item>
+            <Command.Item
+              value="board kanban tasks todo backlog"
+              onSelect={() => go("/board")}
+              class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+            >
+              <span class="inline-flex items-center gap-2.5">
+                <Kanban class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.85} />
+                <span>Kanban Board</span>
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Kbd>G</Kbd>
+                <Kbd>B</Kbd>
               </span>
             </Command.Item>
             <Command.Item
@@ -297,20 +313,26 @@
               <span>Open pending approvals</span>
             </Command.Item>
             <Command.Item
-              value="toggle theme alabaster obsidian dark light"
+              value="diagnostic error logs jsonl"
+              onSelect={() => {
+                app.commandOpen = false;
+                app.logsOpen = true;
+              }}
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+            >
+              <AlertTriangle class="h-4 w-4 shrink-0 text-accent" strokeWidth={1.85} />
+              <span>Open diagnostic logs</span>
+            </Command.Item>
+            <Command.Item
+              value="cycle theme blood midnight swiss industrial forest mocha dark light"
               onSelect={() => {
                 app.toggleTheme();
                 app.commandOpen = false;
               }}
               class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              {#if app.theme === "alabaster"}
-                <Moon class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
-                <span>Switch to Obsidian theme</span>
-              {:else}
-                <Sun class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
-                <span>Switch to Alabaster theme</span>
-              {/if}
+              <Palette class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.85} />
+              <span>Cycle color theme ({app.theme})</span>
             </Command.Item>
             <Command.Item
               value="open obsidian vault"
