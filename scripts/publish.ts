@@ -1,7 +1,9 @@
 import fs from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
-const SITE_ROOT = "/Users/dwskme/Development/web/samirkc.dev";
+const SITE_ROOT =
+	process.env.TAKU_SITE_ROOT || path.join(homedir(), "Development", "web", "samirkc.dev");
 const draftArg = process.argv[2];
 
 if (!draftArg) {
