@@ -56,8 +56,9 @@ body {
   font-family: var(--font-mono);
 }
 
-.hairline {
-  border-color: var(--rule);
+.hairline,
+.divide-y > :not(:first-child) {
+  border-color: var(--rule) !important;
 }
 
 /* CodeMirror 6 editorial styling */
@@ -68,6 +69,11 @@ body {
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.65;
+}
+
+.cm-editor .cm-line,
+.cm-editor .cm-line * {
+  text-decoration: none !important;
 }
 
 .cm-editor.cm-focused {

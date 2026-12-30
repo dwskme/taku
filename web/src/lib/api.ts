@@ -107,12 +107,24 @@ export interface KirokuResponse {
   items: KirokuItem[];
 }
 
+export interface FocusItem {
+  text: string;
+  done: boolean;
+}
+
 export interface DailyBrief {
   date: string;
   backlog: string[];
+  backlog_items?: FocusItem[];
   reminders: string[];
   kiroku_count: number;
   pending_approvals: number;
+}
+
+export interface DailyFocusInput {
+  text: string;
+  done?: boolean;
+  toggle?: boolean;
 }
 
 export interface ToolStatus {
@@ -340,6 +352,22 @@ export function fetchDaily(fetcher?: Fetcher): Promise<ApiResult<DailyBrief>> {
   return requestJson<DailyBrief>("/daily", { method: "GET" }, fetcher);
 }
 
+export function toggleOrAddFocus(
+  text: string,
+  toggle = false,
+  fetcher?: Fetcher,
+): Promise<ApiResult<DailyBrief>> {
+  return requestJson<DailyBrief>(
+    "/daily/focus",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, toggle }),
+    },
+    fetcher,
+  );
+}
+
 export function fetchKiroku(fetcher?: Fetcher): Promise<ApiResult<KirokuResponse>> {
   return requestJson<KirokuResponse>("/kiroku", { method: "GET" }, fetcher);
 }
@@ -414,6 +442,16 @@ export function fetchJobs(fetcher?: Fetcher): Promise<ApiResult<JobRun[]>> {
 
 export function triggerHook(name: string, fetcher?: Fetcher): Promise<ApiResult<JobRun>> {
   return requestJson<JobRun>(`/hooks/${encodeURIComponent(name)}`, { method: "POST" }, fetcher);
+}
+
+export function mediaFileUrl(project: string, filename: string): string {
+  return `${API_BASE}/media/file/${encodeURIComponent(project)}/${encodeURIComponent(filename)}`;
+}
+
+export function mediaFileUrlFromPath(path: string): string | null {
+  const match = path.match(/(?:^|\/)media\/([^/]+)\/([^/]+)$/);
+  if (!match) return null;
+  return mediaFileUrl(match[1], match[2]);
 }
 
 export function repoDisplayName(repo: RadarRepo): string {

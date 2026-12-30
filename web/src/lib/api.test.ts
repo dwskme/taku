@@ -16,6 +16,8 @@ import {
   fetchProjects,
   fetchToolsStatus,
   formatCopyBundle,
+  mediaFileUrl,
+  mediaFileUrlFromPath,
   queuePublishSite,
   rejectItem,
   renderVisual,
@@ -23,8 +25,10 @@ import {
   scanRadar,
   searchVault,
   slugifyTitle,
+  toggleOrAddFocus,
   triggerHook,
 } from "./api";
+import { obsidianUrl } from "./obsidian";
 import { parseFrontmatter } from "./preview";
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -331,5 +335,32 @@ describe("taku api client", () => {
       return jsonResponse([]);
     });
     expect(jobs).toEqual({ ok: true, data: [] });
+  });
+
+  test("v0.6.0-beta focus, media URL, and obsidian helpers work cleanly", async () => {
+    const focusRes = await toggleOrAddFocus("Ship v0.6.0-beta", true, async (url, init) => {
+      expect(url).toBe("/api/daily/focus");
+      expect(init?.method).toBe("POST");
+      expect(init?.body).toBe(JSON.stringify({ text: "Ship v0.6.0-beta", toggle: true }));
+      return jsonResponse({
+        date: "2026-12-30",
+        backlog: ["Ship v0.6.0-beta"],
+        backlog_items: [{ text: "Ship v0.6.0-beta", done: true }],
+        reminders: [],
+        kiroku_count: 1,
+        pending_approvals: 0,
+      });
+    });
+    expect(focusRes.ok).toBe(true);
+    if (focusRes.ok) {
+      expect(focusRes.data.backlog_items?.[0]).toEqual({ text: "Ship v0.6.0-beta", done: true });
+    }
+
+    expect(mediaFileUrl("taku", "arch.svg")).toBe("/api/media/file/taku/arch.svg");
+    expect(mediaFileUrlFromPath("media/taku/arch.svg")).toBe("/api/media/file/taku/arch.svg");
+    expect(obsidianUrl()).toBe("obsidian://open?vault=StudioVault");
+    expect(obsidianUrl("daily/backlog.md")).toBe(
+      "obsidian://open?vault=StudioVault&file=daily%2Fbacklog.md",
+    );
   });
 });

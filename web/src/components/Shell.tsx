@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import { type HealthData, fetchHealth } from "../lib/api";
+import { obsidianUrl } from "../lib/obsidian";
 import { navigate, pathname } from "../lib/router";
 import { theme, toggleTheme } from "../lib/theme";
 import { Icon, type IconName } from "./Icon";
@@ -41,13 +42,13 @@ export function Shell(props: { children: JSX.Element }) {
   return (
     <div class="flex min-h-screen w-full" style={{ background: "var(--bg)", color: "var(--ink)" }}>
       <aside
-        class="flex w-52 shrink-0 flex-col border-r hairline px-5 py-7"
+        class="sticky top-0 flex h-screen w-52 shrink-0 flex-col border-r hairline px-5 py-7"
         style={{ background: "var(--surface)" }}
       >
         <div class="mb-9">
           <div class="font-editorial text-2xl font-medium tracking-tight">Taku</div>
           <div class="font-code text-[11px] tracking-wide" style={{ color: "var(--muted)" }}>
-            卓 · v0.5.0-beta
+            卓 · v0.6.0-beta
           </div>
         </div>
 
@@ -102,9 +103,18 @@ export function Shell(props: { children: JSX.Element }) {
           class="flex h-12 shrink-0 items-center justify-between border-b hairline px-8"
           style={{ background: "var(--bg)" }}
         >
-          <span class="font-code text-xs" style={{ color: "var(--muted)" }}>
-            vault: ~/StudioVault · local-first
-          </span>
+          <div class="flex items-center gap-4">
+            <span class="font-code text-xs" style={{ color: "var(--muted)" }}>
+              vault: ~/StudioVault · local-first
+            </span>
+            <a
+              href={obsidianUrl()}
+              class="font-code text-xs transition-colors hover:underline"
+              style={{ color: "var(--accent)" }}
+            >
+              Open Vault in Obsidian ↗
+            </a>
+          </div>
           <span
             class="inline-flex items-center gap-2 font-code text-xs"
             style={{ color: health() ? "var(--ink)" : "var(--muted)" }}

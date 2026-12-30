@@ -3,11 +3,13 @@ import { createEffect, createSignal, onCleanup } from "solid-js";
 import { MediaPage, VisualPage } from "./components/LabsPages";
 import { MarkdownEditor } from "./components/MarkdownEditor";
 import { Shell } from "./components/Shell";
+import { SocialPreview } from "./components/SocialPreview";
 import {
   type ApprovalItem,
   type ContentPlatform,
   type ContentRecord,
   type DailyBrief,
+  type FocusItem,
   type KirokuResponse,
   type RadarRepo,
   type SearchHit,
@@ -28,7 +30,9 @@ import {
   scanRadar,
   searchVault,
   slugifyTitle,
+  toggleOrAddFocus,
 } from "./lib/api";
+import { obsidianUrl } from "./lib/obsidian";
 import { lintLinkedIn, parseFrontmatter, splitXThread } from "./lib/preview";
 import { navigate, pathname } from "./lib/router";
 import "./styles/app.css";
@@ -116,6 +120,11 @@ function DeskPage() {
   const [offline, setOffline] = createSignal(false);
   const [approvalNote, setApprovalNote] = createSignal("");
   const [busyApproval, setBusyApproval] = createSignal<string | number | null>(null);
+  const [newFocus, setNewFocus] = createSignal("");
+  const [focusNote, setFocusNote] = createSignal("");
+  const [localFocus, setLocalFocus] = createSignal<FocusItem[]>(
+    STARTER_FOCUS.map((text) => ({ text, done: false })),
+  );
 
   const loadDesk = async () => {
     const [dailyRes, kirokuRes, approvalsRes] = await Promise.all([
@@ -133,7 +142,14 @@ function DeskPage() {
       approvalsRes.offline;
     setOffline(allOffline);
 
-    if (dailyRes.ok) setDaily(dailyRes.data);
+    if (dailyRes.ok) {
+      setDaily(dailyRes.data);
+      const items =
+        dailyRes.data.backlog_items && dailyRes.data.backlog_items.length > 0
+          ? dailyRes.data.backlog_items
+          : dailyRes.data.backlog.map((text) => ({ text, done: false }));
+      if (items.length > 0) setLocalFocus(items);
+    }
     if (kirokuRes.ok) setKiroku(kirokuRes.data);
     if (approvalsRes.ok) setApprovals(approvalsRes.data);
   };
@@ -144,6 +160,36 @@ function DeskPage() {
       void loadDesk();
     },
   );
+
+  const handleToggleFocus = async (item: FocusItem) => {
+    setLocalFocus((prev) => prev.map((f) => (f.text === item.text ? { ...f, done: !f.done } : f)));
+    const res = await toggleOrAddFocus(item.text, true);
+    if (res.ok) {
+      setDaily(res.data);
+      if (res.data.backlog_items) setLocalFocus(res.data.backlog_items);
+      setFocusNote("");
+    } else if (res.offline) {
+      setFocusNote("Offline · toggled locally.");
+    }
+  };
+
+  const handleAddFocus = async (e: Event) => {
+    e.preventDefault();
+    const text = newFocus().trim();
+    if (!text) return;
+    setNewFocus("");
+    setLocalFocus((prev) => [...prev, { text, done: false }]);
+    const res = await toggleOrAddFocus(text, false);
+    if (res.ok) {
+      setDaily(res.data);
+      if (res.data.backlog_items) setLocalFocus(res.data.backlog_items);
+      setFocusNote("");
+    } else if (res.offline) {
+      setFocusNote("Offline · added locally.");
+    } else {
+      setFocusNote(`Save failed (${res.status}): ${res.error}`);
+    }
+  };
 
   const handleDecision = async (id: string | number, decision: "approve" | "reject") => {
     setBusyApproval(id);
@@ -163,10 +209,6 @@ function DeskPage() {
     setApprovalNote(`Action failed (${res.status}): ${res.error}`);
   };
 
-  const focusItems = () => {
-    const list = daily()?.backlog ?? [];
-    return list.length > 0 ? list.slice(0, 3) : STARTER_FOCUS;
-  };
   const reminders = () => (daily()?.reminders ?? []).slice(0, 3);
   const pendingApprovals = () => approvals().filter((a) => a.status === "pending");
 
@@ -191,23 +233,73 @@ function DeskPage() {
       </section>
 
       <div class="grid gap-10 md:grid-cols-2">
-        <section class="space-y-5">
-          <div>
+        <section class="space-y-4">
+          <div class="flex items-baseline justify-between gap-2">
             <h2
               class="font-code text-xs uppercase tracking-widest"
               style={{ color: "var(--muted)" }}
             >
-              Today · Max 3 Focus
+              Today · Focus
             </h2>
-            <ul class="mt-4 divide-y hairline border-t border-b hairline text-sm">
-              {focusItems().map((item) => (
-                <li class="py-3">{item}</li>
-              ))}
-            </ul>
+            <a
+              href={obsidianUrl("daily/backlog.md")}
+              class="font-code text-[11px] hover:underline"
+              style={{ color: "var(--accent)" }}
+            >
+              Open in Obsidian ↗
+            </a>
           </div>
 
+          <ul class="divide-y hairline border-t border-b hairline text-sm">
+            {localFocus()
+              .slice(0, 5)
+              .map((item) => (
+                <li class="py-2.5">
+                  <label class="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={item.done}
+                      onChange={() => void handleToggleFocus(item)}
+                      class="mt-1 accent-[var(--accent)] cursor-pointer"
+                    />
+                    <span
+                      class={item.done ? "line-through" : ""}
+                      style={{ color: item.done ? "var(--muted)" : "var(--ink)" }}
+                    >
+                      {item.text}
+                    </span>
+                  </label>
+                </li>
+              ))}
+          </ul>
+
+          <form onSubmit={(e) => void handleAddFocus(e)} class="flex gap-2">
+            <input
+              type="text"
+              value={newFocus()}
+              onInput={(e) => setNewFocus(e.currentTarget.value)}
+              placeholder="Quick-capture a focus item…"
+              aria-label="Add focus item"
+              class="flex-1 rounded-sm border hairline px-3 py-1.5 font-code text-xs focus:outline-none"
+              style={{ background: "var(--surface)", color: "var(--ink)" }}
+            />
+            <button
+              type="submit"
+              class="rounded-sm border hairline px-3 py-1.5 font-code text-xs cursor-pointer"
+              style={{ background: "var(--surface)", color: "var(--ink)" }}
+            >
+              Add
+            </button>
+          </form>
+
+          {focusNote() && (
+            <p class="font-code text-[11px]" style={{ color: "var(--muted)" }}>
+              {focusNote()}
+            </p>
+          )}
+
           {reminders().length > 0 && (
-            <div>
+            <div class="pt-2">
               <h3
                 class="font-code text-xs uppercase tracking-widest"
                 style={{ color: "var(--muted)" }}
@@ -446,14 +538,23 @@ function RadarPage() {
                   </p>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => openStudioWithRepo(repo)}
-                class="shrink-0 self-start rounded-sm border hairline px-3 py-1.5 font-code text-xs transition-colors cursor-pointer"
-                style={{ background: "var(--surface)", color: "var(--ink)" }}
-              >
-                Draft Post →
-              </button>
+              <div class="flex shrink-0 items-center gap-2 self-start">
+                <a
+                  href={obsidianUrl(`projects/${repo.slug}.md`)}
+                  class="rounded-sm border hairline px-2.5 py-1.5 font-code text-xs hover:underline"
+                  style={{ color: "var(--muted)" }}
+                >
+                  Obsidian ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={() => openStudioWithRepo(repo)}
+                  class="rounded-sm border hairline px-3 py-1.5 font-code text-xs transition-colors cursor-pointer"
+                  style={{ background: "var(--surface)", color: "var(--ink)" }}
+                >
+                  Draft Post →
+                </button>
+              </div>
             </div>
           );
         })}
@@ -588,6 +689,38 @@ function StudioPage() {
     setActionNote(`Queue failed (${res.status}): ${res.error}`);
   };
 
+  const activeObsidianPath = () => {
+    const id = activeDraftId();
+    const match = drafts().find((d) => d.id === id);
+    if (match?.path) return match.path;
+    const fm = parsed().frontmatter;
+    const slug = slugifyTitle(String(fm.slug ?? fm.title ?? "draft"));
+    return `content/${normalizePlatform(fm.platform ?? platform())}/${slug}.md`;
+  };
+
+  const handleReloadFromVault = async () => {
+    await loadDrafts(filter());
+    const id = activeDraftId();
+    if (!id) {
+      setActionNote("Reloaded vault drafts list.");
+      return;
+    }
+    const fresh = drafts().find((d) => d.id === id);
+    if (fresh) {
+      setStudioDraft(contentRecordToMarkdown(fresh));
+      setActionNote(`Reloaded ${fresh.slug} from vault.`);
+    }
+  };
+
+  const updateFrontmatterField = (key: "title" | "status" | "project", value: string) => {
+    const raw = studioDraft();
+    const escaped = value.replace(/"/g, '\\"');
+    const regex = new RegExp(`^(${key}:\\s*).*$`, "m");
+    if (regex.test(raw)) {
+      setStudioDraft(raw.replace(regex, `$1"${escaped}"`));
+    }
+  };
+
   return (
     <div class="space-y-6">
       <header class="flex flex-wrap items-end justify-between gap-4 border-b hairline pb-5">
@@ -595,9 +728,24 @@ function StudioPage() {
           <p class="font-code text-xs uppercase tracking-widest" style={{ color: "var(--muted)" }}>
             03 · Content Studio
           </p>
-          <h1 class="font-editorial mt-2 text-3xl font-normal">Draft &amp; platform preview</h1>
+          <h1 class="font-editorial mt-2 text-3xl font-normal">Draft &amp; social card preview</h1>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+          <a
+            href={obsidianUrl(activeObsidianPath())}
+            class="rounded-sm border hairline px-3 py-1.5 font-code text-xs hover:underline"
+            style={{ background: "var(--surface)", color: "var(--muted)" }}
+          >
+            Edit in Obsidian ↗
+          </a>
+          <button
+            type="button"
+            onClick={() => void handleReloadFromVault()}
+            class="rounded-sm border hairline px-3 py-1.5 font-code text-xs cursor-pointer"
+            style={{ background: "var(--surface)", color: "var(--muted)" }}
+          >
+            Reload
+          </button>
           <button
             type="button"
             disabled={saving()}
@@ -725,92 +873,47 @@ function StudioPage() {
           class="flex flex-col rounded-sm border hairline overflow-hidden"
           style={{ background: "var(--surface)" }}
         >
-          <div
-            class="flex flex-wrap gap-3 border-b hairline px-4 py-2 font-code text-[11px]"
-            style={{ color: "var(--muted)" }}
-          >
-            <span>title: {String(parsed().frontmatter.title ?? "—")}</span>
-            <span>status: {String(parsed().frontmatter.status ?? "draft")}</span>
-            <span>project: {String(parsed().frontmatter.project ?? "—")}</span>
+          <div class="flex flex-wrap items-center gap-2 border-b hairline px-3 py-2 font-code text-[11px]">
+            <input
+              type="text"
+              value={String(parsed().frontmatter.title ?? "")}
+              onChange={(e) => updateFrontmatterField("title", e.currentTarget.value)}
+              placeholder="Title"
+              aria-label="Draft title"
+              class="min-w-0 flex-1 rounded-sm border hairline px-2 py-0.5 focus:outline-none"
+              style={{ background: "var(--bg)", color: "var(--ink)" }}
+            />
+            <input
+              type="text"
+              value={String(parsed().frontmatter.status ?? "draft")}
+              onChange={(e) => updateFrontmatterField("status", e.currentTarget.value)}
+              placeholder="status"
+              aria-label="Draft status"
+              class="w-20 rounded-sm border hairline px-2 py-0.5 focus:outline-none"
+              style={{ background: "var(--bg)", color: "var(--muted)" }}
+            />
+            <input
+              type="text"
+              value={String(parsed().frontmatter.project ?? "")}
+              onChange={(e) => updateFrontmatterField("project", e.currentTarget.value)}
+              placeholder="project"
+              aria-label="Draft project"
+              class="w-24 rounded-sm border hairline px-2 py-0.5 focus:outline-none"
+              style={{ background: "var(--bg)", color: "var(--muted)" }}
+            />
           </div>
           <div class="flex-1">
             <MarkdownEditor value={studioDraft()} onChange={setStudioDraft} />
           </div>
         </div>
 
-        <div
-          class="flex flex-col gap-4 rounded-sm border hairline p-6"
-          style={{ background: "var(--surface)" }}
-        >
-          <div
-            class="flex items-center justify-between font-code text-xs"
-            style={{ color: "var(--muted)" }}
-          >
-            <span class="uppercase">{platform()} preview</span>
-            <span>{liLint().chars} chars</span>
-          </div>
-
-          {platform() === "linkedin" && (
-            <div class="space-y-3 text-sm leading-relaxed whitespace-pre-wrap">
-              <p>{parsed().body.trim().slice(0, liLint().foldIndex)}</p>
-              {liLint().overFold && (
-                <div class="border-t border-dashed hairline pt-2">
-                  <span class="font-code text-[11px]" style={{ color: "var(--accent)" }}>
-                    … see more fold (210 chars)
-                  </span>
-                  <p class="mt-2" style={{ color: "var(--muted)" }}>
-                    {parsed().body.trim().slice(liLint().foldIndex)}
-                  </p>
-                </div>
-              )}
-              {liLint().warnings.length > 0 && (
-                <ul
-                  class="border-t hairline pt-2 font-code text-[11px]"
-                  style={{ color: "var(--accent)" }}
-                >
-                  {liLint().warnings.map((w) => (
-                    <li>! {w}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {platform() === "x" && (
-            <ol class="space-y-3 text-sm leading-relaxed">
-              {xThread().map((tweet, idx) => (
-                <li class="border hairline rounded-sm p-3" style={{ background: "var(--bg)" }}>
-                  <div class="mb-1 font-code text-[10px]" style={{ color: "var(--muted)" }}>
-                    {idx + 1}/{xThread().length} · {tweet.length}/280
-                  </div>
-                  {tweet}
-                </li>
-              ))}
-            </ol>
-          )}
-
-          {platform() === "reddit" && (
-            <div class="space-y-2 text-sm leading-relaxed">
-              <div class="font-medium text-base">
-                {String(parsed().frontmatter.title ?? "Untitled Show-off")}
-              </div>
-              <p class="whitespace-pre-wrap" style={{ color: "var(--muted)" }}>
-                {parsed().body.trim()}
-              </p>
-            </div>
-          )}
-
-          {platform() === "blog" && (
-            <article class="space-y-3 text-sm leading-relaxed">
-              <h2 class="font-editorial text-2xl font-normal">
-                {String(parsed().frontmatter.title ?? "Untitled Article")}
-              </h2>
-              <p class="whitespace-pre-wrap" style={{ color: "var(--muted)" }}>
-                {parsed().body.trim()}
-              </p>
-            </article>
-          )}
-        </div>
+        <SocialPreview
+          platform={platform()}
+          title={String(parsed().frontmatter.title ?? "Untitled")}
+          body={parsed().body}
+          liLint={liLint()}
+          xThread={xThread()}
+        />
       </div>
     </div>
   );
