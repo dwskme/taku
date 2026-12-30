@@ -38,7 +38,7 @@ export function validateSlug(slug: string): void {
 }
 
 export function validatePlatform(platform: string): void {
-	if (!VALID_PLATFORMS.has(platform)) {
+	if (!platform || !/^[A-Za-z0-9_-]+$/.test(platform)) {
 		throw new BadRequestError(`Invalid platform: ${platform}`);
 	}
 }
@@ -111,6 +111,8 @@ export function ensureVaultDirs(vaultPath: string): void {
 		"decisions",
 		"media",
 		"boards",
+		"templates",
+		"snippets",
 		"plugins",
 		".taku",
 	];
@@ -308,11 +310,15 @@ export function listContent(
 	statusFilter = "",
 ): ContentRecord[] {
 	const out: ContentRecord[] = [];
-	const platforms = ["linkedin", "x", "reddit", "blog"];
-	for (const platform of platforms) {
+	const contentRoot = join(vaultPath, "content");
+	if (!existsSync(contentRoot)) return out;
+	const platformDirs = readdirSync(contentRoot, { withFileTypes: true })
+		.filter((d) => d.isDirectory() && !d.name.startsWith("."))
+		.map((d) => d.name);
+
+	for (const platform of platformDirs) {
 		if (platformFilter && platform !== platformFilter) continue;
-		const dir = join(vaultPath, "content", platform);
-		if (!existsSync(dir)) continue;
+		const dir = join(contentRoot, platform);
 		for (const entry of readdirSync(dir, { withFileTypes: true })) {
 			if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.length <= 3) continue;
 			const slug = entry.name.slice(0, -3);

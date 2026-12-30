@@ -4,6 +4,13 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { readDailyBrief, readKirokuStatus, updateDailyFocus } from "./adapters.ts";
 import { handleAiPrompt } from "./ai.ts";
+import {
+	addRssFeed,
+	clipUrlToLibrary,
+	deleteRssFeed,
+	fetchRssItems,
+	listRssFeeds,
+} from "./clipper.ts";
 import { loadSettings, saveSettings } from "./config.ts";
 import {
 	approveItem,
@@ -25,6 +32,7 @@ import {
 	listGithubIssues,
 	viewGithubRepo,
 } from "./github.ts";
+import { buildVaultGraph } from "./graph.ts";
 import {
 	createDecision,
 	decisionToVaultRecord,
@@ -40,7 +48,15 @@ import { clearLogs, logEvent, readLogs } from "./logger.ts";
 import { createVaultPlugin, deleteVaultPlugin, listPlugins, togglePlugin } from "./plugins.ts";
 import { createOrUpdateProject, getProjectWorkspace } from "./projects.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
+import { createSnippet, deleteSnippet, listSnippets, type SnippetCreate } from "./snippets.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
+import {
+	type ContentTemplateInput,
+	createTemplate,
+	deleteTemplate,
+	lintContentProse,
+	listTemplates,
+} from "./templates.ts";
 import { handleToolInstall } from "./tools.ts";
 import type {
 	ContentUpsert,
@@ -194,6 +210,29 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		return c.json(listContent(config.vaultPath, platform, status));
 	});
 
+	app.post("/api/content/lint", async (c) => {
+		const body = (await c.req.json()) as { body?: string; title?: string };
+		return c.json(lintContentProse(body?.body ?? "", body?.title ?? ""));
+	});
+
+	app.get("/api/templates", (c) => {
+		return c.json(listTemplates(config.vaultPath));
+	});
+
+	app.post("/api/templates", async (c) => {
+		const input = (await c.req.json()) as ContentTemplateInput;
+		const created = createTemplate(config.vaultPath, input);
+		emitEvent("vault.changed", { event: "template_created", slug: created.slug });
+		return c.json(created);
+	});
+
+	app.delete("/api/templates/:slug", (c) => {
+		const slug = c.req.param("slug");
+		const removed = deleteTemplate(config.vaultPath, slug);
+		emitEvent("vault.changed", { event: "template_deleted", slug });
+		return c.json(removed);
+	});
+
 	app.post("/api/content", async (c) => {
 		const draft = (await c.req.json()) as ContentUpsert;
 		if (!draft?.title || !draft?.platform) {
@@ -293,6 +332,55 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const brief = updateDailyFocus(config, db, { text, remove: true });
 		emitEvent("vault.changed", { event: "focus", path: "daily/backlog.md" });
 		return c.json(brief);
+	});
+
+	app.post("/api/library/clip", async (c) => {
+		const input = (await c.req.json()) as { url: string; tags?: string[] };
+		const note = await clipUrlToLibrary(config.vaultPath, db, input);
+		emitEvent("vault.changed", { event: "clipped", path: note.path });
+		return c.json(note);
+	});
+
+	app.get("/api/rss", (c) => {
+		return c.json(listRssFeeds(config.vaultPath));
+	});
+
+	app.post("/api/rss", async (c) => {
+		const input = (await c.req.json()) as { url: string; title?: string };
+		const created = addRssFeed(config.vaultPath, input);
+		return c.json(created);
+	});
+
+	app.delete("/api/rss/:id", (c) => {
+		const id = c.req.param("id");
+		return c.json(deleteRssFeed(config.vaultPath, id));
+	});
+
+	app.get("/api/rss/items", async (c) => {
+		const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 30;
+		return c.json(await fetchRssItems(config.vaultPath, limit));
+	});
+
+	app.get("/api/snippets", (c) => {
+		return c.json(listSnippets(config.vaultPath));
+	});
+
+	app.post("/api/snippets", async (c) => {
+		const input = (await c.req.json()) as SnippetCreate;
+		const created = createSnippet(config.vaultPath, input);
+		emitEvent("vault.changed", { event: "snippet_created", slug: created.slug });
+		return c.json(created);
+	});
+
+	app.delete("/api/snippets/:slug", (c) => {
+		const slug = c.req.param("slug");
+		const removed = deleteSnippet(config.vaultPath, slug);
+		emitEvent("vault.changed", { event: "snippet_deleted", slug });
+		return c.json(removed);
+	});
+
+	app.get("/api/graph", (c) => {
+		return c.json(buildVaultGraph(config.vaultPath));
 	});
 
 	app.get("/api/library", (c) => {

@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { readDailyBrief, readKirokuStatus, updateDailyFocus } from "./adapters.ts";
+import { clipUrlToLibrary } from "./clipper.ts";
 import { resolveConfig } from "./config.ts";
 import {
 	deleteRecordByPath,
@@ -190,7 +191,7 @@ server.registerTool(
 		description: "Create or update a vault Markdown+YAML content draft immediately and reindex FTS5.",
 		inputSchema: {
 			title: z.string().describe("Draft title"),
-			platform: z.enum(["linkedin", "x", "reddit", "blog"]).describe("Target channel"),
+			platform: z.string().describe("Target channel slug (linkedin, x, reddit, blog, youtube, newsletter, changelog, or custom)"),
 			slug: z.string().optional().describe("Optional URL slug"),
 			status: z.string().optional().describe("Draft status (default: draft)"),
 			project: z.string().optional().describe("Associated project slug"),
@@ -472,6 +473,26 @@ server.registerTool(
 			return okJson({ ok: true, deleted: deleteTask(config.vaultPath, id) });
 		} catch (e) {
 			return errText(`task_manage failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 19. clip_url
+server.registerTool(
+	"clip_url",
+	{
+		description: "Fetch a web page URL, convert it to clean Markdown, save it to library/<slug>.md, and reindex FTS5 immediately.",
+		inputSchema: {
+			url: z.string().describe("HTTP/HTTPS URL to clip"),
+			tags: z.array(z.string()).optional().describe("Optional tags to attach"),
+		},
+	},
+	async ({ url, tags }) => {
+		try {
+			const note = await clipUrlToLibrary(config.vaultPath, db, { url, tags });
+			return okJson(note);
+		} catch (e) {
+			return errText(`clip_url failed: ${(e as Error).message}`);
 		}
 	},
 );
