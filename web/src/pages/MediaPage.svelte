@@ -2,9 +2,12 @@
   import {
     ArrowDown,
     ArrowUp,
+    AudioLines,
     Clapperboard,
     ExternalLink,
     Loader2,
+    Mic,
+    MicOff,
     Play,
     Plus,
     Trash2,
@@ -91,6 +94,110 @@
   let offline = $state(false);
   let hookName = $state("demo-render");
   let triggering = $state(false);
+
+  // Voice Dictation for storyboard beats (Web Speech API / Apple Dictation)
+  let listeningBeat = $state<number | null>(null);
+  let speechSupported = $state(false);
+  let speechRef: { stop: () => void } | null = null;
+
+  // Client-side Audio Waveform Visualizer (Web Audio API)
+  let waveCanvas: HTMLCanvasElement | undefined = $state();
+  let waveFileName = $state("");
+
+  $effect(() => {
+    if (typeof window !== "undefined") {
+      const w = window as unknown as Record<string, unknown>;
+      speechSupported = Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+    }
+  });
+
+  function toggleBeatVoice(index: number) {
+    if (listeningBeat !== null && speechRef) {
+      speechRef.stop();
+      listeningBeat = null;
+      return;
+    }
+    if (typeof window === "undefined") return;
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      toast.info("Voice dictation unavailable in this browser.");
+      return;
+    }
+    const rec = new SpeechCtor();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    rec.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        beats = beats.map((b, i) =>
+          i === index ? { ...b, copy: b.copy ? `${b.copy} ${transcript}` : transcript } : b,
+        );
+      }
+    };
+    rec.onerror = () => {
+      listeningBeat = null;
+    };
+    rec.onend = () => {
+      listeningBeat = null;
+      speechRef = null;
+    };
+    speechRef = rec;
+    listeningBeat = index;
+    rec.start();
+  }
+
+  async function renderAudioWaveform(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file || !waveCanvas) return;
+    waveFileName = file.name;
+    try {
+      const arrayBuf = await file.arrayBuffer();
+      const ctx = new AudioContext();
+      const audioBuf = await ctx.decodeAudioData(arrayBuf);
+      const data = audioBuf.getChannelData(0);
+      const c2d = waveCanvas.getContext("2d");
+      if (!c2d) return;
+      const cs = getComputedStyle(document.documentElement);
+      const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+      c2d.clearRect(0, 0, waveCanvas.width, waveCanvas.height);
+      const bars = 96;
+      const blockSize = Math.max(1, Math.floor(data.length / bars));
+      const barW = waveCanvas.width / bars;
+      c2d.fillStyle = accent;
+      for (let i = 0; i < bars; i++) {
+        let sum = 0;
+        for (let j = 0; j < blockSize; j++) sum += Math.abs(data[i * blockSize + j] || 0);
+        const amp = Math.min(1, (sum / blockSize) * 2.5);
+        const h = Math.max(4, amp * (waveCanvas.height - 12));
+        c2d.fillRect(i * barW + 1, (waveCanvas.height - h) / 2, Math.max(2, barW - 2), h);
+      }
+      await ctx.close();
+      toast.success(`Rendered waveform for ${file.name}`);
+    } catch {
+      toast.error("Could not decode audio file");
+    }
+  }
 
   async function loadMediaLab() {
     const [mediaRes, jobsRes] = await Promise.all([fetchMedia(), fetchJobs()]);
@@ -238,6 +345,20 @@
               #{idx + 1} {beat.time}
             </button>
             <div class="flex items-center gap-0.5">
+              {#if speechSupported}
+                <button
+                  type="button"
+                  onclick={() => toggleBeatVoice(idx)}
+                  aria-label="Dictate beat narration"
+                  class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-raised hover:text-ink"
+                >
+                  {#if listeningBeat === idx}
+                    <MicOff class="h-3 w-3 text-accent" strokeWidth={1.85} />
+                  {:else}
+                    <Mic class="h-3 w-3" strokeWidth={1.85} />
+                  {/if}
+                </button>
+              {/if}
               <button
                 type="button"
                 onclick={() => moveBeat(idx, -1)}
@@ -319,6 +440,26 @@
         <span>{generating ? "Generating..." : "Generate Storyboard + .tape"}</span>
       </Button>
     </form>
+  </section>
+
+  <section class="space-y-4 border-t border-rule pt-8">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <AudioLines class="h-4 w-4 text-accent" strokeWidth={1.85} />
+        <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Audio Waveform Visualizer</h2>
+      </div>
+      <label class="inline-flex h-8 cursor-pointer items-center gap-2 rounded-[var(--radius-control)] border border-rule-strong bg-raised/70 px-3 text-xs font-medium text-ink hover:bg-raised">
+        <AudioLines class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+        <span>{waveFileName ? waveFileName : "Inspect local audio file"}</span>
+        <input type="file" accept="audio/*" onchange={(e) => void renderAudioWaveform(e)} class="sr-only" />
+      </label>
+    </div>
+    <canvas
+      bind:this={waveCanvas}
+      width={768}
+      height={84}
+      class="h-20 w-full rounded-[var(--radius-panel)] border border-rule bg-sunken"
+    ></canvas>
   </section>
 
   <section class="space-y-4 border-t border-rule pt-8">

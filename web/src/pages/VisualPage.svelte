@@ -4,12 +4,17 @@
     BarChart3,
     Code2,
     Download,
+    Eraser,
     ExternalLink,
+    GitFork,
     LayoutTemplate,
     Loader2,
+    PenTool,
     Plus,
+    Save,
     Shapes,
     Sparkles,
+    Trash2,
     X,
   } from "lucide-svelte";
   import { Pane, PaneGroup, PaneResizer } from "paneforge";
@@ -59,7 +64,140 @@ engine -> vault: Read / Write + FTS5`;
       .replace(/'/g, "&#39;");
   }
 
-  let labMode = $state<"card" | "code" | "chart" | "diagram">("card");
+  let labMode = $state<"card" | "code" | "chart" | "canvas" | "sketch" | "diagram">("card");
+  let savingVault = $state(false);
+
+  // 5. Interactive Node Canvas state
+  interface CanvasNode {
+    id: string;
+    label: string;
+    x: number;
+    y: number;
+  }
+  let canvasNodes = $state<CanvasNode[]>([
+    { id: "n1", label: "StudioVault", x: 90, y: 120 },
+    { id: "n2", label: "Taku Server", x: 290, y: 120 },
+    { id: "n3", label: "Svelte 5 UI", x: 490, y: 120 },
+  ]);
+  let canvasEdges = $state<Array<{ from: string; to: string }>>([
+    { from: "n1", to: "n2" },
+    { from: "n2", to: "n3" },
+  ]);
+  let draggingNodeId = $state<string | null>(null);
+  let newNodeLabel = $state("");
+
+  function addCanvasNode() {
+    const label = newNodeLabel.trim() || `Node ${canvasNodes.length + 1}`;
+    const id = `n-${Date.now()}`;
+    const prev = canvasNodes[canvasNodes.length - 1];
+    canvasNodes = [
+      ...canvasNodes,
+      { id, label, x: 120 + (canvasNodes.length % 4) * 120, y: 220 },
+    ];
+    if (prev) canvasEdges = [...canvasEdges, { from: prev.id, to: id }];
+    newNodeLabel = "";
+  }
+
+  function buildNodeCanvasSvg(): string {
+    const cs = getComputedStyle(document.documentElement);
+    const bg = cs.getPropertyValue("--bg").trim() || "#09090b";
+    const surface = cs.getPropertyValue("--surface").trim() || "#131316";
+    const rule = cs.getPropertyValue("--rule-strong").trim() || "#3a3a44";
+    const ink = cs.getPropertyValue("--ink").trim() || "#f4f4f6";
+    const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+    const byId = new Map(canvasNodes.map((n) => [n.id, n]));
+    const lines = canvasEdges
+      .map((e) => {
+        const a = byId.get(e.from);
+        const b = byId.get(e.to);
+        return a && b
+          ? `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${accent}" stroke-width="2"/>`
+          : "";
+      })
+      .join("\n  ");
+    const rects = canvasNodes
+      .map(
+        (n) => `<rect x="${n.x - 64}" y="${n.y - 24}" width="128" height="48" rx="8" fill="${surface}" stroke="${rule}" stroke-width="1.5"/>
+  <text x="${n.x}" y="${n.y + 4}" text-anchor="middle" fill="${ink}" font-family="IBM Plex Mono, monospace" font-size="12">${escapeXml(n.label)}</text>`,
+      )
+      .join("\n  ");
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="680" height="340" viewBox="0 0 680 340">
+  <rect width="680" height="340" fill="${bg}"/>
+  ${lines}
+  ${rects}
+</svg>`;
+  }
+
+  // 6. Sketch Whiteboard state
+  let sketchCanvas: HTMLCanvasElement | undefined = $state();
+  let sketchTool = $state<"pen" | "eraser">("pen");
+  let drawing = false;
+
+  function sketchPos(e: PointerEvent): { x: number; y: number } {
+    if (!sketchCanvas) return { x: 0, y: 0 };
+    const rect = sketchCanvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * sketchCanvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * sketchCanvas.height,
+    };
+  }
+
+  function startSketch(e: PointerEvent) {
+    if (!sketchCanvas) return;
+    const ctx = sketchCanvas.getContext("2d");
+    if (!ctx) return;
+    drawing = true;
+    const { x, y } = sketchPos(e);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+  }
+
+  function moveSketch(e: PointerEvent) {
+    if (!drawing || !sketchCanvas) return;
+    const ctx = sketchCanvas.getContext("2d");
+    if (!ctx) return;
+    const cs = getComputedStyle(document.documentElement);
+    const { x, y } = sketchPos(e);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = sketchTool === "eraser" ? 18 : 2.5;
+    ctx.strokeStyle =
+      sketchTool === "eraser"
+        ? cs.getPropertyValue("--surface").trim() || "#131316"
+        : cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  }
+
+  function endSketch() {
+    drawing = false;
+  }
+
+  function clearSketch() {
+    if (!sketchCanvas) return;
+    const ctx = sketchCanvas.getContext("2d");
+    ctx?.clearRect(0, 0, sketchCanvas.width, sketchCanvas.height);
+  }
+
+  async function saveToVaultMedia(assetName: string, svgOrDataUrl: string, kind: "svg" | "canvas" = "svg") {
+    if (savingVault) return;
+    savingVault = true;
+    const res = await renderVisual({
+      tool: kind,
+      project: slugifyTitle(project || "taku"),
+      name: slugifyTitle(assetName),
+      source: svgOrDataUrl,
+    });
+    savingVault = false;
+    if (res.ok) {
+      toast.success(`Saved to ${res.data.output_path || res.data.source_path}`);
+      await loadVisual();
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Save failed (${res.status})`);
+    }
+  }
 
   // 1. Editorial / Social Card Studio state
   let cardKicker = $state("samirkc.dev");
@@ -180,7 +318,7 @@ engine -> vault: Read / Write + FTS5`;
     toast.success(`Exported ${filename}`);
   }
 
-  function exportSocialCardSvg() {
+  function buildSocialCardSvg(): string {
     const cs = getComputedStyle(document.documentElement);
     const bg = cs.getPropertyValue("--surface").trim() || "#131316";
     const rule = cs.getPropertyValue("--rule-strong").trim() || "#3a3a44";
@@ -190,7 +328,7 @@ engine -> vault: Read / Write + FTS5`;
     const w = cardRatio === "wide" ? 1200 : 1080;
     const h = cardRatio === "wide" ? 630 : 1080;
 
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
   <rect width="${w}" height="${h}" fill="${bg}"/>
   <rect x="36" y="36" width="${w - 72}" height="${h - 72}" rx="12" fill="none" stroke="${rule}" stroke-width="2"/>
   <rect x="84" y="88" width="48" height="4" rx="2" fill="${accent}"/>
@@ -201,16 +339,18 @@ engine -> vault: Read / Write + FTS5`;
   </foreignObject>
   <text x="84" y="${h - 76}" fill="${muted}" font-family="IBM Plex Mono, monospace" font-size="20">${escapeXml(cardFooter)}</text>
 </svg>`;
-    downloadSvg(svg, `${slugifyTitle(cardHeadline)}.svg`);
   }
 
-  function exportCodeCardSvg() {
+  function exportSocialCardSvg() {
+    downloadSvg(buildSocialCardSvg(), `${slugifyTitle(cardHeadline)}.svg`);
+  }
+
+  function buildCodeCardSvg(): string {
     const cs = getComputedStyle(document.documentElement);
     const bg = cs.getPropertyValue("--bg").trim() || "#09090b";
     const surface = cs.getPropertyValue("--surface").trim() || "#131316";
     const rule = cs.getPropertyValue("--rule-strong").trim() || "#3a3a44";
     const ink = cs.getPropertyValue("--ink").trim() || "#f4f4f6";
-    const muted = cs.getPropertyValue("--muted").trim() || "#90909c";
     const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
     const lines = codeBody.split(/\r?\n/);
     const height = Math.max(320, 140 + lines.length * 28);
@@ -221,7 +361,7 @@ engine -> vault: Read / Write + FTS5`;
       )
       .join("\n  ");
 
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="${height}" viewBox="0 0 960 ${height}">
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="${height}" viewBox="0 0 960 ${height}">
   <rect width="960" height="${height}" fill="${bg}"/>
   <rect x="36" y="32" width="888" height="${height - 64}" rx="10" fill="${surface}" stroke="${rule}" stroke-width="1.5"/>
   <rect x="36" y="32" width="888" height="44" rx="10" fill="${surface}"/>
@@ -230,10 +370,13 @@ engine -> vault: Read / Write + FTS5`;
   <text x="896" y="59" text-anchor="end" fill="${accent}" font-family="IBM Plex Mono, monospace" font-size="13">${escapeXml(codeLang)}</text>
   ${textLines}
 </svg>`;
-    downloadSvg(svg, `${slugifyTitle(codeFilename)}.svg`);
   }
 
-  function exportChartSvg() {
+  function exportCodeCardSvg() {
+    downloadSvg(buildCodeCardSvg(), `${slugifyTitle(codeFilename)}.svg`);
+  }
+
+  function buildChartSvg(): string {
     const cs = getComputedStyle(document.documentElement);
     const surface = cs.getPropertyValue("--surface").trim() || "#131316";
     const rule = cs.getPropertyValue("--rule").trim() || "#26262c";
@@ -283,13 +426,16 @@ engine -> vault: Read / Write + FTS5`;
       series = `<polyline fill="none" stroke="${accent}" stroke-width="2.5" points="${pts}"/>\n  ${labels}`;
     }
 
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
   <rect width="${w}" height="${h}" rx="10" fill="${surface}" stroke="${rule}" stroke-width="1.5"/>
   <text x="${padL}" y="38" fill="${ink}" font-family="Newsreader, Georgia, serif" font-size="22" font-weight="500">${escapeXml(chartTitle)}</text>
   <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="${rule}" stroke-width="1"/>
   ${series}
 </svg>`;
-    downloadSvg(svg, `${slugifyTitle(chartTitle)}.svg`);
+  }
+
+  function exportChartSvg() {
+    downloadSvg(buildChartSvg(), `${slugifyTitle(chartTitle)}.svg`);
   }
 
   async function handleRender(e: SubmitEvent) {
@@ -374,7 +520,16 @@ engine -> vault: Read / Write + FTS5`;
   <Tabs.Root
     value={labMode}
     onValueChange={(v) => {
-      if (v === "card" || v === "code" || v === "chart" || v === "diagram") labMode = v;
+      if (
+        v === "card" ||
+        v === "code" ||
+        v === "chart" ||
+        v === "canvas" ||
+        v === "sketch" ||
+        v === "diagram"
+      ) {
+        labMode = v;
+      }
     }}
     class="space-y-5"
   >
@@ -400,6 +555,20 @@ engine -> vault: Read / Write + FTS5`;
         >
           <BarChart3 class="h-3.5 w-3.5" strokeWidth={1.85} />
           <span>Data Chart</span>
+        </Tabs.Trigger>
+        <Tabs.Trigger
+          value="canvas"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted transition-[background-color,color] duration-110 hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+        >
+          <GitFork class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Node Canvas</span>
+        </Tabs.Trigger>
+        <Tabs.Trigger
+          value="sketch"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted transition-[background-color,color] duration-110 hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+        >
+          <PenTool class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Sketch</span>
         </Tabs.Trigger>
         <Tabs.Trigger
           value="diagram"
@@ -466,10 +635,20 @@ engine -> vault: Read / Write + FTS5`;
               </div>
             </div>
           </div>
-          <Button variant="accent" onclick={exportSocialCardSvg}>
-            <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
-            <span>Export SVG Card</span>
-          </Button>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button variant="accent" onclick={exportSocialCardSvg}>
+              <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Export SVG</span>
+            </Button>
+            <Button
+              variant="default"
+              loading={savingVault}
+              onclick={() => void saveToVaultMedia(cardHeadline, buildSocialCardSvg(), "svg")}
+            >
+              <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Save to Vault</span>
+            </Button>
+          </div>
         </div>
 
         <div class="canvas-dots flex min-h-[380px] items-center justify-center rounded-[var(--radius-panel)] border border-rule p-8">
@@ -512,10 +691,20 @@ engine -> vault: Read / Write + FTS5`;
             <label for="code-src" class="text-xs font-medium text-ink-2">Snippet</label>
             <Textarea id="code-src" rows={9} surface="sunken" bind:value={codeBody} class="font-code text-xs" />
           </div>
-          <Button variant="accent" onclick={exportCodeCardSvg}>
-            <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
-            <span>Export Code SVG</span>
-          </Button>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button variant="accent" onclick={exportCodeCardSvg}>
+              <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Export SVG</span>
+            </Button>
+            <Button
+              variant="default"
+              loading={savingVault}
+              onclick={() => void saveToVaultMedia(codeFilename, buildCodeCardSvg(), "svg")}
+            >
+              <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Save to Vault</span>
+            </Button>
+          </div>
         </div>
 
         <div class="canvas-dots flex min-h-[360px] items-center justify-center rounded-[var(--radius-panel)] border border-rule p-8">
@@ -564,10 +753,20 @@ engine -> vault: Read / Write + FTS5`;
             <label for="chart-csv" class="text-xs font-medium text-ink-2">Data (label, value per line)</label>
             <Textarea id="chart-csv" rows={7} surface="sunken" bind:value={chartCsv} class="font-code text-xs" />
           </div>
-          <Button variant="accent" onclick={exportChartSvg}>
-            <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
-            <span>Export Chart SVG</span>
-          </Button>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button variant="accent" onclick={exportChartSvg}>
+              <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Export SVG</span>
+            </Button>
+            <Button
+              variant="default"
+              loading={savingVault}
+              onclick={() => void saveToVaultMedia(chartTitle, buildChartSvg(), "svg")}
+            >
+              <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Save to Vault</span>
+            </Button>
+          </div>
         </div>
 
         <div class="canvas-dots flex min-h-[360px] items-center justify-center rounded-[var(--radius-panel)] border border-rule p-6">
@@ -619,6 +818,161 @@ engine -> vault: Read / Write + FTS5`;
           </div>
         </div>
       </div>
+    </Tabs.Content>
+
+    <Tabs.Content value="canvas" class="space-y-4 border-t border-b border-rule py-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <form
+          onsubmit={(e) => {
+            e.preventDefault();
+            addCanvasNode();
+          }}
+          class="flex items-center gap-2"
+        >
+          <Input
+            surface="surface"
+            bind:value={newNodeLabel}
+            placeholder="New node label..."
+            class="h-8.5 w-48 text-xs"
+          />
+          <Button type="submit" variant="default" size="sm" class="h-8.5">
+            <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Add Node</span>
+          </Button>
+        </form>
+        <div class="flex items-center gap-2">
+          <Button variant="default" size="sm" onclick={() => downloadSvg(buildNodeCanvasSvg(), "node-canvas.svg")}>
+            <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Export SVG</span>
+          </Button>
+          <Button
+            variant="accent"
+            size="sm"
+            loading={savingVault}
+            onclick={() => void saveToVaultMedia("node-canvas", buildNodeCanvasSvg(), "svg")}
+          >
+            <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Save to Vault</span>
+          </Button>
+        </div>
+      </div>
+
+      <div class="canvas-dots rounded-[var(--radius-panel)] border border-rule p-3">
+        <svg
+          viewBox="0 0 680 340"
+          class="h-[340px] w-full select-none"
+          role="img"
+          aria-label="Interactive node canvas"
+          onpointermove={(e) => {
+            if (!draggingNodeId) return;
+            const svg = e.currentTarget;
+            const rect = svg.getBoundingClientRect();
+            const nx = Math.max(70, Math.min(610, ((e.clientX - rect.left) / rect.width) * 680));
+            const ny = Math.max(32, Math.min(308, ((e.clientY - rect.top) / rect.height) * 340));
+            canvasNodes = canvasNodes.map((n) =>
+              n.id === draggingNodeId ? { ...n, x: nx, y: ny } : n,
+            );
+          }}
+          onpointerup={() => (draggingNodeId = null)}
+        >
+          {#each canvasEdges as edge, idx (idx)}
+            {#if canvasNodes.find((n) => n.id === edge.from) && canvasNodes.find((n) => n.id === edge.to)}
+              <line
+                x1={canvasNodes.find((n) => n.id === edge.from)?.x ?? 0}
+                y1={canvasNodes.find((n) => n.id === edge.from)?.y ?? 0}
+                x2={canvasNodes.find((n) => n.id === edge.to)?.x ?? 0}
+                y2={canvasNodes.find((n) => n.id === edge.to)?.y ?? 0}
+                stroke="var(--accent)"
+                stroke-width="2"
+              />
+            {/if}
+          {/each}
+          {#each canvasNodes as node (node.id)}
+            <g
+              role="button"
+              tabindex="0"
+              onpointerdown={() => (draggingNodeId = node.id)}
+              class="cursor-grab active:cursor-grabbing"
+            >
+              <rect
+                x={node.x - 64}
+                y={node.y - 24}
+                width="128"
+                height="48"
+                rx="8"
+                fill="var(--surface)"
+                stroke={draggingNodeId === node.id ? "var(--accent)" : "var(--rule-strong)"}
+                stroke-width="1.5"
+              />
+              <text
+                x={node.x}
+                y={node.y + 4}
+                text-anchor="middle"
+                fill="var(--ink)"
+                font-size="12"
+              >
+                {node.label}
+              </text>
+            </g>
+          {/each}
+        </svg>
+      </div>
+    </Tabs.Content>
+
+    <Tabs.Content value="sketch" class="space-y-4 border-t border-b border-rule py-5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="inline-flex gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+          <button
+            type="button"
+            onclick={() => (sketchTool = "pen")}
+            class={sketchTool === "pen"
+              ? "inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-[var(--shadow-control)]"
+              : "inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 py-1 text-xs text-muted hover:text-ink"}
+          >
+            <PenTool class="h-3.5 w-3.5" />
+            <span>Pen</span>
+          </button>
+          <button
+            type="button"
+            onclick={() => (sketchTool = "eraser")}
+            class={sketchTool === "eraser"
+              ? "inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-[var(--shadow-control)]"
+              : "inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 py-1 text-xs text-muted hover:text-ink"}
+          >
+            <Eraser class="h-3.5 w-3.5" />
+            <span>Eraser</span>
+          </button>
+        </div>
+        <div class="flex items-center gap-2">
+          <Button variant="ghost" size="sm" onclick={clearSketch}>
+            <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Clear</span>
+          </Button>
+          <Button
+            variant="accent"
+            size="sm"
+            loading={savingVault}
+            onclick={() => {
+              if (!sketchCanvas) return;
+              void saveToVaultMedia("sketch-board", sketchCanvas.toDataURL("image/png"), "canvas");
+            }}
+          >
+            <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Save PNG to Vault</span>
+          </Button>
+        </div>
+      </div>
+
+      <canvas
+        bind:this={sketchCanvas}
+        width={960}
+        height={380}
+        onpointerdown={startSketch}
+        onpointermove={moveSketch}
+        onpointerup={endSketch}
+        onpointerleave={endSketch}
+        class="h-[360px] w-full cursor-crosshair rounded-[var(--radius-panel)] border border-rule bg-surface touch-none"
+      ></canvas>
     </Tabs.Content>
 
     <Tabs.Content value="diagram" class="space-y-4">
