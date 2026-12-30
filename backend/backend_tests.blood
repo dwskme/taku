@@ -528,3 +528,37 @@ test "v0.6: real Kiroku media table query, daily focus toggle/add, and media fil
         }
     }
 }
+
+test "v0.7.5: vault auto-bootstrap and idempotent demo seeder" {
+    provide { std.sys.Host } {
+        let vault_dir = std.r#test.TempDir.with_prefix("taku-v075-vault-")?
+        defer std.r#test.TempDir.close(move vault_dir)?
+        let vault_path = vault_dir.path().clone()
+        let db_path = std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+        let cfg = TakuConfig {
+            vault_path: vault_path.clone()
+            db_path: db_path
+            enable_reminders: false
+        }
+
+        provide { TakuApi.Live(cfg), TakuCorsApp(cfg.cors_origin), http.Call.Loopback } {
+            let api = TakuApi.Http.Client { base: "http://127.0.0.1:4177" }
+
+            let s1 = api.seed_demo()?
+            assert s1.ok == true
+            assert s1.seeded >= 8
+            assert std.sys.Fs.exists(std.path.join(vault_path, "media/taku/architecture.svg"))?
+            assert std.sys.Fs.exists(std.path.join(vault_path, "projects/taku.md"))?
+            assert std.sys.Fs.exists(std.path.join(vault_path, "decisions/local-first-vault.md"))?
+
+            // Second seed is non-destructive / idempotent
+            let s2 = api.seed_demo()?
+            assert s2.ok == true
+            assert s2.seeded == 0
+
+            // FTS5 search finds seeded records immediately
+            let hits = api.search(.Some("taku"))?
+            assert hits.hits.len() >= 1
+        }
+    }
+}

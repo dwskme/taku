@@ -213,6 +213,12 @@ pub struct JobRun {
 }
 
 @derive(std.Json, Eq, Show)
+pub struct DemoSeedResult {
+    pub ok: bool
+    pub seeded: u64
+}
+
+@derive(std.Json, Eq, Show)
 pub struct VaultRecord {
     pub id: str
     pub kind: str

@@ -8,6 +8,7 @@
 		"new": "bun scripts/new-draft.ts",
 		"publish": "bun scripts/publish.ts",
 		"studio": "bun scripts/studio.ts",
+		"test:e2e": "bun scripts/e2e-smoke.ts",
 		"web:dev": "bun run --cwd web dev",
 		"web:build": "bun run --cwd web build",
 		"web:check": "bun run --cwd web typecheck && bun run --cwd web check && bun run --cwd web test"

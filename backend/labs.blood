@@ -420,3 +420,214 @@ pub fn list_job_runs(mut db: bsqlite.Database) -> Vec<JobRun> needs { std.sys.Fs
     }
     out
 }
+
+priv fn write_if_missing(vault_path: str, rel_path: str, content: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let abs_path = std.path.join(vault_path, rel_path)
+    if std.sys.Fs.exists(abs_path)? {
+        return 0
+    }
+    let parent: Option<str> = try {
+        .Some(std.path.parent(abs_path)?)
+    } catch {
+        NotFound {} => .None,
+    }
+    if parent is .Some(dir) && !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    std.sys.write_text(abs_path, content)?
+    1
+}
+
+pub fn seed_demo_workspace(vault_path: str, mut db: bsqlite.Database) -> DemoSeedResult needs { std.sys.Fs } fails { std.sys.IoError, bsqlite.Error } {
+    ensure_vault_dirs(vault_path)?
+    let seeded: u64 = 0
+
+    seeded += write_if_missing(
+        vault_path,
+        "projects/taku.md",
+        """
+        ---
+        title: "Taku Studio Engine"
+        status: "active"
+        updated: "2026-12-30"
+        summary: "Local-first personal studio workbench built with Blood, SQLite FTS5, and Svelte 5."
+        repo_path: "~/Development/web/samirkc-studio"
+        repo_url: "https://github.com/dwskme/taku"
+        tech: "blood, svelte, sqlite, mcp"
+        latest_tag: "v0.7.5-beta"
+        ---
+
+        Taku keeps every project card, draft, decision, and storyboard in plain Markdown files with a rebuildable SQLite FTS5 index and a human-gated publishing queue.
+        """,
+    )?
+
+    seeded += write_if_missing(
+        vault_path,
+        "projects/kiroku.md",
+        """
+        ---
+        title: "Kiroku Media Library"
+        status: "active"
+        updated: "2026-12-30"
+        summary: "Offline-first tracker for books, anime, and films backed by local SQLite."
+        repo_path: "~/Development/apps/kiroku"
+        tech: "rust, sqlite, typescript"
+        latest_tag: "v0.3.0"
+        ---
+
+        Read-only SQLite adapter surfaces active watching and reading items directly inside Taku's Desk unwind strip.
+        """,
+    )?
+
+    seeded += write_if_missing(
+        vault_path,
+        "content/linkedin/taku-launch.md",
+        """
+        ---
+        title: "Building Taku: A Local-First Studio Engine in Blood"
+        platform: "linkedin"
+        status: "ready"
+        created: "2026-12-30"
+        project: "taku"
+        ---
+
+        Most creator dashboards lock your writing behind a SaaS database.
+
+        We built Taku to stay 100% local-first: plain Markdown + YAML in your Obsidian vault, indexed by capability-gated SQLite FTS5 in Blood, with a human approval gate before anything ever publishes to samirkc.dev.
+
+        Every MCP tool call that publishes externally queues a review item instead of mutating live production silently.
+        """,
+    )?
+
+    seeded += write_if_missing(
+        vault_path,
+        "content/x/taku-thread.md",
+        """
+        ---
+        title: "Taku v0.7.5-beta Architecture Thread"
+        platform: "x"
+        status: "draft"
+        created: "2026-12-30"
+        project: "taku"
+        ---
+
+        1/ Built Taku: a local-first personal studio engine in Blood + Svelte 5. Zero SaaS lock-in, plain Markdown vault, rebuildable SQLite FTS5.
+
+        2/ Every mutating MCP tool (like content_publish_site) writes to pending_approvals first. Nothing ships without explicit human sign-off.
+        """,
+    )?
+
+    seeded += write_if_missing(
+        vault_path,
+        "decisions/local-first-vault.md",
+        """
+        ---
+        title: "Markdown Vault as Source of Truth"
+        date: "2026-12-30"
+        status: "accepted"
+        project: "taku"
+        chosen: "Obsidian-compatible Markdown+YAML with rebuildable SQLite FTS5"
+        ---
+
+        Keeping all studio records in plain Markdown ensures zero vendor lock-in, effortless git history, and instant rebuild of `.taku/index.db` at any time.
+        """,
+    )?
+
+    seeded += write_if_missing(
+        vault_path,
+        "media/taku/architecture.svg",
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320">
+          <rect width="760" height="320" fill="#F8F7F4"/>
+          <rect x="24" y="24" width="712" height="272" fill="none" stroke="#18181B" stroke-width="1.5"/>
+          <text x="48" y="62" font-family="Georgia, serif" font-size="22" fill="#18181B">Taku Local-First Architecture</text>
+          <line x1="48" y1="78" x2="712" y2="78" stroke="#D4D4D8" stroke-width="1"/>
+          <rect x="48" y="112" width="184" height="128" fill="#FFFFFF" stroke="#18181B" stroke-width="1.5"/>
+          <text x="64" y="146" font-family="ui-monospace, monospace" font-size="13" fill="#18181B">01. Atelier UI</text>
+          <text x="64" y="172" font-family="system-ui, sans-serif" font-size="12" fill="#52525B">Svelte 5 + Vite</text>
+          <text x="64" y="194" font-family="system-ui, sans-serif" font-size="12" fill="#52525B">127.0.0.1:5173</text>
+          <line x1="232" y1="176" x2="288" y2="176" stroke="#18181B" stroke-width="1.5"/>
+          <polygon points="288,176 280,171 280,181" fill="#18181B"/>
+          <rect x="288" y="112" width="184" height="128" fill="#18181B" stroke="#18181B" stroke-width="1.5"/>
+          <text x="304" y="146" font-family="ui-monospace, monospace" font-size="13" fill="#F8F7F4">02. Blood Engine</text>
+          <text x="304" y="172" font-family="system-ui, sans-serif" font-size="12" fill="#D4D4D8">HTTP API + Stdio MCP</text>
+          <text x="304" y="194" font-family="system-ui, sans-serif" font-size="12" fill="#D4D4D8">bsqlite FTS5 + Approvals</text>
+          <line x1="472" y1="176" x2="528" y2="176" stroke="#18181B" stroke-width="1.5"/>
+          <polygon points="528,176 520,171 520,181" fill="#18181B"/>
+          <rect x="528" y="112" width="184" height="128" fill="#FFFFFF" stroke="#18181B" stroke-width="1.5"/>
+          <text x="544" y="146" font-family="ui-monospace, monospace" font-size="13" fill="#18181B">03. StudioVault</text>
+          <text x="544" y="172" font-family="system-ui, sans-serif" font-size="12" fill="#52525B">Markdown + YAML</text>
+          <text x="544" y="194" font-family="system-ui, sans-serif" font-size="12" fill="#52525B">media/ + decisions/</text>
+        </svg>
+        """,
+    )?
+
+    seeded += write_if_missing(
+        vault_path,
+        "media/taku/storyboard.md",
+        """
+        # Taku v0.7.5-beta — 60s Demo Storyboard
+
+        - **Project:** `taku`
+        - **Target Runtime:** 45–60s (16:9, 1280x720)
+
+        ## 0:00–0:08 · Hook
+        One local command boots a capability-gated Blood backend and editorial studio over your Obsidian vault.
+
+        ## 0:08–0:48 · Live Demo Beats
+        1. `bun run studio` starts Blood API + Vite UI cleanly.
+        2. Load Demo Workspace populates projects, drafts, decisions, and SVG architecture.
+        3. Queue publish from Studio -> Approve in Desk Approvals Drawer.
+
+        ## 0:48–1:00 · Call to Action
+        Clone `dwskme/taku` and keep your entire creative workflow local-first.
+        """,
+    )?
+
+    seeded += write_if_missing(
+        vault_path,
+        "media/taku/demo.tape",
+        """
+        # Auto-generated by Taku Offline Media Lab
+        Output demo.mp4
+        Set FontSize 16
+        Set Width 1280
+        Set Height 720
+        Set Padding 24
+        Sleep 500ms
+        Type "bun run studio"
+        Enter
+        Sleep 2s
+        """,
+    )?
+
+    seeded += write_if_missing(
+        vault_path,
+        "daily/backlog.md",
+        """
+        # Daily Focus
+        - [ ] Walk through Taku investor demo flow
+        - [ ] Review queued LinkedIn launch post in Approvals
+        - [x] Verify Blood FTS5 index and stdio MCP server
+        """,
+    )?
+
+    let _ = reindex_vault(mut db, vault_path)?
+    let decisions = list_decisions(vault_path)?
+    for i in 0..decisions.len() {
+        upsert_record(mut db, decision_to_vault_record(decisions[i]))?
+    }
+
+    if count_pending_approvals(mut db)? == 0 {
+        let _ = enqueue_approval(
+            mut db,
+            "publish_site",
+            "content/linkedin/taku-launch.md",
+            "{\"title\":\"Building Taku: A Local-First Studio Engine in Blood\",\"platform\":\"linkedin\"}",
+            "demo",
+        )?
+        seeded += 1
+    }
+
+    DemoSeedResult { ok: true, seeded: seeded }
+}

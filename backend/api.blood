@@ -92,6 +92,9 @@ pub service TakuApi {
     @http.get(path: "/api/jobs")
     fn list_jobs() -> Vec<JobRun> fails { std.sys.IoError }
 
+    @http.post(path: "/api/demo/seed")
+    fn seed_demo() -> DemoSeedResult fails { std.sys.IoError }
+
     @http.get(path: "/api/search")
     @http.query_params(q)
     fn search(q: Option<str>) -> SearchResponse fails { std.sys.IoError }
@@ -353,6 +356,17 @@ pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs, std.sys.
         try {
             list_job_runs(mut db)?
         } catch {
+            e => fail db_err(e),
+        }
+    }
+
+    fn seed_demo() -> DemoSeedResult fails { std.sys.IoError } {
+        let db = open_ready_db(config.db_path)?
+        defer bsqlite.Database.close(move db)
+        try {
+            seed_demo_workspace(config.vault_path, mut db)?
+        } catch {
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
             e => fail db_err(e),
         }
     }

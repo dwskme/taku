@@ -220,6 +220,24 @@ priv fn collect_content_dir(vault_path: str, rel_dir: str, platform_hint: str, m
     }
 }
 
+pub fn ensure_vault_dirs(vault_path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dirs: Vec<str> = [
+        "content/linkedin",
+        "content/x",
+        "content/reddit",
+        "content/blog",
+        "projects",
+        "daily",
+        "library",
+        "decisions",
+        "media",
+        ".taku",
+    ]
+    for i in 0..dirs.len() {
+        std.sys.Fs.make_dir_all(std.path.join(vault_path, dirs[i]))?
+    }
+}
+
 pub fn scan_vault_records(vault_path: str) -> Vec<VaultRecord> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<VaultRecord> = []
     let projects = list_projects(vault_path)?
