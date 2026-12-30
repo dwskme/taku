@@ -20,6 +20,7 @@ import {
 } from "./github.ts";
 import { createDecision, decisionToVaultRecord, listMediaAssets } from "./labs.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
+import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
 import {
 	buildContentRecord,
 	contentToVaultRecord,
@@ -433,6 +434,44 @@ server.registerTool(
 			return okJson(closeGithubIssue({ repo, path, number }));
 		} catch (e) {
 			return errText(`gh_issue_manage failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 18. task_manage
+server.registerTool(
+	"task_manage",
+	{
+		description: "List, create, update, or delete Kanban tasks stored in boards/tasks.md immediately (Fast Autopilot).",
+		inputSchema: {
+			action: z.enum(["list", "create", "update", "delete"]).describe("Task action"),
+			id: z.string().optional().describe("Task id (required for update/delete)"),
+			title: z.string().optional().describe("Task title (required for create)"),
+			status: z.enum(["backlog", "todo", "in_progress", "done"]).optional().describe("Kanban column"),
+			project: z.string().optional().describe("Project slug filter or assignment"),
+			tags: z.array(z.string()).optional().describe("Tags"),
+			tag: z.string().optional().describe("Single tag filter for list"),
+			priority: z.enum(["low", "medium", "high"]).optional().describe("Task priority"),
+			notes: z.string().optional().describe("Optional task notes"),
+		},
+	},
+	async ({ action, id, title, status, project, tags, tag, priority, notes }) => {
+		try {
+			if (action === "list") {
+				return okJson(listTasks(config.vaultPath, { project, status, tag }));
+			}
+			if (action === "create") {
+				if (!title) return errText("title is required for create");
+				return okJson(createTask(config.vaultPath, { title, status, project, tags, priority, notes }));
+			}
+			if (action === "update") {
+				if (!id) return errText("id is required for update");
+				return okJson(updateTask(config.vaultPath, id, { title, status, project, tags, priority, notes }));
+			}
+			if (!id) return errText("id is required for delete");
+			return okJson({ ok: true, deleted: deleteTask(config.vaultPath, id) });
+		} catch (e) {
+			return errText(`task_manage failed: ${(e as Error).message}`);
 		}
 	},
 );

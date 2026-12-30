@@ -36,8 +36,11 @@ import {
 	renderVisual,
 	seedDemoWorkspace,
 } from "./labs.ts";
+import { clearLogs, logEvent, readLogs } from "./logger.ts";
+import { createVaultPlugin, deleteVaultPlugin, listPlugins, togglePlugin } from "./plugins.ts";
+import { createOrUpdateProject, getProjectWorkspace } from "./projects.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
-import { listPlugins } from "./plugins.ts";
+import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
 import { handleToolInstall } from "./tools.ts";
 import type {
 	ContentUpsert,
@@ -45,11 +48,12 @@ import type {
 	FocusUpdateRequest,
 	LibraryNote,
 	LibraryNoteUpsert,
-	ProjectRecord,
 	ProjectUpsert,
 	StoryboardRequest,
 	TakuConfig,
 	TakuTomlSettings,
+	TaskCreate,
+	TaskUpdate,
 	VisualRenderRequest,
 } from "./types.ts";
 import {
@@ -105,6 +109,14 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 					: typeof (err as { status?: number }).status === "number"
 						? ((err as { status?: number }).status as 400 | 404 | 500)
 						: 500;
+		logEvent(config.vaultPath, {
+			level: status >= 500 ? "error" : "warn",
+			source: "api",
+			task: `${c.req.method} ${c.req.path}`,
+			msg: err.message || "Internal server error",
+			error: err.stack?.split("\n")[0] || err.message,
+			meta: { status },
+		});
 		return c.json({ error: err.message || "Internal server error" }, status);
 	});
 
@@ -121,6 +133,18 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		return c.json(listProjects(config.vaultPath));
 	});
 
+	app.post("/api/projects", async (c) => {
+		const draft = (await c.req.json()) as ProjectUpsert;
+		const record = createOrUpdateProject(config.vaultPath, db, "", draft);
+		emitEvent("vault.changed", { event: "upsert", path: `projects/${record.slug}.md` });
+		return c.json(record);
+	});
+
+	app.get("/api/projects/:slug/workspace", (c) => {
+		const slug = c.req.param("slug");
+		return c.json(getProjectWorkspace(config.vaultPath, slug));
+	});
+
 	app.get("/api/projects/:slug", (c) => {
 		const slug = c.req.param("slug");
 		const project = getProject(config.vaultPath, slug);
@@ -132,22 +156,8 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const slug = c.req.param("slug");
 		validateSlug(slug);
 		const draft = (await c.req.json()) as ProjectUpsert;
-		if (!draft?.title) throw new BadRequestError("Project title is required");
-		const record: ProjectRecord = {
-			slug,
-			title: draft.title,
-			status: draft.status?.trim() || "active",
-			updated: draft.updated ?? "",
-			summary: draft.summary ?? "",
-			repo_path: draft.repo_path ?? "",
-			repo_url: draft.repo_url ?? "",
-			tech: Array.isArray(draft.tech) ? draft.tech : [],
-			latest_tag: draft.latest_tag ?? "",
-			body: draft.body ?? "",
-		};
-		const relPath = writeProject(config.vaultPath, record);
-		upsertRecord(db, projectToVaultRecord(record));
-		emitEvent("vault.changed", { event: "upsert", path: relPath });
+		const record = createOrUpdateProject(config.vaultPath, db, slug, draft);
+		emitEvent("vault.changed", { event: "upsert", path: `projects/${record.slug}.md` });
 		return c.json(record);
 	});
 
@@ -329,11 +339,80 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.post("/api/tools/:name/install", (c) => {
-		return handleToolInstall(c, c.req.param("name"));
+		return handleToolInstall(c, c.req.param("name"), config.vaultPath);
 	});
 
 	app.get("/api/plugins", (c) => {
 		return c.json(listPlugins(config));
+	});
+
+	app.post("/api/plugins", async (c) => {
+		const body = (await c.req.json()) as Parameters<typeof createVaultPlugin>[1];
+		const created = createVaultPlugin(config, body);
+		emitEvent("vault.changed", { event: "plugin_created", id: created.id });
+		return c.json(created);
+	});
+
+	app.patch("/api/plugins/:id", async (c) => {
+		const id = c.req.param("id");
+		const body = (await c.req.json()) as { enabled: boolean };
+		const updated = togglePlugin(config, id, body.enabled);
+		emitEvent("vault.changed", { event: "plugin_toggled", id, enabled: updated.enabled });
+		return c.json(updated);
+	});
+
+	app.delete("/api/plugins/:id", (c) => {
+		const id = c.req.param("id");
+		const removed = deleteVaultPlugin(config, id);
+		emitEvent("vault.changed", { event: "plugin_deleted", id });
+		return c.json(removed);
+	});
+
+	app.get("/api/tasks", (c) => {
+		const project = c.req.query("project") ?? undefined;
+		const status = c.req.query("status") ?? undefined;
+		const tag = c.req.query("tag") ?? undefined;
+		return c.json(listTasks(config.vaultPath, { project, status, tag }));
+	});
+
+	app.post("/api/tasks", async (c) => {
+		const input = (await c.req.json()) as TaskCreate;
+		const created = createTask(config.vaultPath, input);
+		emitEvent("vault.changed", { event: "task_created", id: created.id });
+		return c.json(created);
+	});
+
+	app.put("/api/tasks/:id", async (c) => {
+		const id = c.req.param("id");
+		const patch = (await c.req.json()) as TaskUpdate;
+		const updated = updateTask(config.vaultPath, id, patch);
+		emitEvent("vault.changed", { event: "task_updated", id: updated.id });
+		return c.json(updated);
+	});
+
+	app.delete("/api/tasks/:id", (c) => {
+		const id = c.req.param("id");
+		const removed = deleteTask(config.vaultPath, id);
+		emitEvent("vault.changed", { event: "task_deleted", id });
+		return c.json({ ok: true, deleted: removed });
+	});
+
+	app.get("/api/logs", (c) => {
+		const levelParam = c.req.query("level") ?? "";
+		const levels = levelParam
+			? levelParam
+					.split(",")
+					.map((s) => s.trim())
+					.filter(Boolean)
+			: [];
+		const source = c.req.query("source") ?? undefined;
+		const q = c.req.query("q") ?? undefined;
+		const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 100;
+		return c.json(readLogs(config.vaultPath, { levels, source, q, limit }));
+	});
+
+	app.delete("/api/logs", (c) => {
+		return c.json(clearLogs(config.vaultPath));
 	});
 
 	app.get("/api/github/repo", (c) => {
@@ -354,6 +433,14 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const result = editGithubRepo(body);
 		if (result.ok) {
 			emitEvent("github.updated", { repo: result.repo });
+		} else {
+			logEvent(config.vaultPath, {
+				level: "error",
+				source: "github",
+				task: "repo_edit",
+				msg: result.error || "gh repo edit failed",
+				meta: { repo: result.repo },
+			});
 		}
 		return c.json(result, result.ok ? 200 : 502);
 	});
@@ -377,6 +464,14 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const result = createGithubIssue(body);
 		if (result.ok) {
 			emitEvent("github.updated", { repo: result.repo, issue: result.number });
+		} else {
+			logEvent(config.vaultPath, {
+				level: "error",
+				source: "github",
+				task: "issue_create",
+				msg: result.error || "gh issue create failed",
+				meta: { repo: result.repo },
+			});
 		}
 		return c.json(result, result.ok ? 200 : 502);
 	});
@@ -387,6 +482,14 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const result = closeGithubIssue({ repo: body.repo, path: body.path, number: num });
 		if (result.ok) {
 			emitEvent("github.updated", { repo: result.repo, issue: num, state: "closed" });
+		} else {
+			logEvent(config.vaultPath, {
+				level: "error",
+				source: "github",
+				task: "issue_close",
+				msg: result.error || "gh issue close failed",
+				meta: { repo: result.repo, number: num },
+			});
 		}
 		return c.json(result, result.ok ? 200 : 502);
 	});
@@ -502,7 +605,7 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		});
 	});
 
-	app.post("/api/ai/prompt", (c) => handleAiPrompt(c, config));
+	app.post("/api/ai/prompt", (c) => handleAiPrompt(c, config, db));
 
 	return app;
 }

@@ -110,6 +110,7 @@ export function ensureVaultDirs(vaultPath: string): void {
 		"library",
 		"decisions",
 		"media",
+		"boards",
 		"plugins",
 		".taku",
 	];
@@ -119,29 +120,33 @@ export function ensureVaultDirs(vaultPath: string): void {
 }
 
 export function renderProjectMarkdown(p: ProjectRecord): string {
-	const lines = ["---"];
-	lines.push(`title: "${yamlEscape(p.title)}"`);
-	lines.push(`status: "${yamlEscape(p.status)}"`);
-	lines.push(`updated: "${yamlEscape(p.updated)}"`);
-	pushYaml(lines, "summary", p.summary);
-	pushYaml(lines, "repo_path", p.repo_path);
-	pushYaml(lines, "repo_url", p.repo_url);
-	if (p.tech.length > 0) {
-		pushYaml(lines, "tech", p.tech.join(", "));
-	}
-	pushYaml(lines, "latest_tag", p.latest_tag);
-	lines.push("---");
-	let out = `${lines.join("\n")}\n`;
-	if (p.body) {
-		out += `\n${p.body}`;
-		if (!p.body.endsWith("\n")) out += "\n";
-	}
-	return out;
+	const data: Record<string, unknown> = {
+		title: p.title,
+		status: p.status,
+		updated: p.updated,
+	};
+	if (p.summary) data.summary = p.summary;
+	if (p.repo_path) data.repo_path = p.repo_path;
+	if (p.repo_url) data.repo_url = p.repo_url;
+	if (p.tech.length > 0) data.tech = p.tech.join(", ");
+	if (p.latest_tag) data.latest_tag = p.latest_tag;
+	if (p.pinned) data.pinned = true;
+	if (p.tags && p.tags.length > 0) data.tags = p.tags;
+	if (p.links && p.links.length > 0) data.links = p.links;
+	return matter.stringify(p.body ? `${p.body.trim()}\n` : "", data);
 }
 
 export function projectFromMarkdown(slug: string, raw: string): ProjectRecord {
 	const parsed = matter(raw);
 	const fm = parsed.data as Record<string, unknown>;
+	const rawLinks = Array.isArray(fm.links) ? fm.links : [];
+	const links = rawLinks
+		.filter((l): l is Record<string, unknown> => Boolean(l && typeof l === "object" && typeof (l as Record<string, unknown>).url === "string"))
+		.map((l) => ({
+			label: String(l.label || l.url),
+			url: String(l.url),
+			...(typeof l.kind === "string" && l.kind ? { kind: l.kind } : {}),
+		}));
 	return {
 		slug,
 		title: toStr(fm.title, slug),
@@ -153,6 +158,9 @@ export function projectFromMarkdown(slug: string, raw: string): ProjectRecord {
 		tech: parseTechList(fm.tech),
 		latest_tag: toStr(fm.latest_tag, ""),
 		body: parsed.content.trim(),
+		pinned: fm.pinned === true || fm.pinned === "true",
+		tags: parseTechList(fm.tags),
+		links,
 	};
 }
 
