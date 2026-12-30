@@ -19,6 +19,7 @@ export interface ProjectRecord {
 	summary: string;
 	repo_path: string;
 	repo_url: string;
+	demo_url?: string;
 	tech: string[];
 	latest_tag: string;
 	body: string;
@@ -29,12 +30,13 @@ export interface ProjectRecord {
 
 export interface ProjectUpsert {
 	slug?: string;
-	title: string;
+	title?: string;
 	status?: string;
 	updated?: string;
 	summary?: string;
 	repo_path?: string;
 	repo_url?: string;
+	demo_url?: string;
 	tech?: string[];
 	latest_tag?: string;
 	body?: string;
@@ -53,6 +55,7 @@ export interface TaskRecord {
 	project: string;
 	tags: string[];
 	priority: TaskPriority;
+	due?: string;
 	notes: string;
 	created: string;
 	updated: string;
@@ -64,6 +67,7 @@ export interface TaskCreate {
 	project?: string;
 	tags?: string[];
 	priority?: TaskPriority;
+	due?: string;
 	notes?: string;
 }
 
@@ -73,6 +77,7 @@ export interface TaskUpdate {
 	project?: string;
 	tags?: string[];
 	priority?: TaskPriority;
+	due?: string;
 	notes?: string;
 }
 
@@ -266,11 +271,20 @@ export interface VisualRenderResult {
 	note: string;
 }
 
+export interface StoryboardBeat {
+	time?: string;
+	label?: string;
+	copy: string;
+	cmd?: string;
+}
+
 export interface StoryboardRequest {
 	project: string;
 	title: string;
 	hook?: string;
+	mode?: "gif" | "video";
 	demo_steps?: string[];
+	beats?: StoryboardBeat[];
 }
 
 export interface StoryboardResult {

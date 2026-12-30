@@ -6,6 +6,7 @@ import { readDailyBrief, updateDailyFocus } from "./adapters.ts";
 import { upsertRecord } from "./db.ts";
 import { emitEvent } from "./events.ts";
 import { logEvent, readLogs } from "./logger.ts";
+import { failQueueJob, finishQueueJob, startQueueJob } from "./queue.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
 import { createTask } from "./tasks.ts";
 import type { TakuConfig } from "./types.ts";
@@ -213,6 +214,11 @@ export async function handleAiPrompt(
 		tier === "instant" || tier === "auto" ? matchInstantCommand(body.prompt, config, db) : null;
 
 	if (instantMatch) {
+		const qJob = startQueueJob({
+			kind: "ai",
+			title: `Instant: ${instantMatch.tool}`,
+			detail: body.prompt.slice(0, 60),
+		});
 		return streamSSE(c, async (stream) => {
 			await stream.writeSSE({
 				event: "start",
@@ -229,6 +235,7 @@ export async function handleAiPrompt(
 			});
 			try {
 				const text = instantMatch.run();
+				finishQueueJob(qJob.id, instantMatch.summary);
 				await stream.writeSSE({
 					event: "tool",
 					data: JSON.stringify({
@@ -248,6 +255,7 @@ export async function handleAiPrompt(
 				});
 			} catch (e) {
 				const errMsg = (e as Error).message || "Instant command failed";
+				failQueueJob(qJob.id, errMsg);
 				logEvent(config.vaultPath, {
 					level: "error",
 					source: "ai",
@@ -419,6 +427,11 @@ export async function handleAiPrompt(
 	}
 
 	const plannedTools = inferPlannedTools(body.prompt);
+	const proJob = startQueueJob({
+		kind: "ai",
+		title: `Antigravity Pro (${effort})`,
+		detail: body.prompt.slice(0, 60),
+	});
 
 	return streamSSE(c, async (stream) => {
 		await stream.writeSSE({
@@ -502,6 +515,7 @@ export async function handleAiPrompt(
 
 		if (exitCode !== 0 && !fullText.trim()) {
 			const errMsg = stderrText.trim() || `agy exited with code ${exitCode}`;
+			failQueueJob(proJob.id, errMsg);
 			logEvent(config.vaultPath, {
 				level: "error",
 				source: "ai",
@@ -519,6 +533,7 @@ export async function handleAiPrompt(
 			return;
 		}
 
+		finishQueueJob(proJob.id, "completed");
 		emitEvent("vault.changed", { event: "ai_completed", mode, tier: "pro" });
 
 		await stream.writeSSE({

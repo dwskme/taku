@@ -46,6 +46,7 @@ import {
 	seedDemoWorkspace,
 } from "./labs.ts";
 import { clearLogs, logEvent, readLogs } from "./logger.ts";
+import { type GenerateKitRequest, generateMoodKit } from "./kit.ts";
 import { createVaultPlugin, deleteVaultPlugin, listPlugins, togglePlugin } from "./plugins.ts";
 import {
 	buildWeeklyDigest,
@@ -53,6 +54,7 @@ import {
 	getProjectGitDiff,
 	getProjectWorkspace,
 } from "./projects.ts";
+import { finishQueueJob, listQueue, startQueueJob } from "./queue.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
 import { createSnippet, deleteSnippet, listSnippets, type SnippetCreate } from "./snippets.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
@@ -192,6 +194,15 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		return c.json(record);
 	});
 
+	app.patch("/api/projects/:slug", async (c) => {
+		const slug = c.req.param("slug");
+		validateSlug(slug);
+		const draft = (await c.req.json()) as ProjectUpsert;
+		const record = createOrUpdateProject(config.vaultPath, db, slug, draft);
+		emitEvent("vault.changed", { event: "upsert", path: `projects/${record.slug}.md` });
+		return c.json(record);
+	});
+
 	app.delete("/api/projects/:slug", (c) => {
 		const slug = c.req.param("slug");
 		const relPath = deleteProject(config.vaultPath, slug);
@@ -205,6 +216,7 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.post("/api/radar/scan", (c) => {
+		const job = startQueueJob({ kind: "sync", title: "Project Radar scan" });
 		const repos = scanDevRoots(config.devRoots, config.ignoreDirs);
 		for (const repo of repos) {
 			const proj = radarRepoToProject(repo);
@@ -215,6 +227,7 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 				// Skip repos with invalid slugs.
 			}
 		}
+		finishQueueJob(job.id, `scanned ${repos.length} repos`);
 		emitEvent("vault.changed", { event: "radar_scan", scanned: repos.length });
 		return c.json({ scanned: repos.length, repos });
 	});
@@ -226,8 +239,8 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.post("/api/content/lint", async (c) => {
-		const body = (await c.req.json()) as { body?: string; title?: string };
-		return c.json(lintContentProse(body?.body ?? "", body?.title ?? ""));
+		const body = (await c.req.json()) as { body?: string; title?: string; platform?: string };
+		return c.json(lintContentProse(body?.body ?? "", body?.title ?? "", body?.platform ?? ""));
 	});
 
 	app.get("/api/templates", (c) => {
@@ -719,6 +732,15 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 				});
 			});
 		});
+	});
+
+	app.get("/api/queue", (c) => {
+		return c.json(listQueue());
+	});
+
+	app.post("/api/ai/generate-kit", async (c) => {
+		const body = (await c.req.json()) as GenerateKitRequest;
+		return c.json(await generateMoodKit(config, db, body));
 	});
 
 	app.post("/api/ai/prompt", (c) => handleAiPrompt(c, config, db));
