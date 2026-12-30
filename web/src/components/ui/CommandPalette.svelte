@@ -11,6 +11,7 @@
     Plus,
     RefreshCw,
     ShieldCheck,
+    Sparkles,
     Sun,
     Terminal,
   } from "lucide-svelte";
@@ -33,6 +34,19 @@
   function go(path: string) {
     app.navigate(path);
     app.commandOpen = false;
+  }
+
+  async function triggerSeedDemo() {
+    app.commandOpen = false;
+    const res = await app.seedDemo();
+    if (res.ok) {
+      toast.success(`Loaded demo workspace (${res.data.seeded} files seeded)`);
+      app.navigate("/");
+    } else if (res.offline) {
+      toast.info("Backend offline. Start taku-backend to load demo workspace.");
+    } else {
+      toast.error(`Demo seed failed (${res.status})`);
+    }
   }
 
   async function triggerScan() {
@@ -126,6 +140,14 @@
 
           <Command.Group>
             <Command.GroupHeading>Actions</Command.GroupHeading>
+            <Command.Item
+              value="load demo workspace seed investor sample"
+              onSelect={() => void triggerSeedDemo()}
+              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+            >
+              <Sparkles class="h-4 w-4 text-[var(--accent)]" />
+              <span>Load Demo Workspace</span>
+            </Command.Item>
             <Command.Item
               value="new draft create post"
               onSelect={() => {

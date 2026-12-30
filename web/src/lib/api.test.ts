@@ -24,6 +24,7 @@ import {
   saveContent,
   scanRadar,
   searchVault,
+  seedDemoWorkspace,
   slugifyTitle,
   toggleOrAddFocus,
   triggerHook,
@@ -362,5 +363,12 @@ describe("taku api client", () => {
     expect(obsidianUrl("daily/backlog.md")).toBe(
       "obsidian://open?vault=StudioVault&file=daily%2Fbacklog.md",
     );
+
+    const seedRes = await seedDemoWorkspace(async (url, init) => {
+      expect(url).toBe("/api/demo/seed");
+      expect(init?.method).toBe("POST");
+      return jsonResponse({ ok: true, seeded: 8 });
+    });
+    expect(seedRes).toEqual({ ok: true, data: { ok: true, seeded: 8 } });
   });
 });

@@ -32,6 +32,7 @@
     "Toggle live Desk focus items and open Kiroku watchlist\nScan local repositories and preview a LinkedIn card in Studio\nRender a D2 diagram live and approve publish in the drawer",
   );
   let generating = $state(false);
+  let activeBeat = $state(0);
   let storyPaths = $state<{ storyboard_path: string; tape_path: string } | null>(null);
 
   let assets = $state<MediaAsset[]>([]);
@@ -146,17 +147,20 @@
     </div>
 
     <div class="grid gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))] lg:grid-cols-[repeat(4,minmax(0,1fr))]">
-      {#each beats as beat (beat.time)}
-        <div
-          class="flex flex-col gap-1.5 rounded-sm border hairline p-3.5"
-          style="background: var(--surface);"
+      {#each beats as beat, idx (beat.time)}
+        <button
+          type="button"
+          onclick={() => (activeBeat = idx)}
+          class="flex flex-col gap-1.5 rounded-sm border p-3.5 text-left transition-colors cursor-pointer"
+          style:background="var(--surface)"
+          style:border-color={activeBeat === idx ? "var(--accent)" : "var(--rule)"}
         >
-          <div class="flex items-baseline justify-between font-code text-[11px]">
+          <div class="flex w-full items-baseline justify-between font-code text-[11px]">
             <span class="text-[var(--accent)]">{beat.time}</span>
             <span class="text-[var(--muted)]">{beat.label}</span>
           </div>
           <p class="text-xs leading-relaxed">{beat.copy}</p>
-        </div>
+        </button>
       {/each}
     </div>
 

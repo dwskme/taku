@@ -292,9 +292,67 @@ engine -> vault: Read / Write + FTS5`;
               class="max-h-72 max-w-full object-contain"
             />
           {:else}
-            <p class="text-center text-xs text-[var(--muted)]">
-              Render a diagram or paste inline SVG markup to preview it live.
-            </p>
+            <svg
+              viewBox="0 0 420 180"
+              class="h-44 w-full max-w-md"
+              role="img"
+              aria-label="Taku local-first architecture blueprint"
+            >
+              <rect
+                x="14"
+                y="56"
+                width="108"
+                height="64"
+                rx="3"
+                fill="var(--bg)"
+                stroke="var(--rule)"
+                stroke-width="1.5"
+              />
+              <text x="68" y="84" text-anchor="middle" fill="var(--ink)" font-size="11">
+                Svelte 5 UI
+              </text>
+              <text x="68" y="102" text-anchor="middle" fill="var(--muted)" font-size="9">
+                Atelier :5173
+              </text>
+
+              <line x1="122" y1="88" x2="156" y2="88" stroke="var(--accent)" stroke-width="1.5" />
+
+              <rect
+                x="156"
+                y="56"
+                width="108"
+                height="64"
+                rx="3"
+                fill="var(--bg)"
+                stroke="var(--accent)"
+                stroke-width="1.5"
+              />
+              <text x="210" y="84" text-anchor="middle" fill="var(--ink)" font-size="11">
+                Blood Engine
+              </text>
+              <text x="210" y="102" text-anchor="middle" fill="var(--muted)" font-size="9">
+                HTTP + MCP :4177
+              </text>
+
+              <line x1="264" y1="88" x2="298" y2="88" stroke="var(--accent)" stroke-width="1.5" />
+
+              <rect
+                x="298"
+                y="56"
+                width="108"
+                height="64"
+                rx="3"
+                fill="var(--bg)"
+                stroke="var(--rule)"
+                stroke-width="1.5"
+              />
+              <text x="352" y="84" text-anchor="middle" fill="var(--ink)" font-size="11">
+                StudioVault
+              </text>
+              <text x="352" y="102" text-anchor="middle" fill="var(--muted)" font-size="9">
+                Markdown + FTS5
+              </text>
+            </svg>
           {/if}
         </div>
       </div>

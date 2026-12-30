@@ -1,6 +1,6 @@
 <script lang="ts">
   import NumberFlow from "@number-flow/svelte";
-  import { ArrowUpRight, Plus, ShieldCheck } from "lucide-svelte";
+  import { ArrowUpRight, Plus, ShieldCheck, Sparkles } from "lucide-svelte";
   import { toast } from "svelte-sonner";
   import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
@@ -26,6 +26,7 @@
   let offline = $state(false);
   let focusItems = $state<FocusItem[]>(STARTER_FOCUS);
   let newFocus = $state("");
+  let seeding = $state(false);
 
   async function loadDesk() {
     const [dailyRes, kirokuRes] = await Promise.all([fetchDaily(), fetchKiroku()]);
@@ -43,8 +44,23 @@
   }
 
   $effect(() => {
+    void app.deskVersion;
     void loadDesk();
   });
+
+  async function handleSeedDemo() {
+    if (seeding) return;
+    seeding = true;
+    const res = await app.seedDemo();
+    seeding = false;
+    if (res.ok) {
+      toast.success(`Loaded demo workspace (${res.data.seeded} files seeded)`);
+    } else if (res.offline) {
+      toast.info("Backend offline. Start taku-backend on 127.0.0.1:4177 first.");
+    } else {
+      toast.error(`Demo seed failed (${res.status})`);
+    }
+  }
 
   async function handleToggle(item: FocusItem) {
     focusItems = focusItems.map((f) => (f.text === item.text ? { ...f, done: !f.done } : f));
@@ -96,16 +112,22 @@
       </p>
     </div>
 
-    <Button
-      variant={app.pendingCount > 0 ? "accent" : "default"}
-      onclick={() => (app.approvalsOpen = true)}
-    >
-      <ShieldCheck class="h-3.5 w-3.5" />
-      <span>Review approvals</span>
-      <span class="font-code">
-        <NumberFlow value={app.pendingCount} />
-      </span>
-    </Button>
+    <div class="flex flex-wrap items-center gap-2">
+      <Button disabled={seeding} onclick={() => void handleSeedDemo()}>
+        <Sparkles class="h-3.5 w-3.5 text-[var(--accent)]" />
+        <span>{seeding ? "Loading..." : "Load Demo Workspace"}</span>
+      </Button>
+      <Button
+        variant={app.pendingCount > 0 ? "accent" : "default"}
+        onclick={() => (app.approvalsOpen = true)}
+      >
+        <ShieldCheck class="h-3.5 w-3.5" />
+        <span>Review approvals</span>
+        <span class="font-code">
+          <NumberFlow value={app.pendingCount} />
+        </span>
+      </Button>
+    </div>
   </section>
 
   <div class="grid gap-10 md:grid-cols-[repeat(2,minmax(0,1fr))]">

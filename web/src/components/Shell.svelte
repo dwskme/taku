@@ -56,7 +56,7 @@
       <div class="font-editorial text-2xl font-medium">Taku</div>
       <div class="mt-0.5 flex items-center gap-2 font-code text-[11px] text-[var(--muted)]">
         <span>卓</span>
-        <span>v0.7.0-beta</span>
+        <span>v0.7.5-beta</span>
       </div>
     </div>
 

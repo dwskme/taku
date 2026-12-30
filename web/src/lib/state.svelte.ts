@@ -1,10 +1,13 @@
 import {
+  type ApiResult,
   type ApprovalItem,
+  type DemoSeedResult,
   type HealthData,
   type RadarRepo,
   buildProjectDraft,
   fetchApprovals,
   fetchHealth,
+  seedDemoWorkspace,
 } from "./api";
 
 export type Theme = "alabaster" | "obsidian";
@@ -64,15 +67,15 @@ class AppStore {
 
   approvalsOpen = $state(false);
   approvals = $state<ApprovalItem[]>([]);
+  approvalsLoaded = $state(false);
   approvalsOffline = $state(false);
+  deskVersion = $state(0);
 
   commandOpen = $state(false);
 
   pendingApprovals = $derived(this.approvals.filter((a) => a.status === "pending"));
   pendingCount = $derived(
-    this.approvals.length > 0
-      ? this.pendingApprovals.length
-      : (this.health?.pending_approvals ?? 0),
+    this.approvalsLoaded ? this.pendingApprovals.length : (this.health?.pending_approvals ?? 0),
   );
 
   constructor() {
@@ -124,10 +127,20 @@ class AppStore {
     const res = await fetchApprovals();
     if (res.ok) {
       this.approvals = res.data;
+      this.approvalsLoaded = true;
       this.approvalsOffline = false;
     } else if (res.offline) {
       this.approvalsOffline = true;
     }
+  }
+
+  async seedDemo(): Promise<ApiResult<DemoSeedResult>> {
+    const res = await seedDemoWorkspace();
+    if (res.ok) {
+      await Promise.all([this.refreshHealth(), this.refreshApprovals()]);
+      this.deskVersion += 1;
+    }
+    return res;
   }
 }
 

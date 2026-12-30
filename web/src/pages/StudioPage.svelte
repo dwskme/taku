@@ -152,7 +152,7 @@
 
     if (res.ok) {
       toast.success(`Queued for approval (#${String(res.data.approval_id)})`);
-      await app.refreshApprovals();
+      await Promise.all([app.refreshApprovals(), app.refreshHealth()]);
       app.approvalsOpen = true;
       return;
     }
@@ -222,7 +222,10 @@
         <span class="text-xs font-medium text-[var(--muted)]">Vault drafts</span>
         <button
           type="button"
-          onclick={() => app.startNewDraft()}
+          onclick={() => {
+            app.startNewDraft();
+            toast.info("Started new draft");
+          }}
           class="inline-flex items-center gap-1 text-xs text-[var(--accent)] cursor-pointer hover:underline"
         >
           <Plus class="h-3 w-3" />

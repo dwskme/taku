@@ -198,6 +198,11 @@ export interface JobRun {
   finished_at: string;
 }
 
+export interface DemoSeedResult {
+  ok: boolean;
+  seeded: number;
+}
+
 export type ApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; offline: true }
@@ -442,6 +447,10 @@ export function fetchJobs(fetcher?: Fetcher): Promise<ApiResult<JobRun[]>> {
 
 export function triggerHook(name: string, fetcher?: Fetcher): Promise<ApiResult<JobRun>> {
   return requestJson<JobRun>(`/hooks/${encodeURIComponent(name)}`, { method: "POST" }, fetcher);
+}
+
+export function seedDemoWorkspace(fetcher?: Fetcher): Promise<ApiResult<DemoSeedResult>> {
+  return requestJson<DemoSeedResult>("/demo/seed", { method: "POST" }, fetcher);
 }
 
 export function mediaFileUrl(project: string, filename: string): string {
