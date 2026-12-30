@@ -1,9 +1,12 @@
 <script lang="ts">
   import { Dialog } from "bits-ui";
-  import { ArrowUpRight, Plus, Sparkles, X } from "lucide-svelte";
+  import { ExternalLink, Loader2, Plus, Sparkles, X } from "lucide-svelte";
+  import { Pane, PaneGroup, PaneResizer } from "paneforge";
   import { toast } from "svelte-sonner";
   import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
+  import Input from "../components/ui/Input.svelte";
+  import Textarea from "../components/ui/Textarea.svelte";
   import {
     type DecisionRecord,
     type MediaAsset,
@@ -19,6 +22,7 @@
     renderVisual,
     slugifyTitle,
   } from "../lib/api";
+  import { cn } from "../lib/cn";
   import { obsidianUrl } from "../lib/obsidian";
 
   const VISUAL_TOOLS: readonly VisualTool[] = ["d2", "typst", "freeze", "takumi"];
@@ -161,140 +165,139 @@ engine -> vault: Read / Write + FTS5`;
   }
 </script>
 
-<div class="space-y-10">
-  <header class="flex flex-wrap items-end justify-between gap-4 border-b hairline pb-6">
-    <div class="space-y-2">
-      <div class="text-xs text-[var(--muted)]">Visual Lab</div>
-      <h1 class="font-editorial text-3xl font-normal">
-        Editorial graphics, diagrams, and design decisions.
+<div class="space-y-8">
+  <header class="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+    <div class="space-y-1.5">
+      <h1 class="font-editorial text-[28px] font-normal leading-[1.18] tracking-[-0.015em] text-ink">
+        Visual Lab
       </h1>
-      <p class="text-sm text-[var(--muted)]">
-        Lightweight native CLIs without Chromium overhead.
+      <p class="text-sm text-muted">
+        Editorial graphics, diagrams, and design decisions via native CLIs without Chromium overhead.
       </p>
     </div>
 
-    <Button onclick={() => (decisionDrawerOpen = true)}>
-      <Plus class="h-3.5 w-3.5" />
-      <span>Design Decisions</span>
+    <Button variant="default" onclick={() => (decisionDrawerOpen = true)}>
+      <Plus class="h-3.5 w-3.5" strokeWidth={1.75} />
+      <span>Log Decision</span>
     </Button>
   </header>
 
-  <section class="space-y-3">
-    <div class="flex items-baseline justify-between">
-      <h2 class="text-sm font-medium text-[var(--ink)]">Native toolbelt</h2>
-      {#if toolsOffline}
-        <span class="font-code text-[11px] text-[var(--muted)]">offline preview</span>
-      {/if}
-    </div>
-    <div class="flex flex-wrap gap-2">
+  <section class="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-4">
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+      <span class="text-xs font-medium text-muted">Native toolbelt</span>
       {#each visibleTools as t (t.name)}
-        <div
-          class="inline-flex items-center gap-2 rounded-sm border hairline px-3 py-1.5 text-xs"
-          style="background: var(--surface);"
-          title={t.path || "not installed"}
-        >
-          <span class="font-code">{t.name}</span>
-          <Badge variant={!toolsOffline && t.installed ? "accent" : "muted"}>
+        <div class="inline-flex items-center gap-2 text-xs" title={t.path || "not installed"}>
+          <span class="font-code text-ink">{t.name}</span>
+          <Badge variant={!toolsOffline && t.installed ? "ok" : "muted"}>
             {toolsOffline ? "offline" : t.installed ? "installed" : "missing"}
           </Badge>
         </div>
       {/each}
     </div>
+    {#if renderResult?.source_path}
+      <a
+        href={obsidianUrl(renderResult.source_path)}
+        class="inline-flex items-center gap-1.5 text-xs text-accent-ink hover:underline"
+      >
+        <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+        <span>Open source in Obsidian</span>
+      </a>
+    {/if}
   </section>
 
-  <section class="space-y-4 border-t hairline pt-8">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-sm font-medium text-[var(--ink)]">Diagram and card workbench</h2>
-      {#if renderResult?.source_path}
-        <a
-          href={obsidianUrl(renderResult.source_path)}
-          class="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline"
-        >
-          <span>Open source in Obsidian</span>
-          <ArrowUpRight class="h-3.5 w-3.5" />
-        </a>
-      {/if}
-    </div>
+  <section class="space-y-4">
+    <PaneGroup
+      direction="horizontal"
+      autoSaveId="taku-visual-panes"
+      class="min-h-[440px] border-t border-b border-rule"
+    >
+      <Pane defaultSize={46} minSize={32} class="flex min-w-0 flex-col bg-surface pr-5 py-5 pl-1">
+        <form onsubmit={(e) => void handleRender(e)} class="flex h-full flex-col gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+              {#each VISUAL_TOOLS as t (t)}
+                <button
+                  type="button"
+                  onclick={() => (tool = t)}
+                  class={cn(
+                    "cursor-pointer rounded-[4px] px-2.5 py-1 font-code text-xs transition-[background-color,color] duration-120",
+                    tool === t
+                      ? "bg-surface font-medium text-ink shadow-[var(--shadow-control)]"
+                      : "text-muted hover:text-ink",
+                  )}
+                >
+                  {t}
+                </button>
+              {/each}
+            </div>
 
-    <div class="grid gap-6 lg:grid-cols-[repeat(2,minmax(0,1fr))]">
-      <form onsubmit={(e) => void handleRender(e)} class="space-y-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <div
-            class="inline-flex gap-1 rounded-sm border hairline p-0.5"
-            style="background: var(--surface);"
-          >
-            {#each VISUAL_TOOLS as t (t)}
-              <button
-                type="button"
-                onclick={() => (tool = t)}
-                class="rounded-sm px-2.5 py-1 font-code text-xs transition-colors cursor-pointer"
-                style:background={tool === t ? "var(--surface-raised)" : "transparent"}
-                style:color={tool === t ? "var(--ink)" : "var(--muted)"}
-              >
-                {t}
-              </button>
-            {/each}
+            <Input
+              type="text"
+              surface="sunken"
+              bind:value={project}
+              placeholder="project"
+              aria-label="Project slug"
+              class="h-8 w-28 font-code text-xs"
+            />
+            <Input
+              type="text"
+              surface="sunken"
+              bind:value={name}
+              placeholder="asset name"
+              aria-label="Asset name"
+              class="h-8 w-36 font-code text-xs"
+            />
           </div>
-          <input
-            type="text"
-            bind:value={project}
-            placeholder="project"
-            aria-label="Project slug"
-            class="w-28 rounded-sm border hairline px-2.5 py-1.5 font-code text-xs focus:outline-none"
-            style="background: var(--surface); color: var(--ink);"
+
+          <Textarea
+            rows={12}
+            surface="sunken"
+            bind:value={source}
+            aria-label="Visual source"
+            class="min-h-[260px] flex-1 font-code text-xs leading-relaxed"
           />
-          <input
-            type="text"
-            bind:value={name}
-            placeholder="asset name"
-            aria-label="Asset name"
-            class="w-36 rounded-sm border hairline px-2.5 py-1.5 font-code text-xs focus:outline-none"
-            style="background: var(--surface); color: var(--ink);"
-          />
-        </div>
 
-        <textarea
-          rows={9}
-          bind:value={source}
-          aria-label="Visual source"
-          class="w-full rounded-sm border hairline p-3.5 font-code text-xs leading-relaxed focus:outline-none"
-          style="background: var(--surface); color: var(--ink);"
-        ></textarea>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <Button type="submit" variant="accent" loading={rendering}>
+              {#if rendering}
+                <Loader2 class="h-3.5 w-3.5 animate-spin" />
+              {:else}
+                <Sparkles class="h-3.5 w-3.5" strokeWidth={1.75} />
+              {/if}
+              <span>{rendering ? "Rendering..." : "Render / Save Source"}</span>
+            </Button>
+            {#if renderResult}
+              <span class="truncate font-code text-[11px] text-muted">
+                {renderResult.output_path || renderResult.source_path}
+              </span>
+            {/if}
+          </div>
+        </form>
+      </Pane>
 
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <Button type="submit" variant="primary" disabled={rendering}>
-            <Sparkles class="h-3.5 w-3.5" />
-            <span>{rendering ? "Rendering..." : "Render / Save Source"}</span>
-          </Button>
-          {#if renderResult}
-            <span class="font-code text-[11px] text-[var(--muted)]">
-              {renderResult.output_path || renderResult.source_path}
-            </span>
-          {/if}
-        </div>
-      </form>
+      <PaneResizer class="taku-resizer" />
 
-      <div
-        class="flex min-h-[280px] flex-col rounded-sm border hairline p-4"
-        style="background: var(--surface);"
-      >
-        <div class="mb-3 flex items-center justify-between font-code text-[11px] text-[var(--muted)]">
+      <Pane defaultSize={54} minSize={34} class="canvas-dots flex min-w-0 flex-col">
+        <div class="flex items-center justify-between border-b border-rule bg-canvas/85 px-4 py-2 font-code text-[11px] text-muted">
           <span>Live visual canvas</span>
           <span class="truncate">{previewLabel || (inlineSvg ? "inline svg" : "ready")}</span>
         </div>
-        <div class="flex flex-1 items-center justify-center overflow-auto p-3">
+
+        <div class="flex flex-1 items-center justify-center overflow-auto p-6">
           {#if inlineSvg}
-            <div class="max-w-full">{@html inlineSvg}</div>
+            <div class="max-w-full rounded-[var(--radius-panel)] border border-rule bg-surface p-4 shadow-[var(--shadow-panel)]">
+              {@html inlineSvg}
+            </div>
           {:else if previewSrc}
             <img
               src={previewSrc}
               alt={previewLabel || "Rendered visual preview"}
-              class="max-h-72 max-w-full object-contain"
+              class="max-h-[360px] max-w-full rounded-[var(--radius-panel)] border border-rule bg-surface object-contain p-3 shadow-[var(--shadow-panel)]"
             />
           {:else}
             <svg
               viewBox="0 0 420 180"
-              class="h-44 w-full max-w-md"
+              class="h-48 w-full max-w-lg"
               role="img"
               aria-label="Taku local-first architecture blueprint"
             >
@@ -303,9 +306,9 @@ engine -> vault: Read / Write + FTS5`;
                 y="56"
                 width="108"
                 height="64"
-                rx="3"
-                fill="var(--bg)"
-                stroke="var(--rule)"
+                rx="6"
+                fill="var(--surface)"
+                stroke="var(--rule-strong)"
                 stroke-width="1.5"
               />
               <text x="68" y="84" text-anchor="middle" fill="var(--ink)" font-size="11">
@@ -322,8 +325,8 @@ engine -> vault: Read / Write + FTS5`;
                 y="56"
                 width="108"
                 height="64"
-                rx="3"
-                fill="var(--bg)"
+                rx="6"
+                fill="var(--surface)"
                 stroke="var(--accent)"
                 stroke-width="1.5"
               />
@@ -341,9 +344,9 @@ engine -> vault: Read / Write + FTS5`;
                 y="56"
                 width="108"
                 height="64"
-                rx="3"
-                fill="var(--bg)"
-                stroke="var(--rule)"
+                rx="6"
+                fill="var(--surface)"
+                stroke="var(--rule-strong)"
                 stroke-width="1.5"
               />
               <text x="352" y="84" text-anchor="middle" fill="var(--ink)" font-size="11">
@@ -355,11 +358,11 @@ engine -> vault: Read / Write + FTS5`;
             </svg>
           {/if}
         </div>
-      </div>
-    </div>
+      </Pane>
+    </PaneGroup>
 
     {#if imageAssets.length > 0}
-      <div class="flex gap-3 overflow-x-auto pt-2">
+      <div class="flex gap-3 overflow-x-auto pb-1">
         {#each imageAssets as asset (asset.path)}
           <button
             type="button"
@@ -367,15 +370,19 @@ engine -> vault: Read / Write + FTS5`;
               previewSrc = mediaFileUrl(asset.project, asset.filename);
               previewLabel = `${asset.project}/${asset.filename}`;
             }}
-            class="flex w-36 shrink-0 flex-col gap-1.5 rounded-sm border hairline p-2 text-left transition-colors hover:bg-[var(--surface-raised)] cursor-pointer"
-            style="background: var(--surface);"
+            class={cn(
+              "flex h-20 w-36 shrink-0 cursor-pointer flex-col justify-between rounded-[var(--radius-panel)] border bg-surface p-2 text-left transition-[border-color,background-color] duration-120 hover:bg-raised",
+              previewLabel === `${asset.project}/${asset.filename}`
+                ? "border-accent shadow-[var(--shadow-control)]"
+                : "border-rule",
+            )}
           >
             <img
               src={mediaFileUrl(asset.project, asset.filename)}
               alt={asset.filename}
-              class="h-16 w-full object-contain"
+              class="h-11 w-full object-contain"
             />
-            <span class="truncate font-code text-[10px] text-[var(--muted)]">
+            <span class="truncate font-code text-[10px] text-muted">
               {asset.filename}
             </span>
           </button>
@@ -384,127 +391,133 @@ engine -> vault: Read / Write + FTS5`;
     {/if}
   </section>
 
-  <section class="space-y-4 border-t hairline pt-8">
-    <h2 class="text-sm font-medium text-[var(--ink)]">Design Decisions</h2>
+  <section class="space-y-4 pt-2">
+    <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Design Decisions</h2>
     {#if decisions.length > 0}
-      <ul class="divide-y hairline border-t border-b hairline">
+      <ul class="divide-y divide-rule border-t border-b border-rule">
         {#each decisions as d (d.slug)}
-          <li class="flex flex-col gap-1.5 py-4 sm:flex-row sm:items-baseline sm:justify-between">
+          <li class="flex flex-col gap-2 px-1.5 py-4 transition-colors duration-100 hover:bg-surface/65 sm:flex-row sm:items-baseline sm:justify-between">
             <div class="min-w-0 space-y-1">
               <div class="flex flex-wrap items-baseline gap-2.5">
-                <h3 class="font-editorial text-lg font-normal">{d.title || d.slug}</h3>
+                <h3 class="font-editorial text-lg font-normal text-ink">{d.title || d.slug}</h3>
                 {#if d.chosen}
                   <Badge variant="accent">{d.chosen}</Badge>
                 {/if}
               </div>
               {#if d.body}
-                <p class="text-sm leading-relaxed text-[var(--muted)]">{d.body}</p>
+                <p class="max-w-[68ch] text-sm leading-relaxed text-ink-2">{d.body}</p>
               {/if}
             </div>
-            <div class="flex shrink-0 items-center gap-3 font-code text-[11px] text-[var(--muted)]">
+            <div class="flex shrink-0 items-center gap-3 font-code text-[11px] text-muted">
               <span>{d.project}</span>
               {#if d.date}
-                <span>{d.date}</span>
+                <span class="tabular-nums">{d.date}</span>
               {/if}
               <a
                 href={obsidianUrl(d.path || `decisions/${d.slug}.md`)}
-                class="inline-flex items-center gap-1 text-[var(--accent)] hover:underline"
+                class="inline-flex items-center gap-1 text-accent-ink hover:underline"
               >
+                <ExternalLink class="h-3 w-3 shrink-0" strokeWidth={1.75} />
                 <span>Obsidian</span>
-                <ArrowUpRight class="h-3 w-3" />
               </a>
             </div>
           </li>
         {/each}
       </ul>
     {:else}
-      <p class="border-t border-b hairline py-4 text-sm text-[var(--muted)]">
-        {toolsOffline
-          ? "Start taku-backend to load design decisions."
-          : "No design decisions logged yet."}
-      </p>
+      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-b border-rule py-4">
+        <p class="text-sm text-muted">
+          {toolsOffline
+            ? "Start taku-backend to load design decisions."
+            : "No design decisions logged yet."}
+        </p>
+        <Button variant="ghost" size="sm" onclick={() => (decisionDrawerOpen = true)}>
+          <Plus class="h-3.5 w-3.5" strokeWidth={1.75} />
+          <span>Log Decision</span>
+        </Button>
+      </div>
     {/if}
   </section>
 </div>
 
 <Dialog.Root bind:open={decisionDrawerOpen}>
   <Dialog.Portal>
-    <Dialog.Overlay
-      class="fixed inset-0 z-50 transition-opacity"
-      style="background: var(--scrim);"
-    />
+    <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
     <Dialog.Content
-      class="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l hairline shadow-xl"
-      style="background: var(--bg); color: var(--ink);"
+      class="taku-sheet-anim fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col border-l border-rule-strong bg-overlay text-ink shadow-[var(--shadow-overlay)]"
     >
-      <div class="flex items-center justify-between border-b hairline px-6 py-4">
-        <Dialog.Title class="font-editorial text-xl font-normal">
+      <div class="flex items-center justify-between border-b border-rule px-6 py-4">
+        <Dialog.Title class="font-editorial text-xl font-normal tracking-[-0.01em] text-ink">
           Log design decision
         </Dialog.Title>
         <Dialog.Close
-          class="rounded-sm p-1 text-[var(--muted)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink)] cursor-pointer"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-colors duration-120 hover:bg-raised hover:text-ink"
           aria-label="Close drawer"
         >
-          <X class="h-4 w-4" />
+          <X class="h-4 w-4" strokeWidth={1.75} />
         </Dialog.Close>
       </div>
 
-      <form onsubmit={(e) => void handleCreateDecision(e)} class="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-        <Dialog.Description class="text-sm text-[var(--muted)]">
+      <form
+        onsubmit={(e) => void handleCreateDecision(e)}
+        class="flex-1 space-y-5 overflow-y-auto px-6 py-5"
+      >
+        <Dialog.Description class="text-sm leading-relaxed text-muted">
           Saved as a plain Markdown note under StudioVault decisions and indexed in FTS5.
         </Dialog.Description>
 
         <div class="space-y-1.5">
-          <label for="dec-title" class="text-xs text-[var(--muted)]">Decision title</label>
-          <input
+          <label for="dec-title" class="text-xs font-medium text-ink-2">Decision title</label>
+          <Input
             id="dec-title"
             type="text"
             required
+            surface="sunken"
             bind:value={decTitle}
             placeholder="Use D2 for architecture diagrams"
-            class="w-full rounded-sm border hairline px-3 py-2 text-sm focus:outline-none"
-            style="background: var(--surface); color: var(--ink);"
           />
         </div>
 
         <div class="grid grid-cols-2 gap-3">
           <div class="space-y-1.5">
-            <label for="dec-project" class="text-xs text-[var(--muted)]">Project</label>
-            <input
+            <label for="dec-project" class="text-xs font-medium text-ink-2">Project</label>
+            <Input
               id="dec-project"
               type="text"
+              surface="sunken"
               bind:value={decProject}
-              class="w-full rounded-sm border hairline px-3 py-2 font-code text-xs focus:outline-none"
-              style="background: var(--surface); color: var(--ink);"
+              class="font-code text-xs"
             />
           </div>
           <div class="space-y-1.5">
-            <label for="dec-chosen" class="text-xs text-[var(--muted)]">Chosen option</label>
-            <input
+            <label for="dec-chosen" class="text-xs font-medium text-ink-2">Chosen option</label>
+            <Input
               id="dec-chosen"
               type="text"
+              surface="sunken"
               bind:value={decChosen}
               placeholder="d2"
-              class="w-full rounded-sm border hairline px-3 py-2 font-code text-xs focus:outline-none"
-              style="background: var(--surface); color: var(--ink);"
+              class="font-code text-xs"
             />
           </div>
         </div>
 
         <div class="space-y-1.5">
-          <label for="dec-body" class="text-xs text-[var(--muted)]">Context and trade-offs</label>
-          <textarea
+          <label for="dec-body" class="text-xs font-medium text-ink-2">Context and trade-offs</label>
+          <Textarea
             id="dec-body"
             rows={5}
+            surface="sunken"
             bind:value={decBody}
             placeholder="Why this option won and what it trades away..."
-            class="w-full rounded-sm border hairline px-3 py-2 text-sm focus:outline-none"
-            style="background: var(--surface); color: var(--ink);"
-          ></textarea>
+          />
         </div>
 
-        <Button type="submit" variant="primary" disabled={savingDec}>
-          {savingDec ? "Saving..." : "Save Decision"}
+        <Button type="submit" variant="accent" loading={savingDec}>
+          {#if savingDec}
+            <Loader2 class="h-3.5 w-3.5 animate-spin" />
+          {/if}
+          <span>{savingDec ? "Saving..." : "Save Decision"}</span>
         </Button>
       </form>
     </Dialog.Content>

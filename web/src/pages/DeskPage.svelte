@@ -1,25 +1,105 @@
 <script lang="ts">
+  import SvelteMarkdown from "@humanspeak/svelte-markdown";
   import NumberFlow from "@number-flow/svelte";
-  import { ArrowUpRight, Plus, ShieldCheck, Sparkles } from "lucide-svelte";
+  import {
+    Check,
+    ExternalLink,
+    Loader2,
+    Mic,
+    MicOff,
+    Pause,
+    Pencil,
+    Play,
+    Plus,
+    RotateCcw,
+    Send,
+    ShieldCheck,
+    Sparkles,
+    Square,
+    Timer,
+    Trash2,
+    X,
+  } from "lucide-svelte";
   import { toast } from "svelte-sonner";
   import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
+  import Input from "../components/ui/Input.svelte";
   import {
     type DailyBrief,
     type FocusItem,
     type KirokuResponse,
+    deleteFocusItem,
     fetchDaily,
     fetchKiroku,
+    streamAiPrompt,
     toggleOrAddFocus,
+    updateFocusItem,
   } from "../lib/api";
   import { obsidianUrl } from "../lib/obsidian";
   import { app } from "../lib/state.svelte";
 
   const STARTER_FOCUS: FocusItem[] = [
-    { text: "Review Blood backend contracts and FTS5 index", done: false },
+    { text: "Review Bun backend contracts and FTS5 index", done: false },
     { text: "Draft next OSS launch post inside Studio", done: false },
     { text: "Scan local repositories in Project Radar", done: false },
   ];
+
+  const TIMER_PRESETS = [25, 15, 5] as const;
+
+  const AUTOPILOT_STARTERS = [
+    "Organize today's focus",
+    "Draft a post from latest commits",
+    "Create a GitHub issue",
+  ] as const;
+
+  let autopilotPrompt = $state("");
+  let autopilotOutput = $state("");
+  let autopilotError = $state("");
+  let autopilotRunning = $state(false);
+  let autopilotController: AbortController | null = null;
+
+  function stopAutopilot() {
+    if (autopilotController) {
+      autopilotController.abort();
+      autopilotController = null;
+    }
+    autopilotRunning = false;
+  }
+
+  async function runAutopilot(e?: SubmitEvent) {
+    e?.preventDefault();
+    const clean = autopilotPrompt.trim();
+    if (!clean || autopilotRunning) return;
+
+    stopAutopilot();
+    autopilotController = new AbortController();
+    autopilotRunning = true;
+    autopilotOutput = "";
+    autopilotError = "";
+
+    await streamAiPrompt(
+      { prompt: clean, mode: "ask" },
+      {
+        onChunk: (text) => {
+          autopilotOutput += text;
+        },
+        onError: (msg) => {
+          autopilotError = msg;
+          autopilotRunning = false;
+        },
+        onDone: () => {
+          autopilotRunning = false;
+          app.deskVersion += 1;
+          void app.refreshHealth();
+          void app.refreshApprovals();
+        },
+      },
+      autopilotController.signal,
+    );
+
+    autopilotRunning = false;
+    autopilotController = null;
+  }
 
   let daily = $state<DailyBrief | null>(null);
   let kiroku = $state<KirokuResponse | null>(null);
@@ -27,6 +107,118 @@
   let focusItems = $state<FocusItem[]>(STARTER_FOCUS);
   let newFocus = $state("");
   let seeding = $state(false);
+
+  let editingText = $state<string | null>(null);
+  let editValue = $state("");
+
+  // Calm Focus Timer (silent Pomodoro tied to a focus item, zero streaks)
+  let timerLabel = $state<string | null>(null);
+  let timerMinutes = $state<number>(25);
+  let timerRemaining = $state<number>(25 * 60);
+  let timerRunning = $state(false);
+
+  // Voice-to-Note via browser-native Web Speech API (Apple Dictation / macOS speech)
+  let listening = $state(false);
+  let speechSupported = $state(false);
+  let recognitionRef: { stop: () => void } | null = null;
+
+  $effect(() => {
+    if (typeof window !== "undefined") {
+      const w = window as unknown as Record<string, unknown>;
+      speechSupported = Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+    }
+  });
+
+  $effect(() => {
+    if (!timerRunning) return;
+    const id = setInterval(() => {
+      if (timerRemaining <= 1) {
+        timerRemaining = 0;
+        timerRunning = false;
+        toast.success(timerLabel ? `Focus session complete: ${timerLabel}` : "Focus session complete");
+        return;
+      }
+      timerRemaining -= 1;
+    }, 1000);
+    return () => clearInterval(id);
+  });
+
+  const formattedTimer = $derived.by(() => {
+    const mins = Math.floor(timerRemaining / 60);
+    const secs = timerRemaining % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  });
+
+  function startTimerFor(label: string) {
+    timerLabel = label;
+    timerRemaining = timerMinutes * 60;
+    timerRunning = true;
+  }
+
+  function selectTimerPreset(mins: number) {
+    timerMinutes = mins;
+    timerRemaining = mins * 60;
+    timerRunning = false;
+  }
+
+  function closeTimer() {
+    timerRunning = false;
+    timerLabel = null;
+  }
+
+  function toggleVoiceCapture() {
+    if (listening && recognitionRef) {
+      recognitionRef.stop();
+      listening = false;
+      return;
+    }
+    if (typeof window === "undefined") return;
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      toast.info("Voice capture unavailable in this browser. macOS Dictation works in any input.");
+      return;
+    }
+    const rec = new SpeechCtor();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    rec.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        newFocus = newFocus ? `${newFocus} ${transcript}` : transcript;
+      }
+    };
+    rec.onerror = () => {
+      listening = false;
+      toast.info("Voice capture stopped.");
+    };
+    rec.onend = () => {
+      listening = false;
+      recognitionRef = null;
+    };
+    recognitionRef = rec;
+    listening = true;
+    rec.start();
+  }
 
   async function loadDesk() {
     const [dailyRes, kirokuRes] = await Promise.all([fetchDaily(), fetchKiroku()]);
@@ -91,130 +283,390 @@
     }
   }
 
+  function startEdit(item: FocusItem) {
+    editingText = item.text;
+    editValue = item.text;
+  }
+
+  async function commitEdit(item: FocusItem) {
+    const next = editValue.trim();
+    editingText = null;
+    if (!next || next === item.text) return;
+    focusItems = focusItems.map((f) => (f.text === item.text ? { ...f, text: next } : f));
+    const res = await updateFocusItem(item.text, next, item.done);
+    if (res.ok) {
+      daily = res.data;
+      if (res.data.backlog_items) focusItems = res.data.backlog_items;
+      toast.success("Updated focus item");
+    } else if (res.offline) {
+      toast.info("Updated locally (backend offline)");
+    } else {
+      toast.error(`Update failed (${res.status})`);
+    }
+  }
+
+  async function handleDelete(item: FocusItem) {
+    focusItems = focusItems.filter((f) => f.text !== item.text);
+    if (timerLabel === item.text) closeTimer();
+    const res = await deleteFocusItem(item.text);
+    if (res.ok) {
+      daily = res.data;
+      if (res.data.backlog_items) focusItems = res.data.backlog_items;
+      toast.success("Removed focus item");
+    } else if (res.offline) {
+      toast.info("Removed locally (backend offline)");
+    } else {
+      toast.error(`Delete failed (${res.status})`);
+    }
+  }
+
   const reminders = $derived((daily?.reminders ?? []).slice(0, 3));
 </script>
 
 <div class="space-y-12">
-  <section class="flex flex-wrap items-end justify-between gap-6 border-b hairline pb-8">
-    <div class="max-w-2xl space-y-2.5">
-      <div class="flex items-center gap-3 text-xs text-[var(--muted)]">
-        <span>Desk</span>
+  <section class="flex flex-wrap items-end justify-between gap-6 border-b border-rule pb-8">
+    <div class="max-w-[62ch] space-y-3">
+      <div class="flex flex-wrap items-baseline gap-4">
+        <h1 class="optical-display font-editorial text-4xl font-normal leading-[1.12] tracking-[-0.02em] text-ink">
+          A quiet desk for engineering, writing, and local craft.
+        </h1>
         {#if daily?.date}
-          <span class="font-code">{daily.date}</span>
+          <span class="font-code text-xs text-muted tabular-nums">{daily.date}</span>
         {/if}
       </div>
-      <h1 class="font-editorial text-4xl font-normal leading-tight">
-        A quiet desk for engineering, writing, and local craft.
-      </h1>
-      <p class="text-sm leading-relaxed text-[var(--muted)]">
+      <p class="text-sm leading-relaxed text-muted">
         Plain Markdown in ~/StudioVault with a rebuildable SQLite FTS5 index. Agents draft over MCP;
         you approve every consequential action.
       </p>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <Button disabled={seeding} onclick={() => void handleSeedDemo()}>
-        <Sparkles class="h-3.5 w-3.5 text-[var(--accent)]" />
-        <span>{seeding ? "Loading..." : "Load Demo Workspace"}</span>
+      <Button variant="default" loading={seeding} onclick={() => void handleSeedDemo()}>
+        {#if seeding}
+          <Loader2 class="h-3.5 w-3.5 animate-spin" />
+        {:else}
+          <Sparkles class="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+        {/if}
+        <span>{seeding ? "Loading..." : "Load Demo"}</span>
       </Button>
       <Button
         variant={app.pendingCount > 0 ? "accent" : "default"}
         onclick={() => (app.approvalsOpen = true)}
       >
-        <ShieldCheck class="h-3.5 w-3.5" />
-        <span>Review approvals</span>
-        <span class="font-code">
+        <ShieldCheck class="h-3.5 w-3.5" strokeWidth={1.75} />
+        <span>Approvals</span>
+        <span class="font-code text-xs tabular-nums">
           <NumberFlow value={app.pendingCount} />
         </span>
       </Button>
     </div>
   </section>
 
-  <div class="grid gap-10 md:grid-cols-[repeat(2,minmax(0,1fr))]">
+  <section class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
+    <form onsubmit={(e) => void runAutopilot(e)} class="flex flex-wrap items-center gap-2">
+      <div class="relative min-w-[240px] flex-1">
+        <Sparkles
+          class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-accent"
+          strokeWidth={1.75}
+        />
+        <Input
+          type="text"
+          surface="sunken"
+          bind:value={autopilotPrompt}
+          placeholder="Tell Taku what to do — organize focus, draft a post, or update GitHub..."
+          aria-label="Tell Taku what to do"
+          class="h-10 pl-10 text-sm"
+        />
+      </div>
+      {#if autopilotRunning}
+        <Button variant="danger" size="md" onclick={stopAutopilot} class="h-10">
+          <Square class="h-3.5 w-3.5" strokeWidth={2} />
+          <span>Stop</span>
+        </Button>
+      {:else}
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={!autopilotPrompt.trim()}
+          class="h-10 px-4"
+        >
+          <Send class="h-3.5 w-3.5" strokeWidth={1.75} />
+          <span>Run</span>
+        </Button>
+      {/if}
+    </form>
+
+    <div class="flex flex-wrap items-center gap-1.5">
+      {#each AUTOPILOT_STARTERS as starter (starter)}
+        <button
+          type="button"
+          onclick={() => (autopilotPrompt = starter)}
+          class="cursor-pointer rounded-[4px] border border-rule bg-canvas px-2.5 py-1 text-xs text-muted transition-colors duration-100 hover:border-rule-strong hover:text-ink"
+        >
+          {starter}
+        </button>
+      {/each}
+    </div>
+
+    {#if autopilotError}
+      <div class="rounded-[var(--radius-control)] bg-danger-soft px-3.5 py-2 text-xs text-danger">
+        {autopilotError}
+      </div>
+    {/if}
+
+    {#if autopilotOutput || autopilotRunning}
+      <div class="space-y-2 border-t border-rule pt-3">
+        <div class="flex items-center justify-between text-xs text-muted">
+          <span class="inline-flex items-center gap-2 font-medium text-ink">
+            {#if autopilotRunning}
+              <Loader2 class="h-3.5 w-3.5 animate-spin text-accent" />
+              <span>Autopilot working...</span>
+            {:else}
+              <span>Autopilot result</span>
+            {/if}
+          </span>
+          {#if !autopilotRunning && autopilotOutput}
+            <button
+              type="button"
+              onclick={() => (autopilotOutput = "")}
+              class="cursor-pointer text-xs text-muted hover:text-ink"
+            >
+              Dismiss
+            </button>
+          {/if}
+        </div>
+        <div class="taku-markdown space-y-2 text-sm leading-relaxed text-ink-2">
+          <SvelteMarkdown source={autopilotOutput} />
+        </div>
+      </div>
+    {/if}
+  </section>
+
+  <div class="grid gap-12 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
     <section class="space-y-4">
-      <div class="flex items-baseline justify-between gap-2">
-        <h2 class="text-sm font-medium text-[var(--ink)]">Today's focus</h2>
+      <div class="flex items-baseline justify-between gap-3">
+        <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Today's focus</h2>
         <a
           href={obsidianUrl("daily/backlog.md")}
-          class="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline"
+          class="inline-flex items-center gap-1.5 text-xs text-accent-ink hover:underline"
         >
+          <ExternalLink class="h-3 w-3 shrink-0" strokeWidth={1.75} />
           <span>Open backlog</span>
-          <ArrowUpRight class="h-3 w-3" />
         </a>
       </div>
 
-      <ul class="divide-y hairline border-t border-b hairline text-sm">
-        {#each focusItems.slice(0, 5) as item (item.text)}
-          <li class="py-3">
-            <label class="flex cursor-pointer items-start gap-3">
-              <input
-                type="checkbox"
-                checked={item.done}
-                onchange={() => void handleToggle(item)}
-                class="mt-1 accent-[var(--accent)] cursor-pointer"
-              />
-              <span
-                class={item.done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"}
-              >
-                {item.text}
+      {#if timerLabel}
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-rule bg-surface px-4 py-3 shadow-[var(--shadow-panel)]">
+          <div class="min-w-0 space-y-0.5">
+            <div class="flex items-center gap-2">
+              <Timer class="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
+              <span class="font-code text-lg font-medium text-ink tabular-nums">
+                {formattedTimer}
               </span>
-            </label>
+            </div>
+            <p class="truncate text-xs text-muted">{timerLabel}</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            {#each TIMER_PRESETS as mins (mins)}
+              <button
+                type="button"
+                onclick={() => selectTimerPreset(mins)}
+                class={timerMinutes === mins
+                  ? "cursor-pointer rounded-[4px] bg-raised px-2 py-1 font-code text-[11px] font-medium text-ink"
+                  : "cursor-pointer rounded-[4px] px-2 py-1 font-code text-[11px] text-muted hover:text-ink"}
+              >
+                {mins}m
+              </button>
+            {/each}
+            <Button
+              variant="default"
+              size="sm"
+              onclick={() => (timerRunning = !timerRunning)}
+              aria-label={timerRunning ? "Pause focus timer" : "Start focus timer"}
+            >
+              {#if timerRunning}
+                <Pause class="h-3.5 w-3.5" strokeWidth={1.75} />
+              {:else}
+                <Play class="h-3.5 w-3.5" strokeWidth={1.75} />
+              {/if}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onclick={() => {
+                timerRunning = false;
+                timerRemaining = timerMinutes * 60;
+              }}
+              aria-label="Reset focus timer"
+            >
+              <RotateCcw class="h-3.5 w-3.5" strokeWidth={1.75} />
+            </Button>
+            <Button variant="ghost" size="sm" onclick={closeTimer} aria-label="Close focus timer">
+              <X class="h-3.5 w-3.5" strokeWidth={1.75} />
+            </Button>
+          </div>
+        </div>
+      {/if}
+
+      <ul class="divide-y divide-rule border-t border-b border-rule">
+        {#each focusItems as item (item.text)}
+          <li class="group flex items-center justify-between gap-2 px-1.5 py-3 transition-colors duration-100 hover:bg-surface/65">
+            {#if editingText === item.text}
+              <form
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  void commitEdit(item);
+                }}
+                class="flex flex-1 items-center gap-2"
+              >
+                <Input
+                  type="text"
+                  surface="surface"
+                  bind:value={editValue}
+                  aria-label="Edit focus item"
+                  class="h-8 flex-1 text-sm"
+                />
+                <Button type="submit" variant="primary" size="sm">Save</Button>
+                <Button variant="ghost" size="sm" onclick={() => (editingText = null)}>Cancel</Button>
+              </form>
+            {:else}
+              <label class="flex min-w-0 flex-1 cursor-pointer items-start gap-3.5 py-0.5">
+                <span class="relative mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+                  <input
+                    type="checkbox"
+                    checked={item.done}
+                    onchange={() => void handleToggle(item)}
+                    class="peer sr-only"
+                  />
+                  <span
+                    class="flex h-4 w-4 items-center justify-center rounded-[4px] border border-rule-strong bg-surface transition-[background-color,border-color,transform] duration-120 ease-out peer-checked:border-accent peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent active:scale-[0.94]"
+                  >
+                    {#if item.done}
+                      <Check class="h-3 w-3 text-accent-on" strokeWidth={2.5} />
+                    {/if}
+                  </span>
+                </span>
+                <span
+                  class={item.done
+                    ? "text-sm leading-relaxed text-muted line-through transition-colors duration-120"
+                    : "text-sm leading-relaxed text-ink transition-colors duration-120"}
+                >
+                  {item.text}
+                </span>
+              </label>
+
+              <div class="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-120 group-hover:opacity-100 focus-within:opacity-100">
+                <button
+                  type="button"
+                  onclick={() => startTimerFor(item.text)}
+                  title="Start calm focus timer"
+                  aria-label={`Start focus timer for ${item.text}`}
+                  class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-colors duration-100 hover:bg-raised hover:text-ink"
+                >
+                  <Timer class="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  onclick={() => startEdit(item)}
+                  title="Edit item"
+                  aria-label={`Edit ${item.text}`}
+                  class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-colors duration-100 hover:bg-raised hover:text-ink"
+                >
+                  <Pencil class="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  onclick={() => void handleDelete(item)}
+                  title="Delete item"
+                  aria-label={`Delete ${item.text}`}
+                  class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-colors duration-100 hover:bg-danger-soft hover:text-danger"
+                >
+                  <Trash2 class="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+            {/if}
           </li>
         {/each}
       </ul>
 
-      <form onsubmit={(e) => void handleAdd(e)} class="flex gap-2">
-        <input
+      <form onsubmit={(e) => void handleAdd(e)} class="flex items-center gap-2 pt-1">
+        <Input
           type="text"
+          surface="surface"
           bind:value={newFocus}
           placeholder="Quick-capture a focus item..."
           aria-label="Add focus item"
-          class="flex-1 rounded-sm border hairline px-3 py-1.5 text-xs focus:outline-none"
-          style="background: var(--surface); color: var(--ink);"
+          class="flex-1"
         />
-        <Button type="submit" size="sm">
-          <Plus class="h-3.5 w-3.5" />
+        {#if speechSupported}
+          <Button
+            variant={listening ? "accent" : "default"}
+            size="md"
+            onclick={toggleVoiceCapture}
+            aria-label={listening ? "Stop voice capture" : "Voice-to-note capture"}
+            title={listening ? "Stop listening" : "Voice-to-note capture"}
+          >
+            {#if listening}
+              <MicOff class="h-3.5 w-3.5" strokeWidth={1.75} />
+            {:else}
+              <Mic class="h-3.5 w-3.5" strokeWidth={1.75} />
+            {/if}
+          </Button>
+        {/if}
+        <Button type="submit" variant="default" size="md">
+          <Plus class="h-3.5 w-3.5" strokeWidth={1.75} />
           <span>Add</span>
         </Button>
       </form>
     </section>
 
-    <section class="space-y-6">
-      <div class="space-y-3">
-        <div class="flex items-baseline justify-between">
-          <h2 class="text-sm font-medium text-[var(--ink)]">Unwind with Kiroku</h2>
-          <span class="font-code text-[11px] text-[var(--muted)]">library.db</span>
+    <section class="space-y-8">
+      <div class="space-y-4">
+        <div class="flex items-baseline justify-between gap-2">
+          <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Unwind with Kiroku</h2>
+          <span class="font-code text-[11px] text-muted">library.db</span>
         </div>
 
         {#if kiroku?.available && kiroku.items.length > 0}
-          <ul class="divide-y hairline border-t border-b hairline">
+          <ul class="divide-y divide-rule border-t border-b border-rule">
             {#each kiroku.items.slice(0, 5) as item (item.title)}
-              <li class="flex items-baseline justify-between gap-3 py-3">
-                <span class="font-editorial text-lg leading-snug">{item.title}</span>
+              <li class="flex items-baseline justify-between gap-3 px-1.5 py-3.5 transition-colors duration-100 hover:bg-surface/65">
+                <span class="font-editorial text-lg leading-snug text-ink">{item.title}</span>
                 <div class="flex shrink-0 items-center gap-2">
                   <Badge variant="muted">{item.media_type}</Badge>
                   {#if item.progress}
-                    <span class="font-code text-[11px] text-[var(--muted)]">{item.progress}</span>
+                    <span class="font-code text-[11px] text-muted tabular-nums">
+                      {item.progress}
+                    </span>
                   {/if}
                 </div>
               </li>
             {/each}
           </ul>
         {:else}
-          <p class="border-t border-b hairline py-4 text-sm text-[var(--muted)]">
-            {offline
-              ? "Start taku-backend to read your active Kiroku watchlist."
-              : "No active watching or reading items in Kiroku."}
-          </p>
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-b border-rule py-4">
+            <p class="text-sm text-muted">
+              {offline
+                ? "Start taku-backend to read your active Kiroku watchlist."
+                : "No active watching or reading items in Kiroku."}
+            </p>
+            {#if !offline}
+              <Button variant="ghost" size="sm" onclick={() => void loadDesk()}>
+                <span>Refresh</span>
+              </Button>
+            {/if}
+          </div>
         {/if}
       </div>
 
       {#if reminders.length > 0}
         <div class="space-y-3">
-          <h2 class="text-sm font-medium text-[var(--ink)]">Apple Reminders</h2>
-          <ul class="divide-y hairline border-t border-b hairline text-sm text-[var(--muted)]">
+          <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Apple Reminders</h2>
+          <ul class="divide-y divide-rule border-t border-b border-rule text-sm text-ink-2">
             {#each reminders as rem (rem)}
-              <li class="py-2.5">{rem}</li>
+              <li class="px-1.5 py-3">{rem}</li>
             {/each}
           </ul>
         </div>
