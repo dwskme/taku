@@ -1,13 +1,19 @@
 <script lang="ts">
+  import SvelteMarkdown from "@humanspeak/svelte-markdown";
   import NumberFlow from "@number-flow/svelte";
   import { Dialog } from "bits-ui";
   import {
     Archive,
+    ArrowUpDown,
     CheckCircle2,
+    Copy,
     ExternalLink,
     FolderOpen,
     GitBranch,
+    LayoutGrid,
+    List,
     Loader2,
+    Newspaper,
     PenLine,
     Pin,
     Plus,
@@ -27,6 +33,7 @@
     type GitHubIssue,
     type GitHubRepoInfo,
     type RadarRepo,
+    type WeeklyDigestResponse,
     closeGitHubIssue,
     createGitHubIssue,
     createProject,
@@ -34,6 +41,7 @@
     fetchGitHubIssues,
     fetchGitHubRepo,
     fetchProjects,
+    fetchWeeklyDigest,
     patchGitHubRepo,
     repoDisplayName,
     repoLatestCommit,
@@ -78,8 +86,37 @@
 
   let repos = $state<RadarRepo[]>(STARTER_REPOS);
   let filterQuery = $state("");
+  let viewMode = $state<"list" | "table">("list");
+  let sortKey = $state<"name" | "tag" | "stack">("name");
+  let sortAsc = $state(true);
   let scanning = $state(false);
   let statusLine = $state("Starter list loaded. Run a scan to index configured dev roots.");
+
+  // Weekly Ship Digest drawer
+  let digestOpen = $state(false);
+  let digestLoading = $state(false);
+  let digest = $state<WeeklyDigestResponse | null>(null);
+
+  async function openWeeklyDigest() {
+    digestOpen = true;
+    digestLoading = true;
+    const res = await fetchWeeklyDigest();
+    digestLoading = false;
+    if (res.ok) {
+      digest = res.data;
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
+
+  function toggleSort(key: "name" | "tag" | "stack") {
+    if (sortKey === key) {
+      sortAsc = !sortAsc;
+    } else {
+      sortKey = key;
+      sortAsc = true;
+    }
+  }
 
   // Add Custom Project drawer (git or non-git)
   let addOpen = $state(false);
@@ -182,13 +219,30 @@
 
   const filteredRepos = $derived.by(() => {
     const q = filterQuery.trim().toLowerCase();
-    if (!q) return repos;
-    return repos.filter((r) => {
-      const name = repoDisplayName(r).toLowerCase();
-      const summary = (r.summary ?? "").toLowerCase();
-      const stack = r.tech.join(" ").toLowerCase();
-      return name.includes(q) || summary.includes(q) || stack.includes(q);
+    const list = !q
+      ? [...repos]
+      : repos.filter((r) => {
+          const name = repoDisplayName(r).toLowerCase();
+          const summary = (r.summary ?? "").toLowerCase();
+          const stack = r.tech.join(" ").toLowerCase();
+          return name.includes(q) || summary.includes(q) || stack.includes(q);
+        });
+    list.sort((a, b) => {
+      const av =
+        sortKey === "name"
+          ? repoDisplayName(a).toLowerCase()
+          : sortKey === "tag"
+            ? (a.latest_tag ?? "").toLowerCase()
+            : a.tech.join(",").toLowerCase();
+      const bv =
+        sortKey === "name"
+          ? repoDisplayName(b).toLowerCase()
+          : sortKey === "tag"
+            ? (b.latest_tag ?? "").toLowerCase()
+            : b.tech.join(",").toLowerCase();
+      return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
     });
+    return list;
   });
 
   function extractTopics(info: GitHubRepoInfo | null): string[] {
@@ -417,6 +471,10 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
+      <Button variant="ghost" onclick={() => void openWeeklyDigest()}>
+        <Newspaper class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+        <span>Weekly Digest</span>
+      </Button>
       <Button variant="default" onclick={() => (addOpen = true)}>
         <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
         <span>Add Project</span>
@@ -433,19 +491,45 @@
   </header>
 
   <div class="flex flex-wrap items-center justify-between gap-4">
-    <div class="relative w-full max-w-xs">
-      <Search
-        class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
-        strokeWidth={1.75}
-      />
-      <Input
-        type="search"
-        surface="surface"
-        bind:value={filterQuery}
-        placeholder="Filter by name or stack..."
-        aria-label="Filter repositories"
-        class="h-8.5 pl-8.5 text-xs"
-      />
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="relative w-64">
+        <Search
+          class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
+          strokeWidth={1.75}
+        />
+        <Input
+          type="search"
+          surface="surface"
+          bind:value={filterQuery}
+          placeholder="Filter by name or stack..."
+          aria-label="Filter repositories"
+          class="h-8.5 pl-8.5 text-xs"
+        />
+      </div>
+      <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+        <button
+          type="button"
+          onclick={() => (viewMode = "list")}
+          aria-label="Cards view"
+          class={viewMode === "list"
+            ? "inline-flex cursor-pointer items-center gap-1 rounded-[4px] bg-surface px-2 py-1 text-xs font-medium text-ink shadow-[var(--shadow-control)]"
+            : "inline-flex cursor-pointer items-center gap-1 rounded-[4px] px-2 py-1 text-xs text-muted hover:text-ink"}
+        >
+          <LayoutGrid class="h-3.5 w-3.5" />
+          <span>Cards</span>
+        </button>
+        <button
+          type="button"
+          onclick={() => (viewMode = "table")}
+          aria-label="Table view"
+          class={viewMode === "table"
+            ? "inline-flex cursor-pointer items-center gap-1 rounded-[4px] bg-surface px-2 py-1 text-xs font-medium text-ink shadow-[var(--shadow-control)]"
+            : "inline-flex cursor-pointer items-center gap-1 rounded-[4px] px-2 py-1 text-xs text-muted hover:text-ink"}
+        >
+          <List class="h-3.5 w-3.5" />
+          <span>Table</span>
+        </button>
+      </div>
     </div>
     <p class="text-xs text-muted">{statusLine}</p>
   </div>
@@ -458,6 +542,79 @@
       <Button variant="ghost" size="sm" onclick={() => (filterQuery = "")}>
         <span>Clear filter</span>
       </Button>
+    </div>
+  {:else if viewMode === "table"}
+    <div class="overflow-x-auto border-t border-b border-rule">
+      <table class="w-full border-collapse text-left text-xs">
+        <thead>
+          <tr class="border-b border-rule text-muted">
+            <th class="py-2.5 pr-4 font-medium">
+              <button
+                type="button"
+                onclick={() => toggleSort("name")}
+                class="inline-flex cursor-pointer items-center gap-1 hover:text-ink"
+              >
+                <span>Project</span>
+                <ArrowUpDown class="h-3 w-3" />
+              </button>
+            </th>
+            <th class="py-2.5 pr-4 font-medium">
+              <button
+                type="button"
+                onclick={() => toggleSort("stack")}
+                class="inline-flex cursor-pointer items-center gap-1 hover:text-ink"
+              >
+                <span>Stack</span>
+                <ArrowUpDown class="h-3 w-3" />
+              </button>
+            </th>
+            <th class="py-2.5 pr-4 font-medium">
+              <button
+                type="button"
+                onclick={() => toggleSort("tag")}
+                class="inline-flex cursor-pointer items-center gap-1 hover:text-ink"
+              >
+                <span>Release</span>
+                <ArrowUpDown class="h-3 w-3" />
+              </button>
+            </th>
+            <th class="py-2.5 text-right font-medium">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-rule">
+          {#each filteredRepos as repo (repo.slug)}
+            <tr class="transition-colors duration-100 hover:bg-surface/70">
+              <td class="py-3 pr-4">
+                <button
+                  type="button"
+                  onclick={() => app.navigate(`/projects/${repo.slug}`)}
+                  class="cursor-pointer font-editorial text-base font-medium text-ink hover:text-accent-ink"
+                >
+                  {repoDisplayName(repo)}
+                </button>
+              </td>
+              <td class="py-3 pr-4">
+                <div class="flex flex-wrap gap-1">
+                  {#each repo.tech.slice(0, 3) as tag (tag)}
+                    <Badge variant="muted">{tag}</Badge>
+                  {/each}
+                </div>
+              </td>
+              <td class="py-3 pr-4 font-code text-accent-ink">{repo.latest_tag || "—"}</td>
+              <td class="py-3 text-right">
+                <div class="inline-flex items-center gap-1.5">
+                  <Button variant="ghost" size="sm" onclick={() => app.navigate(`/projects/${repo.slug}`)}>
+                    Workspace
+                  </Button>
+                  <Button variant="ghost" size="sm" onclick={() => void openGitHubInspector(repo)}>
+                    GitHub
+                  </Button>
+                </div>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
     </div>
   {:else}
     <div class="divide-y divide-rule border-t border-b border-rule">
@@ -545,6 +702,79 @@
     </div>
   {/if}
 </div>
+
+<Dialog.Root bind:open={digestOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
+    <Dialog.Content
+      class="taku-sheet-anim fixed inset-y-0 right-0 z-50 flex w-full max-w-[540px] flex-col border-l border-rule-strong bg-overlay text-ink shadow-[var(--shadow-overlay)]"
+    >
+      <div class="flex items-center justify-between border-b border-rule px-6 py-4">
+        <div class="flex items-center gap-2.5">
+          <Newspaper class="h-4 w-4 text-accent" strokeWidth={1.85} />
+          <Dialog.Title class="font-editorial text-xl font-medium tracking-[-0.01em] text-ink">
+            Weekly Ship Digest
+          </Dialog.Title>
+        </div>
+        <Dialog.Close
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+          aria-label="Close weekly digest"
+        >
+          <X class="h-4 w-4" strokeWidth={1.85} />
+        </Dialog.Close>
+      </div>
+
+      <div class="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+        {#if digestLoading}
+          <div class="flex items-center gap-2 py-6 text-sm text-muted">
+            <Loader2 class="h-4 w-4 animate-spin text-accent" />
+            <span>Compiling weekly digest...</span>
+          </div>
+        {:else if !digest}
+          <p class="text-sm text-muted">Start taku-backend to generate your weekly shipping digest.</p>
+        {:else}
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-4">
+            <span class="font-code text-xs text-muted tabular-nums">
+              {digest.week_start} to {digest.week_end}
+            </span>
+            <div class="flex items-center gap-2">
+              <Button
+                variant="default"
+                size="sm"
+                onclick={async () => {
+                  if (!digest) return;
+                  await navigator.clipboard.writeText(digest.markdown);
+                  toast.success("Copied weekly digest Markdown");
+                }}
+              >
+                <Copy class="h-3.5 w-3.5" strokeWidth={1.85} />
+                <span>Copy</span>
+              </Button>
+              <Button
+                variant="accent"
+                size="sm"
+                onclick={() => {
+                  if (!digest) return;
+                  app.activeDraftId = undefined;
+                  app.studioDraft = `---\ntitle: "What I Shipped (${digest.week_start})"\nplatform: "blog"\nstatus: "draft"\nproject: ""\n---\n\n${digest.markdown}`;
+                  digestOpen = false;
+                  app.navigate("/studio");
+                }}
+              >
+                <PenLine class="h-3.5 w-3.5" strokeWidth={1.85} />
+                <span>Open in Studio</span>
+              </Button>
+            </div>
+          </div>
+
+          <div class="taku-markdown space-y-3 text-sm leading-relaxed text-ink-2">
+            <SvelteMarkdown source={digest.markdown} />
+          </div>
+        {/if}
+      </div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
 
 <Dialog.Root bind:open={addOpen}>
   <Dialog.Portal>

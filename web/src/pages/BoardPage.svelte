@@ -2,6 +2,8 @@
   import {
     ArrowLeft,
     ArrowRight,
+    GitBranch,
+    GripVertical,
     Kanban,
     Loader2,
     Plus,
@@ -18,6 +20,7 @@
     createTask,
     deleteTask,
     fetchTasks,
+    syncGitHubBoard,
     updateTask,
   } from "../lib/api";
   import { cn } from "../lib/cn";
@@ -41,6 +44,14 @@
   let newProject = $state("taku");
   let newPriority = $state<TaskPriority>("medium");
   let newStatus = $state<TaskStatus>("todo");
+
+  // Drag & Drop state
+  let draggingId = $state<string | null>(null);
+  let dragOverCol = $state<TaskStatus | null>(null);
+
+  // GitHub Board Sync
+  let syncRepo = $state("dwskme/taku");
+  let syncingGh = $state(false);
 
   async function loadTasks() {
     const res = await fetchTasks();
@@ -69,6 +80,20 @@
     projectFilter === "all" ? tasks : tasks.filter((t) => t.project === projectFilter),
   );
 
+  const pulseBars = $derived.by(() => {
+    const counts = COLUMNS.map((c) => ({
+      id: c.id,
+      label: c.label,
+      count: visibleTasks.filter((t) => t.status === c.id).length,
+    }));
+    const max = Math.max(1, ...counts.map((c) => c.count));
+    return counts.map((c, idx) => ({
+      ...c,
+      x: 16 + idx * 140,
+      h: Math.max(6, Math.round((c.count / max) * 44)),
+    }));
+  });
+
   function tasksFor(status: TaskStatus): TaskRecord[] {
     return visibleTasks.filter((t) => t.status === status);
   }
@@ -92,37 +117,53 @@
       toast.success("Added task");
       return;
     }
-    if (res.offline) {
-      toast.info("Backend offline");
-      return;
-    }
-    toast.error(`Create failed (${res.status})`);
+    if (res.offline) toast.info("Backend offline");
+    else toast.error(`Create failed (${res.status})`);
   }
 
-  async function moveTask(task: TaskRecord, delta: -1 | 1) {
-    const idx = STATUS_ORDER.indexOf(task.status);
-    const nextIdx = idx + delta;
-    if (nextIdx < 0 || nextIdx >= STATUS_ORDER.length) return;
-    const nextStatus = STATUS_ORDER[nextIdx];
-
-    tasks = tasks.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t));
-    const res = await updateTask(task.id, { status: nextStatus });
+  async function setTaskStatus(taskId: string, nextStatus: TaskStatus) {
+    const existing = tasks.find((t) => t.id === taskId);
+    if (!existing || existing.status === nextStatus) return;
+    tasks = tasks.map((t) => (t.id === taskId ? { ...t, status: nextStatus } : t));
+    const res = await updateTask(taskId, { status: nextStatus });
     if (!res.ok) {
       if (res.offline) toast.info("Updated locally (backend offline)");
       else toast.error(`Update failed (${res.status})`);
     }
   }
 
+  async function moveTask(task: TaskRecord, delta: -1 | 1) {
+    const idx = STATUS_ORDER.indexOf(task.status);
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= STATUS_ORDER.length) return;
+    await setTaskStatus(task.id, STATUS_ORDER[nextIdx]);
+  }
+
   async function handleDelete(task: TaskRecord) {
     tasks = tasks.filter((t) => t.id !== task.id);
     const res = await deleteTask(task.id);
+    if (res.ok) toast.success("Deleted task");
+    else if (res.offline) toast.info("Removed locally (backend offline)");
+    else toast.error(`Delete failed (${res.status})`);
+  }
+
+  async function handleSyncGitHub(e: SubmitEvent) {
+    e.preventDefault();
+    if (!syncRepo.trim() || syncingGh) return;
+    syncingGh = true;
+    const res = await syncGitHubBoard(syncRepo.trim());
+    syncingGh = false;
     if (res.ok) {
-      toast.success("Deleted task");
-    } else if (res.offline) {
-      toast.info("Removed locally (backend offline)");
-    } else {
-      toast.error(`Delete failed (${res.status})`);
+      if (res.data.ok) {
+        toast.success(`Synced ${res.data.synced ?? 0} GitHub issues to board`);
+        await loadTasks();
+      } else {
+        toast.error(res.data.error ?? "Sync failed");
+      }
+      return;
     }
+    if (res.offline) toast.info("Backend offline");
+    else toast.error(`Sync failed (${res.status})`);
   }
 </script>
 
@@ -139,14 +180,56 @@
         <span class="font-code text-xs text-muted tabular-nums">{visibleTasks.length} tasks</span>
       </div>
       <p class="text-sm text-muted">
-        Plain Markdown tasks stored in <span class="font-code text-ink-2">~/StudioVault/boards/tasks.md</span>.
+        Drag cards across columns or sync open GitHub issues into
+        <span class="font-code text-ink-2">~/StudioVault/boards/tasks.md</span>.
       </p>
     </div>
 
-    {#if offline}
-      <Badge variant="warn">Offline preview</Badge>
-    {/if}
+    <form onsubmit={(e) => void handleSyncGitHub(e)} class="flex flex-wrap items-center gap-2">
+      <Input
+        surface="surface"
+        bind:value={syncRepo}
+        placeholder="owner/repo"
+        aria-label="GitHub repo to sync"
+        class="h-8.5 w-40 font-code text-xs"
+      />
+      <Button type="submit" variant="default" size="sm" loading={syncingGh} class="h-8.5">
+        {#if syncingGh}
+          <Loader2 class="h-3.5 w-3.5 animate-spin" />
+        {:else}
+          <GitBranch class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+        {/if}
+        <span>Sync GitHub Issues</span>
+      </Button>
+      {#if offline}
+        <Badge variant="warn">Offline</Badge>
+      {/if}
+    </form>
   </header>
+
+  <div class="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-panel)] border border-rule bg-surface px-4 py-3 shadow-[var(--shadow-panel)]">
+    <div class="space-y-0.5">
+      <div class="text-xs font-medium text-ink">Board distribution pulse</div>
+      <div class="font-code text-[11px] text-muted tabular-nums">
+        {tasksFor("done").length} done / {visibleTasks.length} total
+      </div>
+    </div>
+    <svg viewBox="0 0 580 68" class="h-14 w-full max-w-[440px]" role="img" aria-label="Task distribution pulse">
+      {#each pulseBars as bar (bar.id)}
+        <rect
+          x={bar.x}
+          y={50 - bar.h}
+          width="96"
+          height={bar.h}
+          rx="4"
+          fill={bar.id === "done" ? "var(--ok)" : bar.id === "in_progress" ? "var(--accent)" : "var(--rule-strong)"}
+        />
+        <text x={bar.x + 48} y="64" text-anchor="middle" fill="var(--muted)" font-size="10">
+          {bar.label} ({bar.count})
+        </text>
+      {/each}
+    </svg>
+  </div>
 
   <div class="flex flex-wrap items-center justify-between gap-4">
     <div class="flex flex-wrap items-center gap-1.5">
@@ -212,7 +295,28 @@
 
   <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
     {#each COLUMNS as col (col.id)}
-      <section class="flex min-h-[360px] flex-col rounded-[var(--radius-panel)] border border-rule bg-surface shadow-[var(--shadow-panel)]">
+      <div
+        role="region"
+        aria-label={`${col.label} tasks`}
+        ondragover={(e) => {
+          e.preventDefault();
+          dragOverCol = col.id;
+        }}
+        ondragleave={() => {
+          if (dragOverCol === col.id) dragOverCol = null;
+        }}
+        ondrop={(e) => {
+          e.preventDefault();
+          const droppedId = e.dataTransfer?.getData("text/plain") || draggingId;
+          dragOverCol = null;
+          draggingId = null;
+          if (droppedId) void setTaskStatus(droppedId, col.id);
+        }}
+        class={cn(
+          "flex min-h-[360px] flex-col rounded-[var(--radius-panel)] border bg-surface shadow-[var(--shadow-panel)] transition-colors duration-110",
+          dragOverCol === col.id ? "border-accent bg-raised/40" : "border-rule",
+        )}
+      >
         <div class="flex items-center justify-between border-b border-rule px-4 py-3">
           <h2 class="text-xs font-medium text-ink">{col.label}</h2>
           <span class="font-code text-[11px] text-muted tabular-nums">
@@ -221,13 +325,30 @@
         </div>
 
         {#if tasksFor(col.id).length === 0}
-          <p class="px-4 py-6 text-xs text-muted">No tasks in {col.label.toLowerCase()}.</p>
+          <p class="px-4 py-6 text-xs text-muted">Drop a task here or add one above.</p>
         {:else}
           <ul class="divide-y divide-rule">
             {#each tasksFor(col.id) as task (task.id)}
-              <li class="space-y-2 px-4 py-3 transition-colors duration-100 hover:bg-raised/45">
+              <li
+                draggable="true"
+                ondragstart={(e) => {
+                  draggingId = task.id;
+                  e.dataTransfer?.setData("text/plain", task.id);
+                }}
+                ondragend={() => {
+                  draggingId = null;
+                  dragOverCol = null;
+                }}
+                class={cn(
+                  "cursor-grab space-y-2 px-4 py-3 transition-colors duration-100 hover:bg-raised/45 active:cursor-grabbing",
+                  draggingId === task.id && "opacity-50",
+                )}
+              >
                 <div class="flex items-start justify-between gap-2">
-                  <span class="text-xs font-medium leading-snug text-ink">{task.title}</span>
+                  <div class="flex min-w-0 items-start gap-1.5">
+                    <GripVertical class="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
+                    <span class="text-xs font-medium leading-snug text-ink">{task.title}</span>
+                  </div>
                   <Badge
                     variant={task.priority === "high"
                       ? "danger"
@@ -281,7 +402,7 @@
             {/each}
           </ul>
         {/if}
-      </section>
+      </div>
     {/each}
   </div>
 </div>

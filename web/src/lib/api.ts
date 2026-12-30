@@ -153,6 +153,30 @@ export interface VaultGraphResponse {
   backlinks: Record<string, string[]>;
 }
 
+export interface ProjectGitDiffResponse {
+  available: boolean;
+  reason?: string;
+  branch?: string;
+  commits?: string[];
+  diff?: string;
+}
+
+export interface WeeklyDigestResponse {
+  week_start: string;
+  week_end: string;
+  done_tasks: TaskRecord[];
+  recent_posts: ContentRecord[];
+  recent_commits: Array<{ project?: string; commit?: string } | string>;
+  markdown: string;
+}
+
+export interface GitHubSyncBoardResponse {
+  ok: boolean;
+  synced?: number;
+  total?: number;
+  error?: string;
+}
+
 export interface RadarRepo {
   slug: string;
   name?: string;
@@ -296,7 +320,7 @@ export interface MediaAsset {
   path: string;
 }
 
-export type VisualTool = "d2" | "typst" | "freeze" | "takumi";
+export type VisualTool = "d2" | "typst" | "freeze" | "takumi" | "svg" | "canvas";
 
 export interface VisualRenderInput {
   tool: VisualTool;
@@ -1339,6 +1363,36 @@ export function deleteSnippet(
 
 export function fetchVaultGraph(fetcher?: Fetcher): Promise<ApiResult<VaultGraphResponse>> {
   return requestJson<VaultGraphResponse>("/graph", { method: "GET" }, fetcher);
+}
+
+export function fetchProjectGitDiff(
+  slug: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<ProjectGitDiffResponse>> {
+  return requestJson<ProjectGitDiffResponse>(
+    `/projects/${encodeURIComponent(slug)}/git-diff`,
+    { method: "GET" },
+    fetcher,
+  );
+}
+
+export function fetchWeeklyDigest(fetcher?: Fetcher): Promise<ApiResult<WeeklyDigestResponse>> {
+  return requestJson<WeeklyDigestResponse>("/digest/weekly", { method: "GET" }, fetcher);
+}
+
+export function syncGitHubBoard(
+  repo: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<GitHubSyncBoardResponse>> {
+  return requestJson<GitHubSyncBoardResponse>(
+    "/github/sync-board",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo }),
+    },
+    fetcher,
+  );
 }
 
 export function mediaFileUrl(project: string, filename: string): string {

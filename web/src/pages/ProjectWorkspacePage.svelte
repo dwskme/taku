@@ -9,6 +9,7 @@
     BookOpen,
     CheckCircle2,
     ExternalLink,
+    FileDiff,
     GitBranch,
     Kanban,
     Link2,
@@ -26,6 +27,7 @@
   import {
     type ContentRecord,
     type GitHubIssue,
+    type ProjectGitDiffResponse,
     type ProjectLink,
     type ProjectWorkspaceResponse,
     type TaskRecord,
@@ -36,6 +38,7 @@
     createTask,
     deleteTask,
     fetchGitHubIssues,
+    fetchProjectGitDiff,
     fetchProjectWorkspace,
     updateProject,
     updateTask,
@@ -66,13 +69,19 @@
   let newLinkUrl = $state("");
   let newTaskTitle = $state("");
   let ghIssues = $state<GitHubIssue[]>([]);
+  let gitDiff = $state<ProjectGitDiffResponse | null>(null);
   let newIssueTitle = $state("");
   let creatingIssue = $state(false);
 
   async function loadWorkspace() {
     loading = true;
-    const res = await fetchProjectWorkspace(slug);
+    const [res, diffRes] = await Promise.all([
+      fetchProjectWorkspace(slug),
+      fetchProjectGitDiff(slug),
+    ]);
     loading = false;
+
+    if (diffRes.ok) gitDiff = diffRes.data;
 
     if (res.ok) {
       workspace = res.data;
@@ -327,6 +336,13 @@
           <span>GitHub & Issues</span>
         </Tabs.Trigger>
         <Tabs.Trigger
+          value="diff"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+        >
+          <FileDiff class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Git Diff</span>
+        </Tabs.Trigger>
+        <Tabs.Trigger
           value="decisions"
           class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
         >
@@ -569,6 +585,49 @@
         {:else}
           <p class="border-t border-b border-rule py-5 text-sm text-muted">
             {workspace.github?.reason || "No GitHub remote detected for this project."}
+          </p>
+        {/if}
+      </Tabs.Content>
+
+      <Tabs.Content value="diff" class="space-y-5">
+        {#if gitDiff?.available}
+          <div class="flex flex-wrap items-center gap-3 border-b border-rule pb-3">
+            {#if gitDiff.branch}
+              <Badge variant="accent">{gitDiff.branch}</Badge>
+            {/if}
+            <span class="font-code text-xs text-muted">
+              {(gitDiff.commits ?? []).length} recent commits
+            </span>
+          </div>
+
+          {#if gitDiff.commits && gitDiff.commits.length > 0}
+            <pre class="overflow-x-auto rounded-[var(--radius-panel)] border border-rule bg-surface p-4 font-code text-xs leading-relaxed text-ink-2">{gitDiff.commits.join("\n")}</pre>
+          {/if}
+
+          {#if gitDiff.diff}
+            <div class="max-h-[460px] overflow-auto rounded-[var(--radius-panel)] border border-rule bg-sunken p-3 font-code text-xs leading-relaxed">
+              {#each gitDiff.diff.split(/\r?\n/) as line, idx (idx)}
+                <div
+                  class={line.startsWith("+") && !line.startsWith("+++")
+                    ? "bg-ok-soft/45 px-2 text-ok"
+                    : line.startsWith("-") && !line.startsWith("---")
+                      ? "bg-danger-soft/45 px-2 text-danger"
+                      : line.startsWith("@@")
+                        ? "px-2 text-accent-ink"
+                        : "px-2 text-ink-2"}
+                >
+                  {line || " "}
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="border-t border-b border-rule py-4 text-sm text-muted">
+              Working tree clean — no diff output.
+            </p>
+          {/if}
+        {:else}
+          <p class="border-t border-b border-rule py-5 text-sm text-muted">
+            {gitDiff?.reason || "No local git repository linked to this project."}
           </p>
         {/if}
       </Tabs.Content>
