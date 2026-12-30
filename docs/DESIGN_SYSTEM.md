@@ -384,3 +384,260 @@ High-signal additions cherry-picked from **Impeccable** (`impeccable.style` / `p
 6. **Intentional Empty & Offline States:** Every empty or backend-offline state renders inside a calm hairline slot with one factual sentence and—where actionable—one quiet next step (`Load Demo`, `Scan Repositories`, `New draft`), never an unstyled orphan `<p>`.
 7. **Squint Test & Zero-Slop Copy:** Every room must pass the **Squint Test** (one unmistakable primary CTA and one visual anchor when blurred). Ban AI-slop copy ("seamless", "unleash", "elevate", "supercharge", "streamline") in all UI headings, descriptions, and toasts.
 
+---
+
+## 10. Blood-Inspired Visual Overhaul & 6-Theme Architecture
+
+### 10.1 Concrete Visual Lessons from `blood-lang.org`
+Studying `blood-lang.org` (`anomalyco/blood`) reveals why its interface feels razor-sharp and unmistakable rather than flat or muted:
+1. **Obsidian Depth with Razor Structural Borders:** Near-black void canvas (`#09090b`) paired with crisp graphite surfaces (`#131316`) and unmistakable `1px` structural hairlines (`#26262c` / `#3a3a44`)—every panel edge is clearly defined.
+2. **High-Voltage Single Accent + Wine Depth:** Decisive Blood Crimson (`#dc1f3a`) for primary CTAs, active indicators, and focus rings, paired with deep wine/berry (`#2a1018`) for soft badge containers and luminous rose-crimson (`#fb657c`) for high-contrast small text links on dark surfaces.
+3. **Commanding Typographic Contrast:** Heavy, tight-tracked display headlines paired with crisp, un-muted body ink (`#f4f4f6`) and prominent monospace terminal/telemetry blocks—never timid low-contrast gray-on-beige.
+4. **Industrial Terminal Utility:** Code snippets, status strips, and tool-call indicators read like precision instruments with clear borders, tabular figures, and instant hover/press feedback.
+
+### 10.2 The 6-Theme Token Specification (`web/src/styles/app.css`)
+Make **`blood`** the flagship default (`:root` / `[data-theme="blood"]`), and support 5 additional distinct, high-contrast themes via `[data-theme="<id>"]` persisted in `localStorage` (`taku-theme`). Every theme uses warm- or cool-tinted neutrals (zero pure `#000000` or `#ffffff`) and passes WCAG 2.1 AA+ contrast (`>= 4.5:1` for text & CTA labels, `>= 5.8:1` for muted text on surfaces).
+
+```css
+/* ============================================================================
+ * 1. BLOOD (Flagship Default Dark — blood-lang.org inspired)
+ * Deep obsidian, razor hairlines, crisp editorial ink, decisive crimson signal
+ * ========================================================================== */
+:root,
+[data-theme="blood"] {
+  --bg: #09090b;
+  --surface-sunken: #050507;
+  --surface: #131316;
+  --surface-raised: #1b1b20;
+  --surface-overlay: #212127;
+  --rule: #26262c;
+  --rule-strong: #3a3a44;
+  --highlight-top: rgba(255, 255, 255, 0.07);
+
+  --ink: #f4f4f6;
+  --ink-2: #c4c4cc;
+  --muted: #90909c;
+
+  --accent: #dc1f3a;
+  --accent-hover: #f02846;
+  --accent-ink: #fb657c;
+  --accent-soft: #2a1018;
+  --accent-on: #fffafb;
+
+  --ok: #4ade80;
+  --ok-soft: #10261a;
+  --warn: #f5b942;
+  --warn-soft: #2b200e;
+  --danger: #f87171;
+  --danger-soft: #2f1416;
+
+  --scrim: rgba(4, 4, 6, 0.72);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--highlight-top);
+  --shadow-overlay: 0 24px 56px -8px rgba(0, 0, 0, 0.78), 0 4px 12px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --canvas-dot: rgba(244, 244, 246, 0.12);
+  color-scheme: dark;
+}
+
+/* ============================================================================
+ * 2. MIDNIGHT (Linear-Grade Cool Graphite Dark + Electric Cobalt)
+ * ========================================================================== */
+[data-theme="midnight"] {
+  --bg: #0a0c10;
+  --surface-sunken: #06070a;
+  --surface: #11151d;
+  --surface-raised: #181e2a;
+  --surface-overlay: #1f2736;
+  --rule: #242c3c;
+  --rule-strong: #374359;
+  --highlight-top: rgba(226, 236, 255, 0.07);
+
+  --ink: #f0f4fa;
+  --ink-2: #bcc6d8;
+  --muted: #8896ae;
+
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-ink: #76adff;
+  --accent-soft: #11213d;
+  --accent-on: #060b14;
+
+  --ok: #34d399;
+  --ok-soft: #0f2620;
+  --warn: #fbbf24;
+  --warn-soft: #2a200e;
+  --danger: #f87171;
+  --danger-soft: #2c1418;
+
+  --scrim: rgba(4, 6, 12, 0.72);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.48), 0 8px 24px rgba(0, 0, 0, 0.32), inset 0 1px 0 var(--highlight-top);
+  --shadow-overlay: 0 24px 56px -8px rgba(0, 0, 0, 0.76), 0 4px 12px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(226, 236, 255, 0.1);
+  --canvas-dot: rgba(240, 244, 250, 0.12);
+  color-scheme: dark;
+}
+
+/* ============================================================================
+ * 3. SWISS (Sharp Editorial Stark White + Deep Ink Black + Vermilion)
+ * ========================================================================== */
+[data-theme="swiss"] {
+  --bg: #fafaf8;
+  --surface-sunken: #f0efec;
+  --surface: #fffefb;
+  --surface-raised: #e9e7e2;
+  --surface-overlay: #fffefb;
+  --rule: #dad7d0;
+  --rule-strong: #b8b3a8;
+  --highlight-top: rgba(255, 255, 255, 0.92);
+
+  --ink: #0d0d0e;
+  --ink-2: #38383d;
+  --muted: #5c5c63;
+
+  --accent: #d92d20;
+  --accent-hover: #b42318;
+  --accent-ink: #b92217;
+  --accent-soft: #fdeceb;
+  --accent-on: #fffefb;
+
+  --ok: #1f6f43;
+  --ok-soft: #e5f3eb;
+  --warn: #94560a;
+  --warn-soft: #fbf0db;
+  --danger: #b42318;
+  --danger-soft: #fdeceb;
+
+  --scrim: rgba(13, 13, 14, 0.36);
+  --shadow-control: 0 1px 2px rgba(13, 13, 14, 0.06), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(13, 13, 14, 0.05), 0 6px 16px rgba(13, 13, 14, 0.04);
+  --shadow-overlay: 0 16px 40px -6px rgba(13, 13, 14, 0.18), 0 2px 6px rgba(13, 13, 14, 0.08);
+  --canvas-dot: rgba(13, 13, 14, 0.13);
+  color-scheme: light;
+}
+
+/* ============================================================================
+ * 4. INDUSTRIAL (Teenage Engineering Tactile Warm Technical Grey + Signal Orange)
+ * ========================================================================== */
+[data-theme="industrial"] {
+  --bg: #e6e4de;
+  --surface-sunken: #dad7cf;
+  --surface: #f2f0eb;
+  --surface-raised: #dcd9d1;
+  --surface-overlay: #f7f6f2;
+  --rule: #c7c3b8;
+  --rule-strong: #a6a194;
+  --highlight-top: rgba(255, 255, 255, 0.78);
+
+  --ink: #141413;
+  --ink-2: #3a3936;
+  --muted: #57554f;
+
+  --accent: #cc400a;
+  --accent-hover: #b33607;
+  --accent-ink: #a83508;
+  --accent-soft: #f8e2d8;
+  --accent-on: #fffdfb;
+
+  --ok: #256441;
+  --ok-soft: #dfece4;
+  --warn: #8c540b;
+  --warn-soft: #f2e6cf;
+  --danger: #a82c25;
+  --danger-soft: #f5dfde;
+
+  --scrim: rgba(20, 20, 19, 0.42);
+  --shadow-control: 0 1px 0 rgba(20, 20, 19, 0.08), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(20, 20, 19, 0.07), 0 4px 12px rgba(20, 20, 19, 0.05);
+  --shadow-overlay: 0 16px 40px -6px rgba(20, 20, 19, 0.22), 0 2px 6px rgba(20, 20, 19, 0.1);
+  --canvas-dot: rgba(20, 20, 19, 0.16);
+  color-scheme: light;
+}
+
+/* ============================================================================
+ * 5. FOREST (Deep Moss Dark + Warm Parchment Ink + Emerald/Sage)
+ * ========================================================================== */
+[data-theme="forest"] {
+  --bg: #0b110e;
+  --surface-sunken: #070b09;
+  --surface: #121c17;
+  --surface-raised: #19261f;
+  --surface-overlay: #203027;
+  --rule: #24362c;
+  --rule-strong: #374f41;
+  --highlight-top: rgba(239, 240, 230, 0.06);
+
+  --ink: #eff0e6;
+  --ink-2: #c4c7ba;
+  --muted: #8f998a;
+
+  --accent: #2ea86f;
+  --accent-hover: #3bc082;
+  --accent-ink: #57d195;
+  --accent-soft: #102b1e;
+  --accent-on: #07120c;
+
+  --ok: #57d195;
+  --ok-soft: #102b1e;
+  --warn: #e5b555;
+  --warn-soft: #2b2210;
+  --danger: #eb7873;
+  --danger-soft: #2d1717;
+
+  --scrim: rgba(4, 8, 6, 0.72);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.44), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.46), 0 8px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 var(--highlight-top);
+  --shadow-overlay: 0 24px 56px -8px rgba(0, 0, 0, 0.74), 0 4px 12px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(239, 240, 230, 0.09);
+  --canvas-dot: rgba(239, 240, 230, 0.12);
+  color-scheme: dark;
+}
+
+/* ============================================================================
+ * 6. MOCHA (Velvet Catppuccin Mocha Dark + Warm Peach/Lavender)
+ * ========================================================================== */
+[data-theme="mocha"] {
+  --bg: #181825;
+  --surface-sunken: #11111b;
+  --surface: #1e1e2e;
+  --surface-raised: #28283d;
+  --surface-overlay: #313244;
+  --rule: #313244;
+  --rule-strong: #45475a;
+  --highlight-top: rgba(205, 214, 244, 0.07);
+
+  --ink: #cdd6f4;
+  --ink-2: #bac2de;
+  --muted: #9399b2;
+
+  --accent: #fab387;
+  --accent-hover: #f9c4a2;
+  --accent-ink: #fab387;
+  --accent-soft: #312324;
+  --accent-on: #11111b;
+
+  --ok: #a6e3a1;
+  --ok-soft: #1d2e26;
+  --warn: #f9e2af;
+  --warn-soft: #302a1f;
+  --danger: #f38ba8;
+  --danger-soft: #331e28;
+
+  --scrim: rgba(11, 11, 18, 0.7);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.36), inset 0 1px 0 var(--highlight-top);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--highlight-top);
+  --shadow-overlay: 0 24px 56px -8px rgba(0, 0, 0, 0.68), 0 4px 12px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(205, 214, 244, 0.1);
+  --canvas-dot: rgba(205, 214, 244, 0.12);
+  color-scheme: dark;
+}
+```
+
+### 10.3 Upgraded Typography, Iconography & Tactile Surface Craft
+To eliminate any remaining flatness across all 6 themes:
+1. **Stronger Display & Hierarchy Contrast:** Push `Newsreader Variable` display heads (`36px`, `-0.025em` tracking, `line-height: 1.08`) and room titles (`28px`, `-0.02em`) to **`font-weight: 500`** (up from timid `400`), paired with `Geist Variable` `500`/`600` for section heads and `IBM Plex Mono` `500` for live telemetry, tool-call pills, and version tags.
+2. **Crisper Iconography (`lucide-svelte`):** Use `strokeWidth={1.85}` (`2.0` on active nav & primary CTAs) at `15px–16px`. Give hero actions, live AI tool-call badges, and plugin tiles dedicated `28px × 28px` icon wells (`rounded-[6px] bg-raised border border-rule`) so icons feel anchored rather than floating loosely.
+3. **Machined Buttons & Surfaces:**
+   - Primary `accent` CTAs carry a subtle top specular highlight (`inset 0 1px 0 rgba(255,255,255,0.2)`) and crisp `active:scale-[0.98]` press feedback (`110ms var(--ease-snappy)`).
+   - Default secondary buttons use `bg-raised/70 border-rule-strong hover:bg-raised` so they stand out cleanly from `bg-surface` panels.
+   - Kanban columns, Project Workspace tabs, and Visual/Media cards sit on `bg-surface` with `border-rule` + `shadow-[var(--shadow-panel)]` and sharpen to `border-rule-strong` on hover—strictly zero card-in-card nesting.
+4. **1-Click 6-Theme Swatch Switcher:** Place a compact 6-swatch theme strip (showing each theme's `bg` + `accent` split dot/chip with accessible `aria-label` and `aria-pressed`) in the sidebar footer, plus full labeled preview cards in `/settings`. Default to `blood` on first launch; map legacy `obsidian` → `blood` and `alabaster` → `swiss` seamlessly on load.
+
+
