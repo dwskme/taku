@@ -10,7 +10,9 @@
     PenLine,
     Plus,
     RefreshCw,
+    Search,
     ShieldCheck,
+    SlidersHorizontal,
     Sparkles,
     Sun,
     Terminal,
@@ -19,16 +21,69 @@
   import { scanRadar } from "../../lib/api";
   import { obsidianUrl } from "../../lib/obsidian";
   import { app } from "../../lib/state.svelte";
+  import Kbd from "./Kbd.svelte";
 
   $effect(() => {
+    let chordTimer: ReturnType<typeof setTimeout> | null = null;
+    let awaitingGo = false;
+
+    const resetChord = () => {
+      awaitingGo = false;
+      if (chordTimer) {
+        clearTimeout(chordTimer);
+        chordTimer = null;
+      }
+    };
+
+    const isEditable = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        resetChord();
         app.commandOpen = !app.commandOpen;
+        return;
+      }
+
+      if (app.commandOpen || app.approvalsOpen || e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+      if (isEditable(e.target)) return;
+
+      const key = e.key.toLowerCase();
+      if (awaitingGo) {
+        const routes: Record<string, string> = {
+          d: "/",
+          r: "/radar",
+          s: "/studio",
+          l: "/library",
+          v: "/visual",
+          m: "/media",
+          t: "/settings",
+        };
+        if (routes[key]) {
+          e.preventDefault();
+          app.navigate(routes[key]);
+        }
+        resetChord();
+        return;
+      }
+
+      if (key === "g") {
+        awaitingGo = true;
+        chordTimer = setTimeout(resetChord, 900);
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      resetChord();
+      window.removeEventListener("keydown", onKeyDown);
+    };
   });
 
   function go(path: string) {
@@ -65,22 +120,23 @@
 
 <Dialog.Root bind:open={app.commandOpen}>
   <Dialog.Portal>
-    <Dialog.Overlay
-      class="fixed inset-0 z-50 transition-opacity"
-      style="background: var(--scrim);"
-    />
+    <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
     <Dialog.Content
-      class="fixed left-1/2 top-[18%] z-50 w-[min(92vw,520px)] -translate-x-1/2 overflow-hidden rounded-sm border hairline shadow-lg"
-      style="background: var(--surface); color: var(--ink);"
+      class="taku-dialog-anim fixed left-1/2 top-[14%] z-50 w-[min(92vw,560px)] -translate-x-1/2 overflow-hidden rounded-[var(--radius-overlay)] border border-rule-strong bg-overlay text-ink shadow-[var(--shadow-overlay)]"
     >
       <Dialog.Title class="sr-only">Command menu</Dialog.Title>
       <Command.Root class="flex flex-col">
-        <Command.Input
-          placeholder="Jump to a room or run an action..."
-          class="w-full border-b hairline bg-transparent px-4 py-3 text-sm focus:outline-none"
-        />
+        <div class="flex h-12 items-center gap-2.5 border-b border-rule px-4">
+          <Search class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.75} />
+          <Command.Input
+            placeholder="Jump to a room or run an action..."
+            class="h-full w-full bg-transparent text-sm text-ink placeholder:text-muted/75"
+          />
+          <Kbd>ESC</Kbd>
+        </div>
+
         <Command.List class="max-h-80 overflow-y-auto p-2">
-          <Command.Empty class="px-3 py-6 text-center text-xs text-[var(--muted)]">
+          <Command.Empty class="px-3 py-8 text-center text-xs text-muted">
             No matching commands.
           </Command.Empty>
 
@@ -89,63 +145,124 @@
             <Command.Item
               value="desk home focus"
               onSelect={() => go("/")}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <Compass class="h-4 w-4 text-[var(--muted)]" />
-              <span>Desk</span>
+              <span class="inline-flex items-center gap-2.5">
+                <Compass class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <span>Desk</span>
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Kbd>G</Kbd>
+                <Kbd>D</Kbd>
+              </span>
             </Command.Item>
             <Command.Item
               value="radar repositories projects"
               onSelect={() => go("/radar")}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <Terminal class="h-4 w-4 text-[var(--muted)]" />
-              <span>Project Radar</span>
+              <span class="inline-flex items-center gap-2.5">
+                <Terminal class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <span>Project Radar</span>
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Kbd>G</Kbd>
+                <Kbd>R</Kbd>
+              </span>
             </Command.Item>
             <Command.Item
               value="studio content linkedin x reddit blog"
               onSelect={() => go("/studio")}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <PenLine class="h-4 w-4 text-[var(--muted)]" />
-              <span>Content Studio</span>
+              <span class="inline-flex items-center gap-2.5">
+                <PenLine class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <span>Content Studio</span>
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Kbd>G</Kbd>
+                <Kbd>S</Kbd>
+              </span>
             </Command.Item>
             <Command.Item
               value="library search fts5 notes"
               onSelect={() => go("/library")}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <BookOpen class="h-4 w-4 text-[var(--muted)]" />
-              <span>Knowledge Library</span>
+              <span class="inline-flex items-center gap-2.5">
+                <BookOpen class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <span>Knowledge Library</span>
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Kbd>G</Kbd>
+                <Kbd>L</Kbd>
+              </span>
             </Command.Item>
             <Command.Item
               value="visual diagrams decisions d2 typst"
               onSelect={() => go("/visual")}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <Layers class="h-4 w-4 text-[var(--muted)]" />
-              <span>Visual Lab</span>
+              <span class="inline-flex items-center gap-2.5">
+                <Layers class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <span>Visual Lab</span>
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Kbd>G</Kbd>
+                <Kbd>V</Kbd>
+              </span>
             </Command.Item>
             <Command.Item
               value="media storyboard vhs video webhooks"
               onSelect={() => go("/media")}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <Film class="h-4 w-4 text-[var(--muted)]" />
-              <span>Offline Media Lab</span>
+              <span class="inline-flex items-center gap-2.5">
+                <Film class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <span>Offline Media Lab</span>
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Kbd>G</Kbd>
+                <Kbd>M</Kbd>
+              </span>
+            </Command.Item>
+            <Command.Item
+              value="settings config toml tools plugins mcp"
+              onSelect={() => go("/settings")}
+              class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+            >
+              <span class="inline-flex items-center gap-2.5">
+                <SlidersHorizontal class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <span>Settings & Plugins</span>
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Kbd>G</Kbd>
+                <Kbd>T</Kbd>
+              </span>
             </Command.Item>
           </Command.Group>
 
-          <Command.Separator class="my-1.5 h-px bg-[var(--rule)]" />
+          <Command.Separator class="my-1.5 h-px bg-rule" />
 
           <Command.Group>
             <Command.GroupHeading>Actions</Command.GroupHeading>
             <Command.Item
+              value="ask antigravity ai assistant prompt agy"
+              onSelect={() => {
+                app.commandOpen = false;
+                app.openAsk();
+              }}
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+            >
+              <Sparkles class="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} />
+              <span>Ask Antigravity</span>
+            </Command.Item>
+            <Command.Item
               value="load demo workspace seed investor sample"
               onSelect={() => void triggerSeedDemo()}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <Sparkles class="h-4 w-4 text-[var(--accent)]" />
+              <Sparkles class="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} />
               <span>Load Demo Workspace</span>
             </Command.Item>
             <Command.Item
@@ -154,17 +271,17 @@
                 app.commandOpen = false;
                 app.startNewDraft();
               }}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <Plus class="h-4 w-4 text-[var(--muted)]" />
+              <Plus class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
               <span>New draft in Studio</span>
             </Command.Item>
             <Command.Item
               value="scan repositories radar"
               onSelect={() => void triggerScan()}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <RefreshCw class="h-4 w-4 text-[var(--muted)]" />
+              <RefreshCw class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
               <span>Scan local repositories</span>
             </Command.Item>
             <Command.Item
@@ -174,9 +291,9 @@
                 app.approvalsOpen = true;
                 void app.refreshApprovals();
               }}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <ShieldCheck class="h-4 w-4 text-[var(--accent)]" />
+              <ShieldCheck class="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} />
               <span>Open pending approvals</span>
             </Command.Item>
             <Command.Item
@@ -185,13 +302,13 @@
                 app.toggleTheme();
                 app.commandOpen = false;
               }}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
               {#if app.theme === "alabaster"}
-                <Moon class="h-4 w-4 text-[var(--muted)]" />
+                <Moon class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
                 <span>Switch to Obsidian theme</span>
               {:else}
-                <Sun class="h-4 w-4 text-[var(--muted)]" />
+                <Sun class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
                 <span>Switch to Alabaster theme</span>
               {/if}
             </Command.Item>
@@ -201,13 +318,31 @@
                 app.commandOpen = false;
                 window.location.href = obsidianUrl();
               }}
-              class="flex cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm"
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <ExternalLink class="h-4 w-4 text-[var(--muted)]" />
+              <ExternalLink class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
               <span>Open StudioVault in Obsidian</span>
             </Command.Item>
           </Command.Group>
         </Command.List>
+
+        <div class="flex h-8 items-center justify-between border-t border-rule bg-sunken px-4 text-[11px] text-muted">
+          <div class="flex items-center gap-4">
+            <span class="inline-flex items-center gap-1.5">
+              <Kbd>↑↓</Kbd>
+              <span>navigate</span>
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <Kbd>↵</Kbd>
+              <span>select</span>
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <Kbd>esc</Kbd>
+              <span>close</span>
+            </span>
+          </div>
+          <span class="font-code text-[10px]">taku</span>
+        </div>
       </Command.Root>
     </Dialog.Content>
   </Dialog.Portal>

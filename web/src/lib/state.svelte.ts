@@ -72,6 +72,9 @@ class AppStore {
   deskVersion = $state(0);
 
   commandOpen = $state(false);
+  askOpen = $state(false);
+  askContext = $state("");
+  askPrompt = $state("");
 
   pendingApprovals = $derived(this.approvals.filter((a) => a.status === "pending"));
   pendingCount = $derived(
@@ -112,6 +115,12 @@ class AppStore {
     this.activeDraftId = undefined;
     this.studioDraft = NEW_DRAFT_TEMPLATE;
     this.navigate("/studio");
+  }
+
+  openAsk(context = "", prompt = ""): void {
+    this.askContext = context;
+    if (prompt) this.askPrompt = prompt;
+    this.askOpen = true;
   }
 
   async refreshHealth(): Promise<void> {

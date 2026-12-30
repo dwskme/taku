@@ -5,6 +5,7 @@
   import LibraryPage from "./pages/LibraryPage.svelte";
   import MediaPage from "./pages/MediaPage.svelte";
   import RadarPage from "./pages/RadarPage.svelte";
+  import SettingsPage from "./pages/SettingsPage.svelte";
   import StudioPage from "./pages/StudioPage.svelte";
   import VisualPage from "./pages/VisualPage.svelte";
 </script>
@@ -20,6 +21,8 @@
     <VisualPage />
   {:else if app.pathname === "/media"}
     <MediaPage />
+  {:else if app.pathname === "/settings"}
+    <SettingsPage />
   {:else}
     <DeskPage />
   {/if}

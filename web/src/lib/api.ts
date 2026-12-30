@@ -203,6 +203,137 @@ export interface DemoSeedResult {
   seeded: number;
 }
 
+export interface LibraryNote {
+  slug: string;
+  title: string;
+  url?: string;
+  tags?: string[];
+  status?: string;
+  updated?: string;
+  path: string;
+  body: string;
+  raw?: string;
+}
+
+export interface LibraryNoteInput {
+  slug?: string;
+  title: string;
+  url?: string;
+  tags?: string[];
+  status?: string;
+  body: string;
+}
+
+export interface TakuTomlSettings {
+  studio: {
+    name: string;
+    host: string;
+    port: number;
+    vault_path: string;
+    index_db_path: string;
+  };
+  brand: {
+    brand_kit_path: string;
+    site_root: string;
+  };
+  radar: {
+    dev_roots: string[];
+    ignore_dirs: string[];
+  };
+  adapters: {
+    kiroku_enabled: boolean;
+    kiroku_db_path: string;
+    apple_reminders_enabled: boolean;
+    kept_enabled: boolean;
+    kept_url: string;
+  };
+  tools: Record<string, string>;
+}
+
+export interface SettingsResponse {
+  path: string;
+  exists?: boolean;
+  settings: TakuTomlSettings;
+}
+
+export interface PluginDescriptor {
+  id: string;
+  name: string;
+  kind?: string;
+  version?: string;
+  description?: string;
+  enabled?: boolean;
+  status?: string;
+  source?: string;
+  manifest_path?: string;
+  capabilities?: string[];
+}
+
+export interface PluginsResponse {
+  plugins: PluginDescriptor[];
+  mcp_config_snippet?: Record<string, unknown>;
+}
+
+export interface AiPromptInput {
+  prompt: string;
+  context?: string;
+  mode?: "ask" | "draft" | "brief" | "review";
+}
+
+export interface StreamCallbacks {
+  onStart?: (data: Record<string, unknown>) => void;
+  onChunk?: (text: string) => void;
+  onDone?: (data: Record<string, unknown>) => void;
+  onError?: (message: string) => void;
+}
+
+export interface GitHubTopic {
+  name: string;
+}
+
+export interface GitHubIssue {
+  number: number;
+  title: string;
+  state: string;
+  url?: string;
+  labels?: Array<{ name: string } | string>;
+  updatedAt?: string;
+}
+
+export interface GitHubRepoInfo {
+  available: boolean;
+  reason?: string;
+  repo?: string;
+  name?: string;
+  nameWithOwner?: string;
+  description?: string;
+  homepageUrl?: string;
+  url?: string;
+  visibility?: string;
+  stargazerCount?: number;
+  defaultBranch?: string;
+  defaultBranchRef?: { name: string } | null;
+  latestRelease?: string | { tagName?: string; name?: string; url?: string } | null;
+  topics?: string[];
+  repositoryTopics?: Array<GitHubTopic | string> | null;
+  openIssuesCount?: number;
+}
+
+export interface GitHubRepoEditInput {
+  repo: string;
+  description?: string;
+  homepage?: string;
+  add_topics?: string[];
+  remove_topics?: string[];
+}
+
+export interface GitHubIssueCreateInput {
+  repo: string;
+  title: string;
+  body?: string;
+  labels?: string[];
+}
+
 export type ApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; offline: true }
@@ -451,6 +582,311 @@ export function triggerHook(name: string, fetcher?: Fetcher): Promise<ApiResult<
 
 export function seedDemoWorkspace(fetcher?: Fetcher): Promise<ApiResult<DemoSeedResult>> {
   return requestJson<DemoSeedResult>("/demo/seed", { method: "POST" }, fetcher);
+}
+
+export function deleteContent(id: string, fetcher?: Fetcher): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>(
+    `/content/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function updateFocusItem(
+  oldText: string,
+  newText: string,
+  done?: boolean,
+  fetcher?: Fetcher,
+): Promise<ApiResult<DailyBrief>> {
+  return requestJson<DailyBrief>(
+    "/daily/focus",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: oldText, new_text: newText, done }),
+    },
+    fetcher,
+  );
+}
+
+export function deleteFocusItem(text: string, fetcher?: Fetcher): Promise<ApiResult<DailyBrief>> {
+  return requestJson<DailyBrief>(
+    "/daily/focus",
+    {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    },
+    fetcher,
+  );
+}
+
+export function fetchLibrary(fetcher?: Fetcher): Promise<ApiResult<LibraryNote[]>> {
+  return requestJson<LibraryNote[]>("/library", { method: "GET" }, fetcher);
+}
+
+export function fetchLibraryNote(slug: string, fetcher?: Fetcher): Promise<ApiResult<LibraryNote>> {
+  return requestJson<LibraryNote>(
+    `/library/${encodeURIComponent(slug)}`,
+    { method: "GET" },
+    fetcher,
+  );
+}
+
+export function saveLibraryNote(
+  slug: string,
+  input: LibraryNoteInput,
+  fetcher?: Fetcher,
+): Promise<ApiResult<LibraryNote>> {
+  return requestJson<LibraryNote>(
+    `/library/${encodeURIComponent(slug)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function deleteLibraryNote(
+  slug: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>(
+    `/library/${encodeURIComponent(slug)}`,
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function fetchSettings(fetcher?: Fetcher): Promise<ApiResult<SettingsResponse>> {
+  return requestJson<SettingsResponse>("/settings", { method: "GET" }, fetcher);
+}
+
+export function saveSettings(
+  settings: Partial<TakuTomlSettings>,
+  fetcher?: Fetcher,
+): Promise<ApiResult<SettingsResponse>> {
+  return requestJson<SettingsResponse>(
+    "/settings",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    },
+    fetcher,
+  );
+}
+
+export function fetchPlugins(fetcher?: Fetcher): Promise<ApiResult<PluginsResponse>> {
+  return requestJson<PluginsResponse>("/plugins", { method: "GET" }, fetcher);
+}
+
+async function consumeSsePost(
+  path: string,
+  body: unknown,
+  callbacks: StreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) return;
+    callbacks.onError?.(
+      err instanceof Error ? err.message : "Backend offline. Start taku-backend on 127.0.0.1:4177.",
+    );
+    return;
+  }
+
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      const json = (await res.json()) as { error?: string };
+      if (json.error) msg = json.error;
+    } catch {
+      const text = await res.text().catch(() => "");
+      if (text.trim()) msg = text.trim();
+    }
+    callbacks.onError?.(msg);
+    return;
+  }
+
+  if (!res.body) {
+    callbacks.onDone?.({});
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let currentEvent = "message";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trimEnd();
+        if (!line) {
+          currentEvent = "message";
+          continue;
+        }
+        if (line.startsWith("event:")) {
+          currentEvent = line.slice(6).trim();
+          continue;
+        }
+        if (line.startsWith("data:")) {
+          const payloadStr = line.slice(5).trim();
+          if (!payloadStr) continue;
+          let parsed: Record<string, unknown> = {};
+          try {
+            parsed = JSON.parse(payloadStr) as Record<string, unknown>;
+          } catch {
+            parsed = { text: payloadStr };
+          }
+
+          if (currentEvent === "start") {
+            callbacks.onStart?.(parsed);
+          } else if (
+            currentEvent === "chunk" ||
+            currentEvent === "log" ||
+            currentEvent === "output"
+          ) {
+            const text =
+              typeof parsed.text === "string"
+                ? parsed.text
+                : typeof parsed.line === "string"
+                  ? `${parsed.line}\n`
+                  : "";
+            if (text) callbacks.onChunk?.(text);
+          } else if (currentEvent === "error") {
+            callbacks.onError?.(
+              typeof parsed.error === "string" ? parsed.error : "Stream error occurred",
+            );
+          } else if (currentEvent === "done") {
+            callbacks.onDone?.(parsed);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    if (!signal?.aborted) {
+      callbacks.onError?.(err instanceof Error ? err.message : "Stream interrupted");
+    }
+  }
+}
+
+export function streamAiPrompt(
+  input: AiPromptInput,
+  callbacks: StreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  return consumeSsePost("/ai/prompt", input, callbacks, signal);
+}
+
+export function streamToolInstall(
+  name: string,
+  callbacks: StreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  return consumeSsePost(`/tools/${encodeURIComponent(name)}/install`, {}, callbacks, signal);
+}
+
+export function fetchGitHubRepo(
+  params: { repo?: string; path?: string },
+  fetcher?: Fetcher,
+): Promise<ApiResult<GitHubRepoInfo>> {
+  const qs = new URLSearchParams();
+  if (params.repo) qs.set("repo", params.repo);
+  if (params.path) qs.set("path", params.path);
+  return requestJson<GitHubRepoInfo>(`/github/repo?${qs.toString()}`, { method: "GET" }, fetcher);
+}
+
+export interface GitHubRepoPatchResponse {
+  ok: boolean;
+  repo: string;
+  details?: GitHubRepoInfo;
+  error?: string;
+}
+
+export interface GitHubIssueCreateResponse {
+  ok: boolean;
+  repo: string;
+  url?: string;
+  number?: number;
+  error?: string;
+}
+
+export function patchGitHubRepo(
+  input: GitHubRepoEditInput,
+  fetcher?: Fetcher,
+): Promise<ApiResult<GitHubRepoPatchResponse>> {
+  return requestJson<GitHubRepoPatchResponse>(
+    "/github/repo",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function fetchGitHubIssues(
+  repo: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ available?: boolean; issues: GitHubIssue[] } | GitHubIssue[]>> {
+  const qs = new URLSearchParams({ repo });
+  return requestJson<{ available?: boolean; issues: GitHubIssue[] } | GitHubIssue[]>(
+    `/github/issues?${qs.toString()}`,
+    { method: "GET" },
+    fetcher,
+  );
+}
+
+export function createGitHubIssue(
+  input: GitHubIssueCreateInput,
+  fetcher?: Fetcher,
+): Promise<ApiResult<GitHubIssueCreateResponse>> {
+  return requestJson<GitHubIssueCreateResponse>(
+    "/github/issues",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function closeGitHubIssue(
+  repo: string,
+  issueNumber: number,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>(
+    `/github/issues/${encodeURIComponent(String(issueNumber))}/close`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo }),
+    },
+    fetcher,
+  );
 }
 
 export function mediaFileUrl(project: string, filename: string): string {

@@ -3,7 +3,7 @@
   import { cn } from "../../lib/cn";
 
   interface Props {
-    variant?: "default" | "accent" | "muted";
+    variant?: "default" | "muted" | "accent" | "ok" | "warn" | "danger";
     class?: string;
     children: Snippet;
   }
@@ -11,15 +11,18 @@
   let { variant = "default", class: className = "", children }: Props = $props();
 
   const styles: Record<NonNullable<Props["variant"]>, string> = {
-    default: "border hairline bg-[var(--surface)] text-[var(--ink)]",
-    accent: "border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]",
-    muted: "border hairline bg-[var(--bg)] text-[var(--muted)]",
+    default: "bg-raised text-ink-2 border border-rule",
+    muted: "bg-sunken text-muted border border-transparent",
+    accent: "bg-accent-soft text-accent-ink border border-transparent",
+    ok: "bg-ok-soft text-ok border border-transparent",
+    warn: "bg-warn-soft text-warn border border-transparent",
+    danger: "bg-danger-soft text-danger border border-transparent",
   };
 </script>
 
 <span
   class={cn(
-    "inline-flex items-center rounded-sm px-2 py-0.5 font-code text-[11px] leading-tight",
+    "inline-flex shrink-0 items-center rounded-[4px] px-1.5 py-0.5 font-code text-[11px] leading-tight tabular-nums",
     styles[variant],
     className,
   )}

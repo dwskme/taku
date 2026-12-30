@@ -51,4 +51,7 @@
   });
 </script>
 
-<div bind:this={hostEl} class="h-full min-h-[380px] w-full overflow-auto px-3 py-2"></div>
+<div
+  bind:this={hostEl}
+  class="cm-editor-shell h-full min-h-[380px] w-full overflow-auto px-4 py-3"
+></div>
