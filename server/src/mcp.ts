@@ -20,6 +20,7 @@ import {
 	viewGithubRepo,
 } from "./github.ts";
 import { createDecision, decisionToVaultRecord, listMediaAssets } from "./labs.ts";
+import { buildWeeklyDigest } from "./projects.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
 import {
@@ -493,6 +494,22 @@ server.registerTool(
 			return okJson(note);
 		} catch (e) {
 			return errText(`clip_url failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 20. weekly_digest
+server.registerTool(
+	"weekly_digest",
+	{
+		description: "Generate a Weekly 'What Did I Ship?' digest aggregating done tasks, recent posts, and local repo commits.",
+		inputSchema: {},
+	},
+	async () => {
+		try {
+			return okJson(buildWeeklyDigest(config.vaultPath));
+		} catch (e) {
+			return errText(`weekly_digest failed: ${(e as Error).message}`);
 		}
 	},
 );

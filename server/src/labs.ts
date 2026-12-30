@@ -221,13 +221,50 @@ function runVisualCli(tool: string, srcAbs: string, outAbs: string): boolean {
 }
 
 export function renderVisual(vaultPath: string, req: VisualRenderRequest): VisualRenderResult {
-	const [srcExt, outExt] = visualExts(req.tool);
 	validateSlug(req.project);
 	validateSlug(req.name);
 
 	const relDir = `media/${req.project}`;
 	const absDir = join(vaultPath, relDir);
 	mkdirSync(absDir, { recursive: true });
+
+	// Browser-first direct SVG or Canvas PNG persistence (zero CLI required).
+	if (req.tool === "svg") {
+		const outRel = `${relDir}/${req.name}.svg`;
+		writeFileSync(join(vaultPath, outRel), req.source, "utf8");
+		return {
+			status: "rendered",
+			source_path: outRel,
+			output_path: outRel,
+			note: "Saved SVG asset directly to vault",
+		};
+	}
+
+	if (req.tool === "canvas") {
+		const trimmed = (req.source ?? "").trim();
+		const base64Match = trimmed.match(/^data:image\/png;base64,(.+)$/i);
+		if (base64Match) {
+			const outRel = `${relDir}/${req.name}.png`;
+			const bytes = Buffer.from(base64Match[1], "base64");
+			writeFileSync(join(vaultPath, outRel), bytes);
+			return {
+				status: "rendered",
+				source_path: outRel,
+				output_path: outRel,
+				note: "Saved Canvas PNG directly to vault",
+			};
+		}
+		const outRel = `${relDir}/${req.name}.svg`;
+		writeFileSync(join(vaultPath, outRel), trimmed, "utf8");
+		return {
+			status: "rendered",
+			source_path: outRel,
+			output_path: outRel,
+			note: "Saved Canvas SVG directly to vault",
+		};
+	}
+
+	const [srcExt, outExt] = visualExts(req.tool);
 
 	const srcRel = `${relDir}/${req.name}.${srcExt}`;
 	const srcAbs = join(vaultPath, srcRel);

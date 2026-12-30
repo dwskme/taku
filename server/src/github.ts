@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { expandHome } from "./config.ts";
-import { BadRequestError } from "./vault.ts";
+import { createTask, listTasks } from "./tasks.ts";
+import { BadRequestError, sanitizeSlug } from "./vault.ts";
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const TOPIC_PATTERN = /^[a-z0-9][a-z0-9-]{0,49}$/;
@@ -391,4 +392,51 @@ export function closeGithubIssue(input: {
 	}
 
 	return { ok: true, repo: resolved.repo, number: input.number, state: "closed" };
+}
+
+export function syncGithubIssuesToBoard(
+	vaultPath: string,
+	input: { repo?: string; path?: string; project?: string },
+): { ok: boolean; repo?: string; synced: number; total: number; error?: string } {
+	const listed = listGithubIssues({ repo: input.repo, path: input.path, state: "open", limit: 30 });
+	if (!listed.available) {
+		return {
+			ok: false,
+			repo: listed.repo,
+			synced: 0,
+			total: 0,
+			error: listed.reason || "GitHub CLI unavailable",
+		};
+	}
+
+	const repoName = listed.repo || input.repo || "";
+	const projectSlug =
+		input.project?.trim() || sanitizeSlug(repoName.split("/").pop() || repoName || "github");
+	const existing = listTasks(vaultPath);
+	let synced = 0;
+
+	for (const issue of listed.issues) {
+		const marker = `#${issue.number}`;
+		const alreadyExists = existing.some(
+			(t) => t.title.includes(marker) || t.notes.includes(issue.url),
+		);
+		if (alreadyExists) continue;
+
+		createTask(vaultPath, {
+			title: `${marker} ${issue.title}`,
+			status: "todo",
+			project: projectSlug,
+			tags: Array.from(new Set(["github", projectSlug, ...issue.labels.slice(0, 3)])),
+			priority: "medium",
+			notes: `Synced from ${issue.url}`,
+		});
+		synced += 1;
+	}
+
+	return {
+		ok: true,
+		repo: repoName,
+		synced,
+		total: listed.issues.length,
+	};
 }

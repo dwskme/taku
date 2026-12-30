@@ -17,6 +17,7 @@ import {
 	BadRequestError,
 	getProject,
 	listContent,
+	listProjects,
 	NotFoundError,
 	projectToVaultRecord,
 	sanitizeSlug,
@@ -126,5 +127,143 @@ export function getProjectWorkspace(vaultPath: string, slug: string): ProjectWor
 		tasks,
 		decisions,
 		...(github ? { github } : {}),
+	};
+}
+
+export interface ProjectGitDiff {
+	available: boolean;
+	branch: string;
+	commits: string[];
+	diff: string;
+	reason?: string;
+}
+
+export interface WeeklyDigest {
+	week_start: string;
+	week_end: string;
+	done_tasks: TaskRecord[];
+	recent_posts: ContentRecord[];
+	recent_commits: Array<{ project: string; commit: string }>;
+	markdown: string;
+}
+
+function runGitCmd(repoDir: string, args: string[], timeoutMs = 3_000): { ok: boolean; out: string } {
+	try {
+		const proc = Bun.spawnSync(["git", "-C", repoDir, ...args], {
+			stdout: "pipe",
+			stderr: "pipe",
+			timeout: timeoutMs,
+		});
+		return {
+			ok: proc.exitCode === 0,
+			out: new TextDecoder().decode(proc.stdout).trim(),
+		};
+	} catch {
+		return { ok: false, out: "" };
+	}
+}
+
+export function getProjectGitDiff(vaultPath: string, slug: string): ProjectGitDiff {
+	const project = getProject(vaultPath, slug);
+	if (!project) {
+		throw new NotFoundError(`Project not found: ${slug}`);
+	}
+	if (!project.repo_path) {
+		return { available: false, branch: "", commits: [], diff: "", reason: "No local repo_path set" };
+	}
+	const absDir = expandHome(project.repo_path);
+	if (!existsSync(join(absDir, ".git"))) {
+		return {
+			available: false,
+			branch: "",
+			commits: [],
+			diff: "",
+			reason: "Directory is not a git repository",
+		};
+	}
+
+	const branchRes = runGitCmd(absDir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+	const logRes = runGitCmd(absDir, ["log", "-n", "10", "--oneline"]);
+	let diffRes = runGitCmd(absDir, ["diff"]);
+	if (!diffRes.out) {
+		diffRes = runGitCmd(absDir, ["diff", "HEAD~1..HEAD"]);
+	}
+
+	const commits = logRes.out
+		? logRes.out
+				.split(/\r?\n/)
+				.map((l) => l.trim())
+				.filter(Boolean)
+		: [];
+	const diff =
+		diffRes.out.length > 24_000
+			? `${diffRes.out.slice(0, 24_000)}\n\n... (diff truncated)`
+			: diffRes.out;
+
+	return {
+		available: true,
+		branch: branchRes.out || "main",
+		commits,
+		diff,
+	};
+}
+
+export function buildWeeklyDigest(vaultPath: string): WeeklyDigest {
+	const now = new Date();
+	const weekEnd = now.toISOString().slice(0, 10);
+	const startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+	const weekStart = startDate.toISOString().slice(0, 10);
+
+	const doneTasks = listTasks(vaultPath, { status: "done" });
+	const recentPosts = listContent(vaultPath)
+		.sort((a, b) => (b.updated || b.created || "").localeCompare(a.updated || a.created || ""))
+		.slice(0, 15);
+
+	const recentCommits: Array<{ project: string; commit: string }> = [];
+	const projects = listProjects(vaultPath);
+	for (const proj of projects) {
+		if (!proj.repo_path) continue;
+		const absDir = expandHome(proj.repo_path);
+		if (!existsSync(join(absDir, ".git"))) continue;
+		const res = runGitCmd(absDir, ["log", "--since=7 days ago", "-n", "5", "--oneline"]);
+		if (!res.ok || !res.out) continue;
+		for (const line of res.out.split(/\r?\n/).filter(Boolean)) {
+			recentCommits.push({ project: proj.slug, commit: line.trim() });
+		}
+	}
+
+	const mdLines = [`# Weekly Ship Digest (${weekStart} to ${weekEnd})`, ""];
+	mdLines.push(`## Completed Tasks (${doneTasks.length})`);
+	if (doneTasks.length === 0) {
+		mdLines.push("- No tasks marked done yet.");
+	} else {
+		for (const t of doneTasks.slice(0, 15)) {
+			mdLines.push(`- ${t.title}${t.project ? ` (\`${t.project}\`)` : ""}`);
+		}
+	}
+	mdLines.push("", `## Recent Drafts & Posts (${recentPosts.length})`);
+	if (recentPosts.length === 0) {
+		mdLines.push("- No recent posts.");
+	} else {
+		for (const p of recentPosts.slice(0, 10)) {
+			mdLines.push(`- **${p.title}** (\`${p.platform}\` · ${p.status})`);
+		}
+	}
+	mdLines.push("", `## Recent Commits (${recentCommits.length})`);
+	if (recentCommits.length === 0) {
+		mdLines.push("- No commits recorded in local project repos over the last 7 days.");
+	} else {
+		for (const c of recentCommits.slice(0, 15)) {
+			mdLines.push(`- \`${c.project}\`: ${c.commit}`);
+		}
+	}
+
+	return {
+		week_start: weekStart,
+		week_end: weekEnd,
+		done_tasks: doneTasks,
+		recent_posts: recentPosts,
+		recent_commits: recentCommits,
+		markdown: `${mdLines.join("\n")}\n`,
 	};
 }

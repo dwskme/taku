@@ -30,6 +30,7 @@ import {
 	createGithubIssue,
 	editGithubRepo,
 	listGithubIssues,
+	syncGithubIssuesToBoard,
 	viewGithubRepo,
 } from "./github.ts";
 import { buildVaultGraph } from "./graph.ts";
@@ -46,7 +47,12 @@ import {
 } from "./labs.ts";
 import { clearLogs, logEvent, readLogs } from "./logger.ts";
 import { createVaultPlugin, deleteVaultPlugin, listPlugins, togglePlugin } from "./plugins.ts";
-import { createOrUpdateProject, getProjectWorkspace } from "./projects.ts";
+import {
+	buildWeeklyDigest,
+	createOrUpdateProject,
+	getProjectGitDiff,
+	getProjectWorkspace,
+} from "./projects.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
 import { createSnippet, deleteSnippet, listSnippets, type SnippetCreate } from "./snippets.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
@@ -159,6 +165,15 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	app.get("/api/projects/:slug/workspace", (c) => {
 		const slug = c.req.param("slug");
 		return c.json(getProjectWorkspace(config.vaultPath, slug));
+	});
+
+	app.get("/api/projects/:slug/git-diff", (c) => {
+		const slug = c.req.param("slug");
+		return c.json(getProjectGitDiff(config.vaultPath, slug));
+	});
+
+	app.get("/api/digest/weekly", (c) => {
+		return c.json(buildWeeklyDigest(config.vaultPath));
 	});
 
 	app.get("/api/projects/:slug", (c) => {
@@ -562,6 +577,19 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 			});
 		}
 		return c.json(result, result.ok ? 200 : 502);
+	});
+
+	app.post("/api/github/sync-board", async (c) => {
+		const body = (await c.req.json().catch(() => ({}))) as {
+			repo?: string;
+			path?: string;
+			project?: string;
+		};
+		const result = syncGithubIssuesToBoard(config.vaultPath, body);
+		if (result.ok) {
+			emitEvent("vault.changed", { event: "github_board_sync", synced: result.synced });
+		}
+		return c.json(result);
 	});
 
 	app.post("/api/github/issues/:number/close", async (c) => {
