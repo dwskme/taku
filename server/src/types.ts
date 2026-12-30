@@ -5,6 +5,12 @@ export interface Health {
 	pending_approvals: number;
 }
 
+export interface ProjectLink {
+	label: string;
+	url: string;
+	kind?: string;
+}
+
 export interface ProjectRecord {
 	slug: string;
 	title: string;
@@ -16,9 +22,13 @@ export interface ProjectRecord {
 	tech: string[];
 	latest_tag: string;
 	body: string;
+	pinned?: boolean;
+	tags?: string[];
+	links?: ProjectLink[];
 }
 
 export interface ProjectUpsert {
+	slug?: string;
 	title: string;
 	status?: string;
 	updated?: string;
@@ -28,6 +38,54 @@ export interface ProjectUpsert {
 	tech?: string[];
 	latest_tag?: string;
 	body?: string;
+	pinned?: boolean;
+	tags?: string[];
+	links?: ProjectLink[];
+}
+
+export type TaskStatus = "backlog" | "todo" | "in_progress" | "done";
+export type TaskPriority = "low" | "medium" | "high";
+
+export interface TaskRecord {
+	id: string;
+	title: string;
+	status: TaskStatus;
+	project: string;
+	tags: string[];
+	priority: TaskPriority;
+	notes: string;
+	created: string;
+	updated: string;
+}
+
+export interface TaskCreate {
+	title: string;
+	status?: TaskStatus;
+	project?: string;
+	tags?: string[];
+	priority?: TaskPriority;
+	notes?: string;
+}
+
+export interface TaskUpdate {
+	title?: string;
+	status?: TaskStatus;
+	project?: string;
+	tags?: string[];
+	priority?: TaskPriority;
+	notes?: string;
+}
+
+export type LogLevel = "info" | "warn" | "error";
+
+export interface LogEntry {
+	ts: string;
+	level: LogLevel;
+	source: string;
+	task: string;
+	msg: string;
+	error?: string;
+	meta?: Record<string, unknown>;
 }
 
 export interface RadarRepo {

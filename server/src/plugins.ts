@@ -1,9 +1,247 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { loadSettings } from "./config.ts";
 import type { PluginDescriptor, TakuConfig } from "./types.ts";
+import { BadRequestError, NotFoundError, validateSlug } from "./vault.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../..");
+
+export interface PluginCatalogEntry {
+	id: string;
+	name: string;
+	category: string;
+	stage: "experimental" | "coming_soon";
+	description: string;
+	template: {
+		id: string;
+		name: string;
+		version: string;
+		kind: "adapter" | "mcp-server" | "panel" | "hybrid";
+		enabled: boolean;
+		description: string;
+		mcp?: { command: string; args: string[]; transport: "stdio" | "http" };
+		endpoints?: string[];
+	};
+}
+
+export const PLUGIN_CATALOG: PluginCatalogEntry[] = [
+	{
+		id: "lumenfilm",
+		name: "LumenFilm Studio Bridge",
+		category: "media",
+		stage: "experimental",
+		description: "Sync LumenFilm storyboards, cuts, and film logs directly into Taku Media Lab.",
+		template: {
+			id: "lumenfilm",
+			name: "LumenFilm Studio Bridge",
+			version: "0.1.0",
+			kind: "hybrid",
+			enabled: true,
+			description: "Local bridge for LumenFilm storyboards and media assets.",
+			endpoints: ["/api/media"],
+		},
+	},
+	{
+		id: "obsidian-sync",
+		name: "Obsidian Live Graph Bridge",
+		category: "knowledge",
+		stage: "experimental",
+		description: "Two-way wikilink & backlink indexing between Obsidian vaults and Taku Library.",
+		template: {
+			id: "obsidian-sync",
+			name: "Obsidian Live Graph Bridge",
+			version: "0.1.0",
+			kind: "adapter",
+			enabled: true,
+			description: "Watch Obsidian backlinks and daily templates in real time.",
+			endpoints: ["/api/library"],
+		},
+	},
+	{
+		id: "linear-mcp",
+		name: "Linear Issues MCP",
+		category: "planning",
+		stage: "coming_soon",
+		description: "Mirror Linear cycles and issues onto Taku's local Kanban board via MCP.",
+		template: {
+			id: "linear-mcp",
+			name: "Linear Issues MCP",
+			version: "0.1.0",
+			kind: "mcp-server",
+			enabled: false,
+			description: "Connect Linear workspace issues over MCP.",
+			mcp: { command: "npx", args: ["-y", "mcp-remote", "https://mcp.linear.app/sse"], transport: "stdio" },
+		},
+	},
+	{
+		id: "raycast-bridge",
+		name: "Raycast Quick Capture",
+		category: "capture",
+		stage: "experimental",
+		description: "Capture focus items, notes, and drafts from Raycast directly into Taku's local HTTP API.",
+		template: {
+			id: "raycast-bridge",
+			name: "Raycast Quick Capture",
+			version: "0.1.0",
+			kind: "adapter",
+			enabled: true,
+			description: "Quick-add focus tasks and library notes from Raycast scripts.",
+			endpoints: ["/api/daily/focus", "/api/library"],
+		},
+	},
+	{
+		id: "notion-mcp",
+		name: "Notion Import MCP",
+		category: "knowledge",
+		stage: "coming_soon",
+		description: "Pull selected Notion pages into plain Markdown under ~/StudioVault/library/.",
+		template: {
+			id: "notion-mcp",
+			name: "Notion Import MCP",
+			version: "0.1.0",
+			kind: "mcp-server",
+			enabled: false,
+			description: "One-way or two-way Markdown sync with Notion via MCP.",
+		},
+	},
+	{
+		id: "figma-mcp",
+		name: "Figma Design Tokens MCP",
+		category: "visual",
+		stage: "coming_soon",
+		description: "Pull design frames and token specs into Visual Lab for editorial cards.",
+		template: {
+			id: "figma-mcp",
+			name: "Figma Design Tokens MCP",
+			version: "0.1.0",
+			kind: "mcp-server",
+			enabled: false,
+			description: "Inspect Figma frames and export specs to Visual Lab.",
+		},
+	},
+	{
+		id: "ollama-mlx",
+		name: "Local Ollama / MLX Router",
+		category: "ai",
+		stage: "experimental",
+		description: "Route summarization, tagging, and quick edits to local Apple Silicon models at 0 quota.",
+		template: {
+			id: "ollama-mlx",
+			name: "Local Ollama / MLX Router",
+			version: "0.1.0",
+			kind: "adapter",
+			enabled: true,
+			description: "Connect local Ollama (127.0.0.1:11434) for zero-quota Tier 2 AI tasks.",
+			endpoints: ["/api/ai/prompt"],
+		},
+	},
+	{
+		id: "apple-shortcuts",
+		name: "Apple Shortcuts Webhook",
+		category: "automation",
+		stage: "experimental",
+		description: "Trigger macOS/iOS Shortcuts from Taku webhooks and voice memos.",
+		template: {
+			id: "apple-shortcuts",
+			name: "Apple Shortcuts Webhook",
+			version: "0.1.0",
+			kind: "adapter",
+			enabled: true,
+			description: "Bidirectional local webhook bridge for Apple Shortcuts.",
+			endpoints: ["/api/hooks/shortcut"],
+		},
+	},
+	{
+		id: "excalidraw-sync",
+		name: "Excalidraw Vault Canvas",
+		category: "visual",
+		stage: "coming_soon",
+		description: "Save and version `.excalidraw` whiteboards inside ~/StudioVault/media/.",
+		template: {
+			id: "excalidraw-sync",
+			name: "Excalidraw Vault Canvas",
+			version: "0.1.0",
+			kind: "panel",
+			enabled: false,
+			description: "Embedded Excalidraw whiteboard saved as local vault files.",
+		},
+	},
+	{
+		id: "hl-log-viewer",
+		name: "hl / lnav Structured Log Inspector",
+		category: "diagnostics",
+		stage: "experimental",
+		description: "Open Taku's JSONL error log in `hl` or `lnav` for instant terminal triage.",
+		template: {
+			id: "hl-log-viewer",
+			name: "hl / lnav Structured Log Inspector",
+			version: "0.1.0",
+			kind: "adapter",
+			enabled: true,
+			description: "Structured JSONL log viewer companion for .taku/taku.log.jsonl.",
+			endpoints: ["/api/logs"],
+		},
+	},
+	{
+		id: "rss-digest",
+		name: "Calm RSS Reader & Clipper",
+		category: "knowledge",
+		stage: "coming_soon",
+		description: "Follow engineering blogs offline and clip highlights straight to Library.",
+		template: {
+			id: "rss-digest",
+			name: "Calm RSS Reader & Clipper",
+			version: "0.1.0",
+			kind: "adapter",
+			enabled: false,
+			description: "Local RSS inbox with 1-click Markdown clipping.",
+		},
+	},
+	{
+		id: "calendar-bridge",
+		name: "macOS Calendar Timeblock Bridge",
+		category: "planning",
+		stage: "coming_soon",
+		description: "Read-only today's events strip on Desk alongside Focus items.",
+		template: {
+			id: "calendar-bridge",
+			name: "macOS Calendar Timeblock Bridge",
+			version: "0.1.0",
+			kind: "adapter",
+			enabled: false,
+			description: "Calm read-only macOS Calendar agenda for Desk.",
+		},
+	},
+];
+
+const BUILTIN_IDS = new Set(["taku-mcp", "kiroku", "apple-reminders", "kept"]);
+
+function pluginStateFile(vaultPath: string): string {
+	return join(vaultPath, ".taku", "plugins-state.json");
+}
+
+function readPluginStateOverrides(vaultPath: string): Record<string, boolean> {
+	const path = pluginStateFile(vaultPath);
+	if (!existsSync(path)) return {};
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		const out: Record<string, boolean> = {};
+		for (const [k, v] of Object.entries(raw)) {
+			if (typeof v === "boolean") out[k] = v;
+		}
+		return out;
+	} catch {
+		return {};
+	}
+}
+
+function writePluginStateOverride(vaultPath: string, id: string, enabled: boolean): void {
+	const path = pluginStateFile(vaultPath);
+	mkdirSync(dirname(path), { recursive: true });
+	const current = readPluginStateOverrides(vaultPath);
+	current[id] = enabled;
+	writeFileSync(path, `${JSON.stringify(current, null, 2)}\n`, "utf8");
+}
 
 function loadVaultPlugins(vaultPath: string): PluginDescriptor[] {
 	const pluginsDir = join(vaultPath, "plugins");
@@ -86,10 +324,17 @@ function loadVaultPlugins(vaultPath: string): PluginDescriptor[] {
 
 export function listPlugins(config: TakuConfig): {
 	plugins: PluginDescriptor[];
+	catalog: PluginCatalogEntry[];
 	mcp_config_snippet: Record<string, unknown>;
 } {
 	const { settings } = loadSettings(config.configPath);
+	const overrides = readPluginStateOverrides(config.vaultPath);
 	const mcpScript = join(REPO_ROOT, "server", "src", "mcp.ts");
+
+	const takuMcpEnabled = overrides["taku-mcp"] ?? true;
+	const kirokuEnabled = overrides.kiroku ?? config.kirokuEnabled;
+	const remindersEnabled = overrides["apple-reminders"] ?? config.enableReminders;
+	const keptEnabled = overrides.kept ?? settings.adapters.kept_enabled;
 
 	const builtins: PluginDescriptor[] = [
 		{
@@ -98,10 +343,10 @@ export function listPlugins(config: TakuConfig): {
 			version: "0.7.5-beta",
 			source: "builtin",
 			kind: "mcp-server",
-			enabled: true,
+			enabled: takuMcpEnabled,
 			available: true,
 			description:
-				"Bidirectional stdio MCP server exposing 14 zero-think vault/content/focus tools and 4 playbooks for Antigravity, Claude Code, and other MCP clients.",
+				"Bidirectional stdio MCP server exposing 18 zero-think vault/content/focus/task/GitHub tools and 4 playbooks for Antigravity, Claude Code, and other MCP clients.",
 			mcp: {
 				command: "bun",
 				args: [mcpScript],
@@ -115,8 +360,8 @@ export function listPlugins(config: TakuConfig): {
 			version: "1.0.0",
 			source: "builtin",
 			kind: "adapter",
-			enabled: config.kirokuEnabled,
-			available: config.kirokuEnabled && existsSync(config.kirokuDbPath),
+			enabled: kirokuEnabled,
+			available: kirokuEnabled && existsSync(config.kirokuDbPath),
 			description: "Read-only SQLite adapter surfacing active watching/reading items on Desk.",
 			endpoints: ["/api/kiroku"],
 		},
@@ -126,8 +371,8 @@ export function listPlugins(config: TakuConfig): {
 			version: "1.0.0",
 			source: "builtin",
 			kind: "adapter",
-			enabled: config.enableReminders,
-			available: config.enableReminders && process.platform === "darwin",
+			enabled: remindersEnabled,
+			available: remindersEnabled && process.platform === "darwin",
 			description: "Read-only macOS Reminders adapter (2s osascript timeout) for Daily Brief.",
 			endpoints: ["/api/daily"],
 		},
@@ -137,8 +382,8 @@ export function listPlugins(config: TakuConfig): {
 			version: "1.0.0",
 			source: "builtin",
 			kind: "adapter",
-			enabled: settings.adapters.kept_enabled,
-			available: settings.adapters.kept_enabled,
+			enabled: keptEnabled,
+			available: keptEnabled,
 			description: `Optional local bookmarks bridge (${settings.adapters.kept_url}).`,
 		},
 	];
@@ -147,6 +392,7 @@ export function listPlugins(config: TakuConfig): {
 
 	return {
 		plugins: [...builtins, ...vaultPlugins],
+		catalog: PLUGIN_CATALOG,
 		mcp_config_snippet: {
 			mcpServers: {
 				taku: {
@@ -156,4 +402,92 @@ export function listPlugins(config: TakuConfig): {
 			},
 		},
 	};
+}
+
+export function createVaultPlugin(
+	config: TakuConfig,
+	input: {
+		id: string;
+		name?: string;
+		version?: string;
+		kind?: "adapter" | "mcp-server" | "panel" | "hybrid";
+		enabled?: boolean;
+		description?: string;
+		mcp?: { command: string; args: string[]; transport: "stdio" | "http" };
+		endpoints?: string[];
+	},
+): PluginDescriptor {
+	const id = input.id?.trim();
+	if (!id) throw new BadRequestError("Plugin id is required");
+	validateSlug(id);
+	if (BUILTIN_IDS.has(id)) {
+		throw new BadRequestError(`Cannot overwrite built-in plugin: ${id}`);
+	}
+
+	const manifestRel = `plugins/${id}/taku-plugin.json`;
+	const manifestAbs = join(config.vaultPath, manifestRel);
+	mkdirSync(dirname(manifestAbs), { recursive: true });
+
+	const manifest = {
+		id,
+		name: input.name?.trim() || id,
+		version: input.version?.trim() || "0.1.0",
+		kind: input.kind || "hybrid",
+		enabled: input.enabled ?? true,
+		description: input.description?.trim() || "Custom local plugin.",
+		...(input.mcp ? { mcp: input.mcp } : {}),
+		...(Array.isArray(input.endpoints) ? { endpoints: input.endpoints } : {}),
+	};
+
+	writeFileSync(manifestAbs, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+
+	return {
+		...manifest,
+		source: "vault",
+		available: true,
+		manifest_path: manifestRel,
+	};
+}
+
+export function togglePlugin(
+	config: TakuConfig,
+	id: string,
+	enabled: boolean,
+): PluginDescriptor {
+	validateSlug(id);
+	if (typeof enabled !== "boolean") {
+		throw new BadRequestError("enabled boolean is required");
+	}
+
+	if (BUILTIN_IDS.has(id)) {
+		writePluginStateOverride(config.vaultPath, id, enabled);
+		const updated = listPlugins(config).plugins.find((p) => p.id === id);
+		if (!updated) throw new NotFoundError(`Plugin not found: ${id}`);
+		return updated;
+	}
+
+	const manifestAbs = join(config.vaultPath, "plugins", id, "taku-plugin.json");
+	if (!existsSync(manifestAbs)) {
+		throw new NotFoundError(`Plugin not found: ${id}`);
+	}
+	const current = JSON.parse(readFileSync(manifestAbs, "utf8")) as Record<string, unknown>;
+	current.enabled = enabled;
+	writeFileSync(manifestAbs, `${JSON.stringify(current, null, 2)}\n`, "utf8");
+
+	const updated = listPlugins(config).plugins.find((p) => p.id === id);
+	if (!updated) throw new NotFoundError(`Plugin not found: ${id}`);
+	return updated;
+}
+
+export function deleteVaultPlugin(config: TakuConfig, id: string): { ok: true; deleted: string } {
+	validateSlug(id);
+	if (BUILTIN_IDS.has(id)) {
+		throw new BadRequestError(`Built-in plugin '${id}' cannot be deleted; disable it instead.`);
+	}
+	const dirAbs = join(config.vaultPath, "plugins", id);
+	if (!existsSync(dirAbs)) {
+		throw new NotFoundError(`Plugin not found: ${id}`);
+	}
+	rmSync(dirAbs, { recursive: true, force: true });
+	return { ok: true, deleted: id };
 }

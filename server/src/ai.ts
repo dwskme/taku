@@ -1,15 +1,173 @@
+import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
+import { readDailyBrief, updateDailyFocus } from "./adapters.ts";
+import { upsertRecord } from "./db.ts";
 import { emitEvent } from "./events.ts";
+import { logEvent, readLogs } from "./logger.ts";
+import { radarRepoToProject, scanDevRoots } from "./radar.ts";
+import { createTask } from "./tasks.ts";
 import type { TakuConfig } from "./types.ts";
+import { listContent, projectToVaultRecord, writeProject } from "./vault.ts";
 
 export interface AiPromptRequest {
 	prompt: string;
 	context?: string;
 	mode?: "ask" | "draft" | "brief" | "review";
+	tier?: "auto" | "instant" | "local" | "pro";
 	model?: string;
+	ollama_model?: string;
 	effort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+}
+
+interface InstantMatch {
+	tool: string;
+	icon: string;
+	summary: string;
+	run: () => string;
+}
+
+function matchInstantCommand(
+	prompt: string,
+	config: TakuConfig,
+	db: Database,
+): InstantMatch | null {
+	const trimmed = prompt.trim();
+	const lower = trimmed.toLowerCase();
+
+	const taskMatch = trimmed.match(/^(?:add|create|new)\s+task\s*:?\s+(.+)$/i);
+	if (taskMatch && taskMatch[1].trim()) {
+		const rawTitle = taskMatch[1].trim();
+		const projMatch = rawTitle.match(/@([a-z0-9_-]+)/i);
+		const project = projMatch ? projMatch[1] : "";
+		const title = rawTitle.replace(/@[a-z0-9_-]+/gi, "").trim() || rawTitle;
+		return {
+			tool: "task_manage",
+			icon: "kanban",
+			summary: `Created task "${title}"`,
+			run: () => {
+				const task = createTask(config.vaultPath, { title, project, status: "todo" });
+				emitEvent("vault.changed", { event: "task_created", id: task.id });
+				return `Added task **${task.title}** (${task.id}) to **To Do**${task.project ? ` under \`${task.project}\`` : ""}.`;
+			},
+		};
+	}
+
+	const focusMatch = trimmed.match(/^(?:add|new)\s+focus\s*:?\s+(.+)$/i);
+	if (focusMatch && focusMatch[1].trim()) {
+		const text = focusMatch[1].trim();
+		return {
+			tool: "focus_manage",
+			icon: "check-square",
+			summary: `Added focus "${text}"`,
+			run: () => {
+				const brief = updateDailyFocus(config, db, { text });
+				emitEvent("vault.changed", { event: "focus", path: "daily/backlog.md" });
+				return `Added focus item **${text}** to \`daily/backlog.md\` (${brief.backlog_items.length} total items).`;
+			},
+		};
+	}
+
+	if (/^(?:scan\s+repos?|scan\s+radar|refresh\s+radar)$/i.test(lower)) {
+		return {
+			tool: "projects_scan",
+			icon: "radar",
+			summary: "Scanned local dev_roots",
+			run: () => {
+				const repos = scanDevRoots(config.devRoots, config.ignoreDirs);
+				for (const repo of repos) {
+					const proj = radarRepoToProject(repo);
+					try {
+						writeProject(config.vaultPath, proj);
+						upsertRecord(db, projectToVaultRecord(proj));
+					} catch {}
+				}
+				emitEvent("vault.changed", { event: "radar_scan", scanned: repos.length });
+				const names = repos.slice(0, 8).map((r) => `- \`${r.slug}\` (${r.tech.join(", ") || "repo"})`).join("\n");
+				return `Scanned **${repos.length}** repositories across configured \`dev_roots\`.\n${names}`;
+			},
+		};
+	}
+
+	if (/^(?:show|list|check)\s+(?:errors?|logs?|recent\s+errors?)$/i.test(lower)) {
+		return {
+			tool: "logs_inspect",
+			icon: "alert-triangle",
+			summary: "Read filtered error/warn logs",
+			run: () => {
+				const { entries, error_count, warn_count } = readLogs(config.vaultPath, {
+					levels: ["error", "warn"],
+					limit: 12,
+				});
+				if (entries.length === 0) {
+					return `Zero errors or warnings recorded in \`.taku/taku.log.jsonl\`.`;
+				}
+				const lines = entries
+					.map((e) => `- **[${e.level.toUpperCase()}]** \`${e.source}/${e.task}\`: ${e.msg}`)
+					.join("\n");
+				return `Found **${error_count}** errors and **${warn_count}** warnings:\n\n${lines}`;
+			},
+		};
+	}
+
+	if (/^(?:list|show)\s+(?:drafts?|content)$/i.test(lower)) {
+		return {
+			tool: "content_list",
+			icon: "file-text",
+			summary: "Listed vault content drafts",
+			run: () => {
+				const items = listContent(config.vaultPath);
+				if (items.length === 0) return "No content drafts found in `content/`.";
+				const lines = items
+					.slice(0, 15)
+					.map((c) => `- **${c.title}** (\`${c.platform}\` / ${c.status})`)
+					.join("\n");
+				return `Found **${items.length}** content items:\n\n${lines}`;
+			},
+		};
+	}
+
+	if (/^(?:daily\s+brief|today'?s?\s+focus|show\s+focus)$/i.test(lower)) {
+		return {
+			tool: "daily_brief",
+			icon: "sun",
+			summary: "Loaded today's brief",
+			run: () => {
+				const brief = readDailyBrief(config, db);
+				const items = brief.backlog_items
+					.map((i) => `- [${i.done ? "x" : " "}] ${i.text}`)
+					.join("\n");
+				return `**Daily Brief (${brief.date})** — ${brief.pending_approvals} pending site approvals\n\n${items || "No focus items yet."}`;
+			},
+		};
+	}
+
+	return null;
+}
+
+function inferPlannedTools(prompt: string): Array<{ name: string; icon: string; summary: string }> {
+	const p = prompt.toLowerCase();
+	const tools: Array<{ name: string; icon: string; summary: string }> = [];
+	if (/\b(github|issue|repo|topic|star)\b/.test(p)) {
+		tools.push({ name: "gh_issue_manage", icon: "git-pull-request", summary: "GitHub CLI actions" });
+	}
+	if (/\b(task|kanban|board|todo|backlog)\b/.test(p)) {
+		tools.push({ name: "task_manage", icon: "kanban", summary: "Kanban task board" });
+	}
+	if (/\b(focus|today|daily|brief|plan)\b/.test(p)) {
+		tools.push({ name: "focus_manage", icon: "check-square", summary: "Daily focus checklist" });
+	}
+	if (/\b(draft|post|linkedin|thread|blog|reddit|write)\b/.test(p)) {
+		tools.push({ name: "content_create", icon: "pen-line", summary: "Content studio draft" });
+	}
+	if (/\b(search|find|note|library|vault)\b/.test(p)) {
+		tools.push({ name: "vault_search", icon: "search", summary: "SQLite FTS5 vault search" });
+	}
+	if (tools.length === 0) {
+		tools.push({ name: "taku_autopilot", icon: "sparkles", summary: "Antigravity Pro operator" });
+	}
+	return tools.slice(0, 3);
 }
 
 function buildCompactPrompt(req: AiPromptRequest, config: TakuConfig): string {
@@ -17,7 +175,7 @@ function buildCompactPrompt(req: AiPromptRequest, config: TakuConfig): string {
 	const instructions = [
 		"You are Taku's autonomous Fast Autopilot studio operator running via Antigravity Pro (zero-API-key local bridge).",
 		`Vault root: ${config.vaultPath}`,
-		"Capabilities: decide which Taku MCP tools to invoke (`vault_search`, `vault_read`, `vault_write`, `vault_delete`, `focus_manage`, `content_list`, `content_create`, `content_delete`, `content_publish_site`, `projects_scan`, `daily_brief`, `kiroku_status`, `decision_create`, `media_list`, `gh_repo_view`, `gh_repo_edit`, `gh_issue_manage`) and execute local vault, focus, draft, decision, and GitHub repo/issue changes immediately.",
+		"Capabilities: decide which Taku MCP tools to invoke (`vault_search`, `vault_read`, `vault_write`, `vault_delete`, `focus_manage`, `task_manage`, `content_list`, `content_create`, `content_delete`, `content_publish_site`, `projects_scan`, `daily_brief`, `kiroku_status`, `decision_create`, `media_list`, `gh_repo_view`, `gh_repo_edit`, `gh_issue_manage`) and execute local vault, focus, Kanban task, draft, decision, and GitHub repo/issue changes immediately.",
 		"Safety Gate: ONLY publishing to samirkc.dev (`content_publish_site`) requires human approval via `pending_approvals`. Never fabricate metrics.",
 		"Response style: concise, active voice, zero AI fluff; list exact actions taken and any follow-up.",
 		`Mode: ${mode}`,
@@ -31,7 +189,11 @@ function buildCompactPrompt(req: AiPromptRequest, config: TakuConfig): string {
 	return parts.join("\n\n");
 }
 
-export async function handleAiPrompt(c: Context, config: TakuConfig): Promise<Response> {
+export async function handleAiPrompt(
+	c: Context,
+	config: TakuConfig,
+	db: Database,
+): Promise<Response> {
 	let body: AiPromptRequest;
 	try {
 		body = (await c.req.json()) as AiPromptRequest;
@@ -43,32 +205,238 @@ export async function handleAiPrompt(c: Context, config: TakuConfig): Promise<Re
 		return c.json({ error: "prompt is required" }, 400);
 	}
 
-	if (!existsSync(config.agyBin)) {
-		return c.json(
-			{
-				error: `Antigravity CLI not found at ${config.agyBin}. Set TAKU_AGY_BIN or install agy.`,
-			},
-			503,
-		);
+	const tier = body.tier ?? "auto";
+	const mode = body.mode ?? "ask";
+
+	// Tier 1: Instant deterministic local execution (0 Pro quota, <5ms).
+	const instantMatch =
+		tier === "instant" || tier === "auto" ? matchInstantCommand(body.prompt, config, db) : null;
+
+	if (instantMatch) {
+		return streamSSE(c, async (stream) => {
+			await stream.writeSSE({
+				event: "start",
+				data: JSON.stringify({ engine: "instant", tier: "instant", mode }),
+			});
+			await stream.writeSSE({
+				event: "tool",
+				data: JSON.stringify({
+					name: instantMatch.tool,
+					icon: instantMatch.icon,
+					status: "running",
+					summary: instantMatch.summary,
+				}),
+			});
+			try {
+				const text = instantMatch.run();
+				await stream.writeSSE({
+					event: "tool",
+					data: JSON.stringify({
+						name: instantMatch.tool,
+						icon: instantMatch.icon,
+						status: "done",
+						summary: instantMatch.summary,
+					}),
+				});
+				await stream.writeSSE({
+					event: "chunk",
+					data: JSON.stringify({ text }),
+				});
+				await stream.writeSSE({
+					event: "done",
+					data: JSON.stringify({ ok: true, tier: "instant", exitCode: 0, text }),
+				});
+			} catch (e) {
+				const errMsg = (e as Error).message || "Instant command failed";
+				logEvent(config.vaultPath, {
+					level: "error",
+					source: "ai",
+					task: `instant:${instantMatch.tool}`,
+					msg: errMsg,
+					error: errMsg,
+				});
+				await stream.writeSSE({
+					event: "error",
+					data: JSON.stringify({ error: errMsg, exitCode: 1 }),
+				});
+			}
+		});
 	}
 
+	if (tier === "instant") {
+		return streamSSE(c, async (stream) => {
+			await stream.writeSSE({
+				event: "start",
+				data: JSON.stringify({ engine: "instant", tier: "instant", mode }),
+			});
+			const helpText =
+				"No instant command matched. Supported 0-quota commands: `add task <title>`, `add focus <text>`, `scan repos`, `show errors`, `list drafts`, `daily brief`. Switch tier to **Auto**, **Local Ollama**, or **Antigravity Pro** for open-ended reasoning.";
+			await stream.writeSSE({
+				event: "chunk",
+				data: JSON.stringify({ text: helpText }),
+			});
+			await stream.writeSSE({
+				event: "done",
+				data: JSON.stringify({ ok: true, tier: "instant", exitCode: 0, text: helpText }),
+			});
+		});
+	}
+
+	// Tier 2: Optional local Ollama (http://127.0.0.1:11434/api/generate, 0 Pro quota).
+	if (tier === "local") {
+		const ollamaUrl = process.env.TAKU_OLLAMA_URL || "http://127.0.0.1:11434/api/generate";
+		const ollamaModel = body.ollama_model || process.env.TAKU_OLLAMA_MODEL || "llama3.2";
+
+		return streamSSE(c, async (stream) => {
+			await stream.writeSSE({
+				event: "start",
+				data: JSON.stringify({ engine: "ollama", tier: "local", model: ollamaModel, mode }),
+			});
+			await stream.writeSSE({
+				event: "tool",
+				data: JSON.stringify({
+					name: "ollama_local",
+					icon: "cpu",
+					status: "running",
+					summary: `Local ${ollamaModel} (0 quota)`,
+				}),
+			});
+
+			const ac = new AbortController();
+			stream.onAbort(() => ac.abort());
+
+			try {
+				const res = await fetch(ollamaUrl, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						model: ollamaModel,
+						prompt: buildCompactPrompt(body, config),
+						stream: true,
+					}),
+					signal: ac.signal,
+				});
+
+				if (!res.ok || !res.body) {
+					const errText = `Ollama returned ${res.status}. Start Ollama (\`ollama serve\`) and pull \`${ollamaModel}\`, or switch to Antigravity Pro.`;
+					logEvent(config.vaultPath, {
+						level: "warn",
+						source: "ai",
+						task: "ollama_local",
+						msg: errText,
+					});
+					await stream.writeSSE({
+						event: "error",
+						data: JSON.stringify({ error: errText, exitCode: 1 }),
+					});
+					return;
+				}
+
+				const reader = res.body.getReader();
+				const decoder = new TextDecoder();
+				let buf = "";
+				let fullText = "";
+
+				while (true) {
+					const { done, value } = await reader.read();
+					if (done) break;
+					buf += decoder.decode(value, { stream: true });
+					const lines = buf.split("\n");
+					buf = lines.pop() ?? "";
+					for (const line of lines) {
+						if (!line.trim()) continue;
+						try {
+							const parsed = JSON.parse(line) as { response?: string };
+							if (parsed.response) {
+								fullText += parsed.response;
+								await stream.writeSSE({
+									event: "chunk",
+									data: JSON.stringify({ text: parsed.response }),
+								});
+							}
+						} catch {}
+					}
+				}
+
+				await stream.writeSSE({
+					event: "tool",
+					data: JSON.stringify({
+						name: "ollama_local",
+						icon: "cpu",
+						status: "done",
+						summary: `Local ${ollamaModel} complete`,
+					}),
+				});
+				await stream.writeSSE({
+					event: "done",
+					data: JSON.stringify({ ok: true, tier: "local", exitCode: 0, text: fullText }),
+				});
+			} catch (e) {
+				const errMsg = `Local Ollama unreachable at ${ollamaUrl}. Start Ollama (\`ollama serve\`) or switch tier to Antigravity Pro.`;
+				logEvent(config.vaultPath, {
+					level: "warn",
+					source: "ai",
+					task: "ollama_local",
+					msg: errMsg,
+					error: (e as Error).message,
+				});
+				await stream.writeSSE({
+					event: "error",
+					data: JSON.stringify({ error: errMsg, exitCode: 1 }),
+				});
+			}
+		});
+	}
+
+	// Tier 3: Antigravity Pro via `agy -p` (cached Pro login, default --effort low to conserve quota).
+	if (!existsSync(config.agyBin)) {
+		const errMsg = `Antigravity CLI not found at ${config.agyBin}. Set TAKU_AGY_BIN or install agy.`;
+		logEvent(config.vaultPath, {
+			level: "error",
+			source: "ai",
+			task: "agy_pro",
+			msg: errMsg,
+		});
+		return c.json({ error: errMsg }, 503);
+	}
+
+	const effort =
+		body.effort && ["none", "low", "medium", "high", "xhigh", "max"].includes(body.effort)
+			? body.effort
+			: "low";
 	const fullPrompt = buildCompactPrompt(body, config);
-	const args = ["-p", fullPrompt, "--output-format", "text", "--disable-slash-commands"];
+	const args = [
+		"-p",
+		fullPrompt,
+		"--output-format",
+		"text",
+		"--disable-slash-commands",
+		"--effort",
+		effort,
+	];
 	if (body.model && /^[A-Za-z0-9._:/-]+$/.test(body.model)) {
 		args.push("--model", body.model);
 	}
-	if (
-		body.effort &&
-		["none", "low", "medium", "high", "xhigh", "max"].includes(body.effort)
-	) {
-		args.push("--effort", body.effort);
-	}
+
+	const plannedTools = inferPlannedTools(body.prompt);
 
 	return streamSSE(c, async (stream) => {
 		await stream.writeSSE({
 			event: "start",
-			data: JSON.stringify({ engine: "agy", mode: body.mode ?? "ask" }),
+			data: JSON.stringify({ engine: "agy", tier: "pro", effort, mode }),
 		});
+
+		for (const tool of plannedTools) {
+			await stream.writeSSE({
+				event: "tool",
+				data: JSON.stringify({
+					name: tool.name,
+					icon: tool.icon,
+					status: "running",
+					summary: tool.summary,
+				}),
+			});
+		}
 
 		const proc = Bun.spawn([config.agyBin, ...args], {
 			cwd: config.vaultPath,
@@ -120,23 +488,45 @@ export async function handleAiPrompt(c: Context, config: TakuConfig): Promise<Re
 		await readStderr;
 		const exitCode = await proc.exited;
 
+		for (const tool of plannedTools) {
+			await stream.writeSSE({
+				event: "tool",
+				data: JSON.stringify({
+					name: tool.name,
+					icon: tool.icon,
+					status: "done",
+					summary: tool.summary,
+				}),
+			});
+		}
+
 		if (exitCode !== 0 && !fullText.trim()) {
+			const errMsg = stderrText.trim() || `agy exited with code ${exitCode}`;
+			logEvent(config.vaultPath, {
+				level: "error",
+				source: "ai",
+				task: "agy_pro",
+				msg: errMsg,
+				error: `exitCode=${exitCode}`,
+			});
 			await stream.writeSSE({
 				event: "error",
 				data: JSON.stringify({
 					exitCode,
-					error: stderrText.trim() || `agy exited with code ${exitCode}`,
+					error: errMsg,
 				}),
 			});
 			return;
 		}
 
-		emitEvent("vault.changed", { event: "ai_completed", mode: body.mode ?? "ask" });
+		emitEvent("vault.changed", { event: "ai_completed", mode, tier: "pro" });
 
 		await stream.writeSSE({
 			event: "done",
 			data: JSON.stringify({
 				ok: exitCode === 0,
+				tier: "pro",
+				effort,
 				exitCode,
 				text: fullText,
 			}),

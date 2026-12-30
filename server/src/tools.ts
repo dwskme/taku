@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { emitEvent } from "./events.ts";
+import { logEvent } from "./logger.ts";
 import type { ToolStatus } from "./types.ts";
 
 export interface ToolSpec {
@@ -71,6 +72,18 @@ export const TOOL_SPECS: ToolSpec[] = [
 		installArgs: ["brew", "install", "dagu-org/brew/dagu"],
 		installCmd: "brew install dagu-org/brew/dagu",
 	},
+	{
+		name: "hl",
+		category: "logs",
+		installArgs: ["brew", "install", "hl"],
+		installCmd: "brew install hl",
+	},
+	{
+		name: "lnav",
+		category: "logs",
+		installArgs: ["brew", "install", "lnav"],
+		installCmd: "brew install lnav",
+	},
 ];
 
 const TOOL_SPEC_MAP = new Map(TOOL_SPECS.map((spec) => [spec.name, spec]));
@@ -95,7 +108,11 @@ export function probeAllTools(): ToolStatus[] {
 	return TOOL_SPECS.map(probeTool);
 }
 
-export async function handleToolInstall(c: Context, name: string): Promise<Response> {
+export async function handleToolInstall(
+	c: Context,
+	name: string,
+	vaultPath?: string,
+): Promise<Response> {
 	const spec = getToolSpec(name);
 	if (!spec) {
 		return c.json(
@@ -173,6 +190,15 @@ export async function handleToolInstall(c: Context, name: string): Promise<Respo
 		emitEvent("tool.installed", { tool: spec.name, ok: exitCode === 0, installed: status.installed });
 
 		if (exitCode !== 0) {
+			if (vaultPath) {
+				logEvent(vaultPath, {
+					level: "error",
+					source: "tools",
+					task: `install:${spec.name}`,
+					msg: `${spec.installCmd} failed with exit code ${exitCode}`,
+					error: `exitCode=${exitCode}`,
+				});
+			}
 			await stream.writeSSE({
 				event: "error",
 				data: JSON.stringify({
