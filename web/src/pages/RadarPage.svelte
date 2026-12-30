@@ -261,15 +261,17 @@
     void fetchProjects().then((res) => {
       if (!active) return;
       if (res.ok && res.data.length > 0) {
-        repos = res.data.map((p) => ({
-          slug: p.slug,
-          name: p.title || p.slug,
-          summary: p.summary,
-          tech: p.tech ?? [],
-          latest_tag: p.latest_tag,
-          latest_commit: p.updated ? `updated ${p.updated}` : "",
-          repo_path: p.repo_path,
-        }));
+        repos = res.data
+          .filter((p) => p.slug !== "_template")
+          .map((p) => ({
+            slug: p.slug,
+            name: p.title || p.slug,
+            summary: p.summary,
+            tech: p.tech ?? [],
+            latest_tag: p.latest_tag,
+            latest_commit: p.updated ? `updated ${p.updated}` : "",
+            repo_path: p.repo_path,
+          }));
         statusLine = "Loaded indexed project cards from StudioVault.";
       } else if (!res.ok && res.offline) {
         statusLine = "Backend offline. Showing starter repositories.";
@@ -462,7 +464,7 @@
           Project Radar
         </h1>
         <span class="font-code text-xs text-muted tabular-nums">
-          <NumberFlow value={filteredRepos.length} /> repositories
+          {filteredRepos.length} {filteredRepos.length === 1 ? "repository" : "repositories"}
         </span>
       </div>
       <p class="text-sm text-muted">

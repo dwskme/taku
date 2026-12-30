@@ -40,6 +40,7 @@
   } from "../lib/api";
   import { cn } from "../lib/cn";
   import { obsidianUrl } from "../lib/obsidian";
+  import { app } from "../lib/state.svelte";
 
   const VISUAL_TOOLS: readonly VisualTool[] = ["d2", "typst", "freeze", "takumi"];
   const CORE_CLIS = ["takumi", "typst", "d2", "freeze", "qmd"];
@@ -64,7 +65,7 @@ engine -> vault: Read / Write + FTS5`;
       .replace(/'/g, "&#39;");
   }
 
-  let labMode = $state<"card" | "code" | "chart" | "canvas" | "sketch" | "diagram">("card");
+  let labMode = $state<"card" | "code" | "chart" | "canvas" | "sketch" | "diagram" | "decisions">("card");
   let savingVault = $state(false);
 
   // 5. Interactive Node Canvas state
@@ -247,8 +248,15 @@ engine -> vault: Read / Write + FTS5`;
   let tools = $state<ToolStatus[]>([]);
   let toolsOffline = $state(false);
   let tool = $state<VisualTool>("d2");
-  let project = $state("taku");
+  let project = $state(app.activeProject || "taku");
   let name = $state("architecture");
+
+  $effect(() => {
+    if (app.activeProject) {
+      project = app.activeProject;
+      decProject = app.activeProject;
+    }
+  });
   let source = $state(STARTER_D2);
   let rendering = $state(false);
   let renderResult = $state<VisualRenderResult | null>(null);
@@ -511,10 +519,21 @@ engine -> vault: Read / Write + FTS5`;
       </p>
     </div>
 
-    <Button variant="default" onclick={() => (decisionDrawerOpen = true)}>
-      <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
-      <span>Log Decision</span>
-    </Button>
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="flex items-center gap-1.5 rounded-[var(--radius-control)] border border-rule bg-surface px-2.5 py-1">
+        <span class="font-code text-[11px] text-muted">media/</span>
+        <input
+          type="text"
+          bind:value={project}
+          aria-label="Target project slug for visual saves"
+          class="h-6 w-24 bg-transparent font-code text-xs text-ink"
+        />
+      </div>
+      <Button variant="default" onclick={() => (decisionDrawerOpen = true)}>
+        <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+        <span>Log Decision</span>
+      </Button>
+    </div>
   </header>
 
   <Tabs.Root
@@ -526,7 +545,8 @@ engine -> vault: Read / Write + FTS5`;
         v === "chart" ||
         v === "canvas" ||
         v === "sketch" ||
-        v === "diagram"
+        v === "diagram" ||
+        v === "decisions"
       ) {
         labMode = v;
       }
@@ -577,18 +597,13 @@ engine -> vault: Read / Write + FTS5`;
           <Shapes class="h-3.5 w-3.5" strokeWidth={1.85} />
           <span>CLI Diagrams</span>
         </Tabs.Trigger>
+        <Tabs.Trigger
+          value="decisions"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted transition-[background-color,color] duration-110 hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+        >
+          <span>Decisions ({decisions.length})</span>
+        </Tabs.Trigger>
       </Tabs.List>
-
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-        {#each visibleTools as t (t.name)}
-          <div class="inline-flex items-center gap-1.5 text-xs" title={t.path || "not installed"}>
-            <span class="font-code text-ink-2">{t.name}</span>
-            <Badge variant={!toolsOffline && t.installed ? "ok" : "muted"}>
-              {toolsOffline ? "offline" : t.installed ? "ready" : "missing"}
-            </Badge>
-          </div>
-        {/each}
-      </div>
     </div>
 
     <Tabs.Content value="card">
@@ -976,6 +991,17 @@ engine -> vault: Read / Write + FTS5`;
     </Tabs.Content>
 
     <Tabs.Content value="diagram" class="space-y-4">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pb-1">
+        <span class="text-xs font-medium text-muted">Native CLIs:</span>
+        {#each visibleTools as t (t.name)}
+          <div class="inline-flex items-center gap-1.5 text-xs" title={t.path || "not installed"}>
+            <span class="font-code text-ink-2">{t.name}</span>
+            <Badge variant={!toolsOffline && t.installed ? "ok" : "muted"}>
+              {toolsOffline ? "offline" : t.installed ? "ready" : "missing"}
+            </Badge>
+          </div>
+        {/each}
+      </div>
       <PaneGroup
         direction="horizontal"
         autoSaveId="taku-visual-panes"
@@ -1076,85 +1102,91 @@ engine -> vault: Read / Write + FTS5`;
           </div>
         </Pane>
       </PaneGroup>
+    </Tabs.Content>
 
-      {#if imageAssets.length > 0}
-        <div class="flex gap-3 overflow-x-auto pb-1">
-          {#each imageAssets as asset (asset.path)}
-            <button
-              type="button"
-              onclick={() => {
-                previewSrc = mediaFileUrl(asset.project, asset.filename);
-                previewLabel = `${asset.project}/${asset.filename}`;
-              }}
-              class={cn(
-                "flex h-20 w-36 shrink-0 cursor-pointer flex-col justify-between rounded-[var(--radius-panel)] border bg-surface p-2 text-left transition-[border-color,background-color] duration-110 hover:bg-raised",
-                previewLabel === `${asset.project}/${asset.filename}`
-                  ? "border-accent shadow-[var(--shadow-control)]"
-                  : "border-rule",
-              )}
-            >
-              <img
-                src={mediaFileUrl(asset.project, asset.filename)}
-                alt={asset.filename}
-                class="h-11 w-full object-contain"
-              />
-              <span class="truncate font-code text-[10px] text-muted">
-                {asset.filename}
-              </span>
-            </button>
+    <Tabs.Content value="decisions" class="space-y-4 border-t border-rule pt-5">
+      {#if decisions.length > 0}
+        <ul class="divide-y divide-rule border-t border-b border-rule">
+          {#each decisions as d (d.slug)}
+            <li class="flex flex-col gap-2 px-1.5 py-4 transition-colors duration-100 hover:bg-surface/65 sm:flex-row sm:items-baseline sm:justify-between">
+              <div class="min-w-0 space-y-1">
+                <div class="flex flex-wrap items-baseline gap-2.5">
+                  <h3 class="font-editorial text-lg font-medium text-ink">{d.title || d.slug}</h3>
+                  {#if d.chosen}
+                    <Badge variant="accent" class="max-w-[200px] truncate">{d.chosen}</Badge>
+                  {/if}
+                </div>
+                {#if d.body}
+                  <p class="max-w-[68ch] text-sm leading-relaxed text-ink-2">{d.body}</p>
+                {/if}
+              </div>
+              <div class="flex shrink-0 items-center gap-3 font-code text-[11px] text-muted">
+                <span>{d.project}</span>
+                {#if d.date}
+                  <span class="tabular-nums">{d.date}</span>
+                {/if}
+                <a
+                  href={obsidianUrl(d.path || `decisions/${d.slug}.md`)}
+                  class="inline-flex items-center gap-1 text-accent-ink hover:underline"
+                >
+                  <ExternalLink class="h-3 w-3 shrink-0" strokeWidth={1.85} />
+                  <span>Obsidian</span>
+                </a>
+              </div>
+            </li>
           {/each}
+        </ul>
+      {:else}
+        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-b border-rule py-4">
+          <p class="text-sm text-muted">
+            {toolsOffline
+              ? "Start taku-backend to load design decisions."
+              : "No design decisions logged yet."}
+          </p>
+          <Button variant="ghost" size="sm" onclick={() => (decisionDrawerOpen = true)}>
+            <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Log Decision</span>
+          </Button>
         </div>
       {/if}
     </Tabs.Content>
   </Tabs.Root>
 
-  <section class="space-y-4 pt-2">
-    <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Design Decisions</h2>
-    {#if decisions.length > 0}
-      <ul class="divide-y divide-rule border-t border-b border-rule">
-        {#each decisions as d (d.slug)}
-          <li class="flex flex-col gap-2 px-1.5 py-4 transition-colors duration-100 hover:bg-surface/65 sm:flex-row sm:items-baseline sm:justify-between">
-            <div class="min-w-0 space-y-1">
-              <div class="flex flex-wrap items-baseline gap-2.5">
-                <h3 class="font-editorial text-lg font-medium text-ink">{d.title || d.slug}</h3>
-                {#if d.chosen}
-                  <Badge variant="accent">{d.chosen}</Badge>
-                {/if}
-              </div>
-              {#if d.body}
-                <p class="max-w-[68ch] text-sm leading-relaxed text-ink-2">{d.body}</p>
-              {/if}
-            </div>
-            <div class="flex shrink-0 items-center gap-3 font-code text-[11px] text-muted">
-              <span>{d.project}</span>
-              {#if d.date}
-                <span class="tabular-nums">{d.date}</span>
-              {/if}
-              <a
-                href={obsidianUrl(d.path || `decisions/${d.slug}.md`)}
-                class="inline-flex items-center gap-1 text-accent-ink hover:underline"
-              >
-                <ExternalLink class="h-3 w-3 shrink-0" strokeWidth={1.85} />
-                <span>Obsidian</span>
-              </a>
-            </div>
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-b border-rule py-4">
-        <p class="text-sm text-muted">
-          {toolsOffline
-            ? "Start taku-backend to load design decisions."
-            : "No design decisions logged yet."}
-        </p>
-        <Button variant="ghost" size="sm" onclick={() => (decisionDrawerOpen = true)}>
-          <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
-          <span>Log Decision</span>
-        </Button>
+  {#if imageAssets.length > 0 && labMode !== "decisions"}
+    <section class="space-y-3 pt-2">
+      <div class="flex items-baseline justify-between">
+        <h2 class="text-sm font-medium text-ink">Saved Vault Media Gallery</h2>
+        <span class="font-code text-[11px] text-muted tabular-nums">{imageAssets.length} visuals</span>
       </div>
-    {/if}
-  </section>
+      <div class="flex gap-3 overflow-x-auto pb-1">
+        {#each imageAssets as asset (asset.path)}
+          <button
+            type="button"
+            onclick={() => {
+              previewSrc = mediaFileUrl(asset.project, asset.filename);
+              previewLabel = `${asset.project}/${asset.filename}`;
+              labMode = "diagram";
+            }}
+            class={cn(
+              "flex h-24 w-40 shrink-0 cursor-pointer flex-col justify-between rounded-[var(--radius-panel)] border bg-surface p-2 text-left transition-[border-color,background-color] duration-110 hover:bg-raised",
+              previewLabel === `${asset.project}/${asset.filename}`
+                ? "border-accent shadow-[var(--shadow-control)]"
+                : "border-rule",
+            )}
+          >
+            <img
+              src={mediaFileUrl(asset.project, asset.filename)}
+              alt={asset.filename}
+              class="h-14 w-full object-contain"
+            />
+            <span class="truncate font-code text-[10px] text-muted">
+              {asset.project}/{asset.filename}
+            </span>
+          </button>
+        {/each}
+      </div>
+    </section>
+  {/if}
 </div>
 
 <Dialog.Root bind:open={decisionDrawerOpen}>

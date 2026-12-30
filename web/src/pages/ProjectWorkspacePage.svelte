@@ -65,6 +65,23 @@
   let offline = $state(false);
   let activeTab = $state("overview");
 
+  function cleanReadme(raw: string): string {
+    if (!raw) return "";
+    return raw
+      .replace(/<img\s+[^>]*src=["'](?!https?:\/\/)[^"']*["'][^>]*\/?>/gi, "")
+      .replace(/<p[^>]*align=["']center["'][^>]*>\s*<\/p>/gi, "")
+      .replace(/^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/gim, "> **$1:**")
+      .trim();
+  }
+
+  function cleanSummary(raw: string): string {
+    return raw
+      .replace(/<[^>]+>/g, " ")
+      .replace(/^>\s*/, "")
+      .replace(/\*\*|__|`/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
   let newLinkLabel = $state("");
   let newLinkUrl = $state("");
   let newTaskTitle = $state("");
@@ -234,7 +251,7 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex items-center justify-between gap-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
     <button
       type="button"
       onclick={() => app.navigate("/radar")}
@@ -245,7 +262,7 @@
     </button>
 
     {#if workspace}
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-1.5">
         <Button
           variant="ghost"
           size="sm"
@@ -301,7 +318,7 @@
         {/each}
       </div>
       {#if workspace.project.summary}
-        <p class="max-w-[72ch] text-sm text-ink-2">{workspace.project.summary}</p>
+        <p class="max-w-[72ch] text-sm text-ink-2">{cleanSummary(workspace.project.summary)}</p>
       {/if}
     </header>
 
@@ -355,7 +372,7 @@
         <div class="rounded-[var(--radius-panel)] border border-rule bg-surface p-6 shadow-[var(--shadow-panel)]">
           {#if workspace.readme_markdown}
             <div class="taku-markdown space-y-3 text-sm leading-relaxed text-ink-2">
-              <SvelteMarkdown source={workspace.readme_markdown} />
+              <SvelteMarkdown source={cleanReadme(workspace.readme_markdown)} />
             </div>
           {:else}
             <p class="text-sm text-muted">
@@ -434,7 +451,7 @@
           </Button>
         </form>
 
-        <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
           {#each COLUMNS as col (col.id)}
             <div class="flex min-h-[280px] flex-col rounded-[var(--radius-panel)] border border-rule bg-surface shadow-[var(--shadow-panel)]">
               <div class="flex items-center justify-between border-b border-rule px-4 py-2.5 text-xs">

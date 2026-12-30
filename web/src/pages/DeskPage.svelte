@@ -29,10 +29,12 @@
     type AiToolEvent,
     type DailyBrief,
     type FocusItem,
+    type GenerateKitMood,
     type KirokuResponse,
     deleteFocusItem,
     fetchDaily,
     fetchKiroku,
+    generateKit,
     streamAiPrompt,
     toggleOrAddFocus,
     updateFocusItem,
@@ -49,11 +51,53 @@
   const TIMER_PRESETS = [25, 15, 5] as const;
 
   const AUTOPILOT_STARTERS = [
-    "add task Ship Blood 6-theme studio",
-    "show errors",
+    "Add a task for today",
+    "Show recent errors",
     "Organize today's focus",
     "Draft a post from latest commits",
   ] as const;
+
+  const TIER_HINTS: Record<AiTier, string> = {
+    auto: "Auto: runs local instant commands at 0 Pro quota, falls back to Pro",
+    instant: "Instant: <5ms deterministic local actions (0 Pro quota)",
+    local: "Local: streams from local Ollama (0 Pro quota)",
+    pro: "Pro: Antigravity CLI with full MCP tool access",
+  };
+
+  const MOODS: ReadonlyArray<{ id: GenerateKitMood; label: string }> = [
+    { id: "ship-log", label: "Ship Log" },
+    { id: "story", label: "Story" },
+    { id: "technical", label: "Deep Tech" },
+    { id: "calm", label: "Calm" },
+  ];
+
+  let generatingMood = $state<GenerateKitMood | null>(null);
+
+  async function quickMoodKit(mood: GenerateKitMood) {
+    const thought = autopilotPrompt.trim() || `Update on ${app.activeProject || "Taku"}`;
+    generatingMood = mood;
+    const res = await generateKit({
+      thought,
+      project: app.activeProject || undefined,
+      mood,
+      platform: "linkedin",
+      create_tasks: true,
+    });
+    generatingMood = null;
+    if (res.ok) {
+      app.activeDraftId = undefined;
+      const safeTitle = (res.data.title || "Untitled draft").replace(/"/g, '\\"');
+      app.studioDraft =
+        res.data.markdown ||
+        `---\ntitle: "${safeTitle}"\nplatform: "${res.data.platform || "linkedin"}"\nstatus: "draft"\nproject: "${res.data.project || app.activeProject || ""}"\n---\n\n${res.data.body}`;
+      toast.success(`Generated ${mood} draft + ${res.data.created_tasks?.length ?? 0} tasks`);
+      app.navigate("/studio");
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Generate failed (${res.status})`);
+    }
+  }
 
   let autopilotPrompt = $state("");
   let autopilotTier = $state<AiTier>("auto");
@@ -354,26 +398,18 @@
       </p>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2">
-      <Button variant="default" loading={seeding} onclick={() => void handleSeedDemo()}>
-        {#if seeding}
-          <Loader2 class="h-3.5 w-3.5 animate-spin" />
-        {:else}
-          <Sparkles class="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
-        {/if}
-        <span>{seeding ? "Loading..." : "Load Demo"}</span>
-      </Button>
-      <Button
-        variant={app.pendingCount > 0 ? "accent" : "default"}
-        onclick={() => (app.approvalsOpen = true)}
-      >
-        <ShieldCheck class="h-3.5 w-3.5" strokeWidth={1.75} />
-        <span>Approvals</span>
-        <span class="font-code text-xs tabular-nums">
-          <NumberFlow value={app.pendingCount} />
-        </span>
-      </Button>
-    </div>
+    {#if focusItems.length === 0}
+      <div class="flex flex-wrap items-center gap-2">
+        <Button variant="default" loading={seeding} onclick={() => void handleSeedDemo()}>
+          {#if seeding}
+            <Loader2 class="h-3.5 w-3.5 animate-spin" />
+          {:else}
+            <Sparkles class="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+          {/if}
+          <span>{seeding ? "Loading..." : "Load Demo"}</span>
+        </Button>
+      </div>
+    {/if}
   </section>
 
   <section class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
@@ -429,6 +465,7 @@
           <button
             type="button"
             onclick={() => (autopilotTier = t)}
+            title={TIER_HINTS[t]}
             class={autopilotTier === t
               ? "cursor-pointer rounded-[4px] bg-surface px-2 py-0.5 font-medium text-ink shadow-[var(--shadow-control)]"
               : "cursor-pointer rounded-[4px] px-2 py-0.5 text-muted hover:text-ink"}
@@ -437,6 +474,20 @@
           </button>
         {/each}
       </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5 border-t border-rule pt-2.5 text-xs">
+      <span class="font-code text-[11px] text-muted">Mood to draft + tasks:</span>
+      {#each MOODS as m (m.id)}
+        <button
+          type="button"
+          disabled={generatingMood !== null}
+          onclick={() => void quickMoodKit(m.id)}
+          class="cursor-pointer rounded-[4px] border border-rule bg-canvas px-2 py-0.5 text-[11px] text-ink-2 transition-colors duration-100 hover:border-accent hover:text-accent-ink disabled:opacity-50"
+        >
+          {generatingMood === m.id ? "..." : m.label}
+        </button>
+      {/each}
     </div>
 
     {#if autopilotTools.length > 0}

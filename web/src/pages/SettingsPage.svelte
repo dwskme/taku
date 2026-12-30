@@ -295,7 +295,7 @@
 </script>
 
 <div class="space-y-10">
-  <header class="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-6">
+  <header class="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-6">
     <div class="space-y-1.5">
       <h1 class="font-editorial text-[28px] font-medium leading-[1.16] tracking-[-0.02em] text-ink">
         Settings & Plugins
@@ -306,13 +306,29 @@
       </p>
     </div>
 
-    <Button variant="ghost" size="sm" onclick={() => void loadAll()}>
+    <Button variant="default" size="sm" onclick={() => void loadAll()}>
       <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
       <span>Reload</span>
     </Button>
   </header>
 
-  <section class="space-y-4">
+  <nav class="flex flex-wrap items-center gap-1.5" aria-label="Settings sections">
+    {#each [
+      { href: "#settings-theme", label: "Theme" },
+      { href: "#settings-workspace", label: "Workspace" },
+      { href: "#settings-toolbelt", label: "Toolbelt" },
+      { href: "#settings-plugins", label: "Plugins & MCP" },
+    ] as link (link.href)}
+      <a
+        href={link.href}
+        class="rounded-[4px] border border-rule bg-surface px-2.5 py-1 text-xs font-medium text-muted transition-colors duration-110 hover:border-rule-strong hover:text-ink"
+      >
+        {link.label}
+      </a>
+    {/each}
+  </nav>
+
+  <section id="settings-theme" class="space-y-4">
     <div class="flex items-center gap-2">
       <Palette class="h-4 w-4 text-accent" strokeWidth={1.85} />
       <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Studio Theme</h2>
@@ -349,7 +365,7 @@
     </div>
   </section>
 
-  <section class="space-y-5 border-t border-rule pt-8">
+  <section id="settings-workspace" class="space-y-5 border-t border-rule pt-8">
     <div class="flex items-baseline justify-between gap-2">
       <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Workspace configuration</h2>
       {#if offline}
@@ -441,7 +457,7 @@
     </form>
   </section>
 
-  <section class="space-y-4 border-t border-rule pt-8">
+  <section id="settings-toolbelt" class="space-y-4 border-t border-rule pt-8">
     <div class="flex items-baseline justify-between gap-2">
       <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Native toolbelt</h2>
       <span class="font-code text-[11px] text-muted">1-click local CLI install</span>
@@ -489,7 +505,7 @@
     {/if}
   </section>
 
-  <section class="space-y-6 border-t border-rule pt-8">
+  <section id="settings-plugins" class="space-y-6 border-t border-rule pt-8">
     <div class="flex flex-wrap items-baseline justify-between gap-3">
       <div class="space-y-1">
         <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Plugins & MCP Hub</h2>

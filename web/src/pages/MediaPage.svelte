@@ -28,6 +28,7 @@
   } from "../lib/api";
   import { cn } from "../lib/cn";
   import { obsidianUrl } from "../lib/obsidian";
+  import { app } from "../lib/state.svelte";
 
   interface StoryBeat {
     id: string;
@@ -56,8 +57,13 @@
     return "accent";
   }
 
-  let project = $state("taku");
+  let project = $state(app.activeProject || "taku");
   let title = $state("Taku Studio Walkthrough");
+  let mediaMode = $state<"gif" | "video">("video");
+
+  $effect(() => {
+    if (app.activeProject) project = app.activeProject;
+  });
   let beats = $state<StoryBeat[]>([
     {
       id: "beat-1",
@@ -255,6 +261,12 @@
       title: title.trim() || "Product Demo",
       hook,
       demo_steps: demoSteps.length > 0 ? demoSteps : [hook],
+      mode: mediaMode,
+      beats: beats.map((b) => ({
+        time: b.time.trim(),
+        label: b.label.trim(),
+        copy: b.copy.trim(),
+      })),
     });
     generating = false;
 
@@ -309,7 +321,27 @@
         <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Storyboard timeline</h2>
         <span class="font-code text-xs text-muted tabular-nums">{beats.length} beats</span>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5 text-xs">
+          <button
+            type="button"
+            onclick={() => (mediaMode = "gif")}
+            class={mediaMode === "gif"
+              ? "cursor-pointer rounded-[4px] bg-surface px-2.5 py-1 font-medium text-ink shadow-[var(--shadow-control)]"
+              : "cursor-pointer rounded-[4px] px-2.5 py-1 text-muted hover:text-ink"}
+          >
+            Silent GIF Loop
+          </button>
+          <button
+            type="button"
+            onclick={() => (mediaMode = "video")}
+            class={mediaMode === "video"
+              ? "cursor-pointer rounded-[4px] bg-surface px-2.5 py-1 font-medium text-ink shadow-[var(--shadow-control)]"
+              : "cursor-pointer rounded-[4px] px-2.5 py-1 text-muted hover:text-ink"}
+          >
+            Narrated Video (Voice + Captions)
+          </button>
+        </div>
         {#if storyPaths?.storyboard_path}
           <a
             href={obsidianUrl(storyPaths.storyboard_path)}
@@ -404,11 +436,11 @@
             />
           </div>
           <textarea
-            rows={2}
+            rows={5}
             bind:value={beat.copy}
             onfocus={() => (activeBeat = idx)}
             aria-label={`Beat ${idx + 1} script`}
-            class="w-full rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 py-1.5 text-xs leading-relaxed text-ink-2 placeholder:text-muted/75"
+            class="w-full rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 py-2 text-xs leading-relaxed text-ink-2 placeholder:text-muted/75"
           ></textarea>
         </div>
       {/each}

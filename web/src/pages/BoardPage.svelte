@@ -36,14 +36,24 @@
   const STATUS_ORDER: readonly TaskStatus[] = ["backlog", "todo", "in_progress", "done"];
 
   let tasks = $state<TaskRecord[]>([]);
-  let projectFilter = $state<string>("all");
+  let projectFilter = $state<string>(app.activeProject || "all");
   let offline = $state(false);
   let adding = $state(false);
 
   let newTitle = $state("");
-  let newProject = $state("taku");
+  let newProject = $state(app.activeProject || "taku");
   let newPriority = $state<TaskPriority>("medium");
   let newStatus = $state<TaskStatus>("todo");
+  let newDue = $state("");
+
+  $effect(() => {
+    if (app.activeProject) {
+      projectFilter = app.activeProject;
+      newProject = app.activeProject;
+    } else {
+      projectFilter = "all";
+    }
+  });
 
   // Drag & Drop state
   let draggingId = $state<string | null>(null);
@@ -105,15 +115,17 @@
     adding = true;
     const res = await createTask({
       title,
-      project: newProject.trim() || "general",
+      project: newProject.trim() || app.activeProject || "general",
       priority: newPriority,
       status: newStatus,
+      due: newDue.trim() || undefined,
     });
     adding = false;
 
     if (res.ok) {
       tasks = [...tasks, res.data];
       newTitle = "";
+      newDue = "";
       toast.success("Added task");
       return;
     }
@@ -207,29 +219,42 @@
     </form>
   </header>
 
-  <div class="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-panel)] border border-rule bg-surface px-4 py-3 shadow-[var(--shadow-panel)]">
-    <div class="space-y-0.5">
-      <div class="text-xs font-medium text-ink">Board distribution pulse</div>
-      <div class="font-code text-[11px] text-muted tabular-nums">
-        {tasksFor("done").length} done / {visibleTasks.length} total
+  {#if visibleTasks.length > 0}
+    <div class="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-panel)] border border-rule bg-surface px-4 py-3 shadow-[var(--shadow-panel)]">
+      <div class="space-y-0.5">
+        <div class="text-xs font-medium text-ink">Board distribution pulse</div>
+        <div class="font-code text-[11px] text-muted tabular-nums">
+          {tasksFor("done").length} done / {visibleTasks.length} total
+        </div>
       </div>
+      <svg viewBox="0 0 580 68" class="h-14 w-full max-w-[440px]" role="img" aria-label="Task distribution pulse">
+        {#each pulseBars as bar (bar.id)}
+          <rect
+            x={bar.x}
+            y={50 - bar.h}
+            width="96"
+            height={bar.h}
+            rx="4"
+            fill={bar.id === "done" ? "var(--ok)" : bar.id === "in_progress" ? "var(--accent)" : "var(--rule-strong)"}
+          />
+          <text x={bar.x + 48} y="64" text-anchor="middle" fill="var(--muted)" font-size="10">
+            {bar.label} ({bar.count})
+          </text>
+        {/each}
+      </svg>
     </div>
-    <svg viewBox="0 0 580 68" class="h-14 w-full max-w-[440px]" role="img" aria-label="Task distribution pulse">
-      {#each pulseBars as bar (bar.id)}
-        <rect
-          x={bar.x}
-          y={50 - bar.h}
-          width="96"
-          height={bar.h}
-          rx="4"
-          fill={bar.id === "done" ? "var(--ok)" : bar.id === "in_progress" ? "var(--accent)" : "var(--rule-strong)"}
-        />
-        <text x={bar.x + 48} y="64" text-anchor="middle" fill="var(--muted)" font-size="10">
-          {bar.label} ({bar.count})
-        </text>
-      {/each}
-    </svg>
-  </div>
+  {:else}
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-rule bg-surface px-4 py-3">
+      <p class="text-xs text-muted">
+        No tasks yet{projectFilter !== "all" ? ` for ${projectFilter}` : ""}. Add your first task below or sync open GitHub issues.
+      </p>
+      {#if projectFilter !== "all"}
+        <Button variant="ghost" size="sm" onclick={() => (projectFilter = "all")}>
+          <span>Show all projects</span>
+        </Button>
+      {/if}
+    </div>
+  {/if}
 
   <div class="flex flex-wrap items-center justify-between gap-4">
     <div class="flex flex-wrap items-center gap-1.5">
@@ -260,9 +285,18 @@
       <Input
         surface="surface"
         bind:value={newProject}
-        placeholder="project"
-        aria-label="Task project"
+        placeholder="Project slug"
+        aria-label="Project slug"
+        title="Project slug"
         class="h-8.5 w-28 font-code text-xs"
+      />
+      <Input
+        type="date"
+        surface="surface"
+        bind:value={newDue}
+        aria-label="Due date"
+        title="Optional due date"
+        class="h-8.5 w-32 font-code text-xs"
       />
       <select
         bind:value={newPriority}
@@ -361,13 +395,18 @@
                 </div>
 
                 <div class="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onclick={() => app.navigate(`/projects/${task.project}`)}
-                    class="cursor-pointer font-code text-[11px] text-accent-ink hover:underline"
-                  >
-                    {task.project || "general"}
-                  </button>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onclick={() => app.navigate(`/projects/${task.project}`)}
+                      class="cursor-pointer font-code text-[11px] text-accent-ink hover:underline"
+                    >
+                      {task.project || "general"}
+                    </button>
+                    {#if task.due}
+                      <span class="font-code text-[10px] text-muted tabular-nums">{task.due}</span>
+                    {/if}
+                  </div>
 
                   <div class="flex items-center gap-0.5">
                     <button

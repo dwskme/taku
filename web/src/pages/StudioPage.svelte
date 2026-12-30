@@ -33,6 +33,7 @@
     type ContentLintResult,
     type ContentPlatform,
     type ContentRecord,
+    type GenerateKitMood,
     type SnippetRecord,
     type TemplateRecord,
     contentRecordToMarkdown,
@@ -42,6 +43,7 @@
     fetchSnippets,
     fetchTemplates,
     formatCopyBundle,
+    generateKit,
     lintContent,
     queuePublishSite,
     saveContent,
@@ -62,10 +64,24 @@
     { label: "Divider", insert: "\n---\n" },
   ] as const;
 
+  const MOOD_PRESETS: ReadonlyArray<{ id: GenerateKitMood; label: string }> = [
+    { id: "ship-log", label: "Ship Log" },
+    { id: "story", label: "Story" },
+    { id: "contrarian", label: "Sharp Contrarian" },
+    { id: "technical", label: "Deep Tech" },
+    { id: "calm", label: "Calm Minimal" },
+    { id: "show-hn", label: "Show HN" },
+  ];
+
   let studioView = $state<"editor" | "calendar">("editor");
+  let mobilePane = $state<"drafts" | "write" | "preview">("write");
   let sidebarTab = $state<"drafts" | "templates">("drafts");
   let editorMode = $state<"raw" | "rich">("raw");
   let slashOpen = $state(false);
+
+  let moodThought = $state("");
+  let moodCreateTasks = $state(true);
+  let generatingMood = $state<GenerateKitMood | null>(null);
 
   let platform = $state<string>("linkedin");
   let filter = $state<string>("all");
@@ -129,6 +145,53 @@
   $effect(() => {
     void loadDrafts(filter);
   });
+
+  $effect(() => {
+    const fmPlatform = parsed.frontmatter.platform;
+    if (typeof fmPlatform === "string" && fmPlatform.trim()) {
+      platform = fmPlatform.trim();
+    }
+  });
+
+  $effect(() => {
+    if (!slashOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") slashOpen = false;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  async function handleGenerateMood(mood: GenerateKitMood) {
+    const thought = moodThought.trim() || draftTitle || "Share a concrete engineering update";
+    generatingMood = mood;
+    const res = await generateKit({
+      thought,
+      project: draftProject || app.activeProject || undefined,
+      mood,
+      platform: platform || "linkedin",
+      create_tasks: moodCreateTasks,
+    });
+    generatingMood = null;
+    if (res.ok) {
+      app.activeDraftId = undefined;
+      const safeTitle = (res.data.title || "Untitled draft").replace(/"/g, '\\"');
+      app.studioDraft =
+        res.data.markdown ||
+        `---\ntitle: "${safeTitle}"\nplatform: "${res.data.platform || platform || "linkedin"}"\nstatus: "draft"\nproject: "${res.data.project || draftProject || app.activeProject || ""}"\n---\n\n${res.data.body}`;
+      platform = res.data.platform || platform;
+      moodThought = "";
+      const taskCount = res.data.created_tasks?.length ?? 0;
+      toast.success(
+        taskCount > 0
+          ? `Generated ${mood} draft + ${taskCount} board tasks`
+          : `Generated ${mood} draft`,
+      );
+      return;
+    }
+    if (res.offline) toast.info("Backend offline");
+    else toast.error(`Generate failed (${res.status})`);
+  }
 
   $effect(() => {
     void loadAux();
@@ -220,7 +283,7 @@
   async function handleLint() {
     if (linting) return;
     linting = true;
-    const res = await lintContent(cleanBody, draftTitle);
+    const res = await lintContent(cleanBody, draftTitle, platform);
     linting = false;
     if (res.ok) {
       lintResult = res.data;
@@ -384,7 +447,7 @@
       </a>
       <Button variant="ghost" size="sm" onclick={() => app.openAsk(app.studioDraft)}>
         <Sparkles class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
-        <span>Ask</span>
+        <span>Ask about draft</span>
       </Button>
       <Button variant="ghost" size="sm" loading={linting} onclick={() => void handleLint()}>
         <FileCheck2 class="h-3.5 w-3.5" strokeWidth={1.85} />
@@ -467,14 +530,114 @@
       </div>
     </div>
   {:else}
-    <div class="min-h-0 flex-1 pt-4">
+    <div class="mt-3 flex flex-wrap items-center gap-2 rounded-[var(--radius-panel)] border border-rule bg-surface px-3.5 py-2">
+      <Input
+        surface="sunken"
+        bind:value={moodThought}
+        placeholder="Drop a raw thought, then pick a mood to draft with Humanizer..."
+        aria-label="Thought for mood generator"
+        class="h-7.5 min-w-[200px] flex-1 text-xs"
+      />
+      <div class="flex flex-wrap items-center gap-1">
+        {#each MOOD_PRESETS as m (m.id)}
+          <button
+            type="button"
+            disabled={generatingMood !== null}
+            onclick={() => void handleGenerateMood(m.id)}
+            class="cursor-pointer rounded-[4px] border border-rule bg-canvas px-2 py-1 text-[11px] font-medium text-ink-2 transition-colors duration-100 hover:border-accent hover:text-accent-ink disabled:opacity-50"
+          >
+            {generatingMood === m.id ? "..." : m.label}
+          </button>
+        {/each}
+      </div>
+      <label class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-muted">
+        <input type="checkbox" bind:checked={moodCreateTasks} class="h-3.5 w-3.5 accent-accent" />
+        <span>+ tasks</span>
+      </label>
+    </div>
+
+    <div class="mt-3 flex items-center gap-1 lg:hidden">
+      {#each [
+        { id: "drafts", label: "Drafts" },
+        { id: "write", label: "Write" },
+        { id: "preview", label: "Preview" },
+      ] as const as mp (mp.id)}
+        <button
+          type="button"
+          onclick={() => (mobilePane = mp.id)}
+          class={cn(
+            "flex-1 cursor-pointer rounded-[var(--radius-control)] border py-1.5 text-xs font-medium",
+            mobilePane === mp.id
+              ? "border-accent bg-accent-soft text-accent-ink"
+              : "border-rule bg-surface text-muted",
+          )}
+        >
+          {mp.label}
+        </button>
+      {/each}
+    </div>
+
+    <div class="min-h-0 flex-1 pt-3 lg:hidden">
+      {#if mobilePane === "drafts"}
+        <div class="h-full overflow-y-auto rounded-[var(--radius-panel)] border border-rule bg-surface p-3">
+          <div class="mb-2 flex items-center justify-between">
+            <span class="text-xs font-medium text-ink">Vault drafts</span>
+            <Button variant="ghost" size="sm" onclick={() => app.startNewDraft()}>
+              <Plus class="h-3 w-3" />
+              <span>New</span>
+            </Button>
+          </div>
+          <ul class="divide-y divide-rule">
+            {#each drafts as item (item.id)}
+              <li>
+                <button
+                  type="button"
+                  onclick={() => {
+                    selectDraft(item);
+                    mobilePane = "write";
+                  }}
+                  class="w-full cursor-pointer py-2.5 text-left text-xs text-ink"
+                >
+                  <div class="truncate font-medium">{item.title || item.slug}</div>
+                  <div class="font-code text-[10px] text-muted">{item.platform} {item.status}</div>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {:else if mobilePane === "write"}
+        <div class="flex h-full flex-col rounded-[var(--radius-panel)] border border-rule bg-surface">
+          <div class="border-b border-rule px-3 py-2">
+            <input
+              type="text"
+              value={draftTitle}
+              onchange={(e) => updateFrontmatterField("title", e.currentTarget.value)}
+              placeholder="Draft title"
+              aria-label="Draft title"
+              class="h-8 w-full rounded-[var(--radius-control)] bg-sunken px-2.5 text-sm font-medium text-ink"
+            />
+          </div>
+          <div class="min-h-0 flex-1">
+            <MarkdownEditor value={app.studioDraft} onchange={(next) => (app.studioDraft = next)} />
+          </div>
+        </div>
+      {:else}
+        <div class="h-full overflow-y-auto rounded-[var(--radius-panel)] border border-rule bg-surface p-5">
+          <div class="mb-2 font-code text-[11px] text-muted">{platform} preview ({localWordCount}w)</div>
+          <h2 class="mb-2 font-editorial text-xl font-medium text-ink">{draftTitle}</h2>
+          <p class="whitespace-pre-wrap text-sm leading-relaxed text-ink-2">{cleanBody}</p>
+        </div>
+      {/if}
+    </div>
+
+    <div class="hidden min-h-0 flex-1 pt-3 lg:block">
       <PaneGroup
         direction="horizontal"
         autoSaveId="taku-studio-panes"
         class="h-full border-t border-b border-rule"
       >
-        <Pane defaultSize={19} minSize={15} maxSize={28} class="flex min-w-0 flex-col bg-surface">
-          <div class="flex items-center justify-between border-b border-rule px-3 py-2">
+        <Pane defaultSize={20} minSize={16} maxSize={28} class="flex min-w-0 flex-col bg-surface">
+          <div class="flex flex-wrap items-center justify-between gap-1 border-b border-rule px-3 py-2">
             <div class="inline-flex gap-1">
               <button
                 type="button"
@@ -616,51 +779,55 @@
 
         <PaneResizer class="taku-resizer" />
 
-        <Pane defaultSize={43} minSize={30} class="flex min-w-0 flex-col bg-surface">
-          <div class="flex flex-wrap items-center gap-2 border-b border-rule px-4 py-2">
+        <Pane defaultSize={42} minSize={30} class="flex min-w-0 flex-col bg-surface">
+          <div class="space-y-2 border-b border-rule px-4 py-2.5">
             <input
               type="text"
               value={draftTitle}
               onchange={(e) => updateFrontmatterField("title", e.currentTarget.value)}
               placeholder="Draft title"
               aria-label="Draft title"
-              class="h-7 min-w-0 flex-1 rounded-[var(--radius-control)] border border-transparent bg-transparent px-2 text-sm font-medium text-ink placeholder:text-muted/75 hover:bg-sunken/70 focus-visible:bg-canvas"
+              class="h-8 w-full rounded-[var(--radius-control)] border border-transparent bg-transparent px-2 text-base font-medium text-ink placeholder:text-muted/75 hover:bg-sunken/70 focus-visible:bg-canvas"
             />
-            <input
-              type="text"
-              value={draftStatus}
-              onchange={(e) => updateFrontmatterField("status", e.currentTarget.value)}
-              placeholder="status"
-              aria-label="Draft status"
-              class="h-7 w-20 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink-2"
-            />
-            <input
-              type="text"
-              value={draftProject}
-              onchange={(e) => updateFrontmatterField("project", e.currentTarget.value)}
-              placeholder="project"
-              aria-label="Draft project"
-              class="h-7 w-24 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink-2"
-            />
-            <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5 text-[11px]">
-              <button
-                type="button"
-                onclick={() => (editorMode = "raw")}
-                class={editorMode === "raw"
-                  ? "cursor-pointer rounded-[4px] bg-surface px-2 py-0.5 font-medium text-ink shadow-[var(--shadow-control)]"
-                  : "cursor-pointer rounded-[4px] px-2 py-0.5 text-muted hover:text-ink"}
-              >
-                Raw
-              </button>
-              <button
-                type="button"
-                onclick={() => (editorMode = "rich")}
-                class={editorMode === "rich"
-                  ? "cursor-pointer rounded-[4px] bg-surface px-2 py-0.5 font-medium text-ink shadow-[var(--shadow-control)]"
-                  : "cursor-pointer rounded-[4px] px-2 py-0.5 text-muted hover:text-ink"}
-              >
-                Block
-              </button>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={draftStatus}
+                  onchange={(e) => updateFrontmatterField("status", e.currentTarget.value)}
+                  placeholder="status"
+                  aria-label="Draft status"
+                  class="h-7 w-20 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink-2"
+                />
+                <input
+                  type="text"
+                  value={draftProject}
+                  onchange={(e) => updateFrontmatterField("project", e.currentTarget.value)}
+                  placeholder="project"
+                  aria-label="Draft project"
+                  class="h-7 w-28 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink-2"
+                />
+              </div>
+              <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onclick={() => (editorMode = "raw")}
+                  class={editorMode === "raw"
+                    ? "cursor-pointer rounded-[4px] bg-surface px-2 py-0.5 font-medium text-ink shadow-[var(--shadow-control)]"
+                    : "cursor-pointer rounded-[4px] px-2 py-0.5 text-muted hover:text-ink"}
+                >
+                  Raw
+                </button>
+                <button
+                  type="button"
+                  onclick={() => (editorMode = "rich")}
+                  class={editorMode === "rich"
+                    ? "cursor-pointer rounded-[4px] bg-surface px-2 py-0.5 font-medium text-ink shadow-[var(--shadow-control)]"
+                    : "cursor-pointer rounded-[4px] px-2 py-0.5 text-muted hover:text-ink"}
+                >
+                  Block
+                </button>
+              </div>
             </div>
           </div>
 
