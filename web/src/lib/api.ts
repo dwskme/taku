@@ -91,6 +91,68 @@ export interface LogsResponse {
   warn_count: number;
 }
 
+export interface TemplateRecord {
+  slug: string;
+  name: string;
+  platform: string;
+  description?: string;
+  body: string;
+  builtin?: boolean;
+  path?: string;
+}
+
+export interface ContentLintResult {
+  words: number;
+  reading_minutes: number;
+  warnings: string[];
+  ai_cliches: string[];
+  vale_used: boolean;
+}
+
+export interface RssFeed {
+  id?: string;
+  url: string;
+  title?: string;
+  added?: string;
+}
+
+export interface RssItem {
+  title: string;
+  link: string;
+  published?: string;
+  feed_title?: string;
+  feed_url?: string;
+  summary?: string;
+}
+
+export interface SnippetRecord {
+  slug: string;
+  title: string;
+  kind?: string;
+  tags?: string[];
+  body: string;
+  path?: string;
+}
+
+export interface GraphNode {
+  id: string;
+  title: string;
+  kind: string;
+  path: string;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  kind: string;
+}
+
+export interface VaultGraphResponse {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  backlinks: Record<string, string[]>;
+}
+
 export interface RadarRepo {
   slug: string;
   name?: string;
@@ -144,7 +206,7 @@ export interface ContentDraftInput {
   id?: string;
   slug: string;
   title: string;
-  platform: ContentPlatform;
+  platform: string;
   status: string;
   project?: string;
   body: string;
@@ -1147,6 +1209,136 @@ export function deletePlugin(id: string, fetcher?: Fetcher): Promise<ApiResult<{
     { method: "DELETE" },
     fetcher,
   );
+}
+
+export function fetchTemplates(fetcher?: Fetcher): Promise<ApiResult<TemplateRecord[]>> {
+  return requestJson<TemplateRecord[]>("/templates", { method: "GET" }, fetcher);
+}
+
+export function saveTemplate(
+  input: { slug?: string; name: string; platform: string; description?: string; body: string },
+  fetcher?: Fetcher,
+): Promise<ApiResult<TemplateRecord>> {
+  return requestJson<TemplateRecord>(
+    "/templates",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function deleteTemplate(
+  slug: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>(
+    `/templates/${encodeURIComponent(slug)}`,
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function lintContent(
+  body: string,
+  title?: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<ContentLintResult>> {
+  return requestJson<ContentLintResult>(
+    "/content/lint",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ body, title }),
+    },
+    fetcher,
+  );
+}
+
+export function clipUrl(
+  url: string,
+  tags?: string[],
+  fetcher?: Fetcher,
+): Promise<ApiResult<LibraryNote>> {
+  return requestJson<LibraryNote>(
+    "/library/clip",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, tags }),
+    },
+    fetcher,
+  );
+}
+
+export function fetchRssFeeds(fetcher?: Fetcher): Promise<ApiResult<RssFeed[]>> {
+  return requestJson<RssFeed[]>("/rss", { method: "GET" }, fetcher);
+}
+
+export function addRssFeed(
+  url: string,
+  title?: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<RssFeed>> {
+  return requestJson<RssFeed>(
+    "/rss",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, title }),
+    },
+    fetcher,
+  );
+}
+
+export function deleteRssFeed(id: string, fetcher?: Fetcher): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>(
+    `/rss/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function fetchRssItems(
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ items: RssItem[] } | RssItem[]>> {
+  return requestJson<{ items: RssItem[] } | RssItem[]>("/rss/items", { method: "GET" }, fetcher);
+}
+
+export function fetchSnippets(fetcher?: Fetcher): Promise<ApiResult<SnippetRecord[]>> {
+  return requestJson<SnippetRecord[]>("/snippets", { method: "GET" }, fetcher);
+}
+
+export function saveSnippet(
+  input: { slug?: string; title: string; kind?: string; tags?: string[]; body: string },
+  fetcher?: Fetcher,
+): Promise<ApiResult<SnippetRecord>> {
+  return requestJson<SnippetRecord>(
+    "/snippets",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
+export function deleteSnippet(
+  slug: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson<{ ok: boolean }>(
+    `/snippets/${encodeURIComponent(slug)}`,
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function fetchVaultGraph(fetcher?: Fetcher): Promise<ApiResult<VaultGraphResponse>> {
+  return requestJson<VaultGraphResponse>("/graph", { method: "GET" }, fetcher);
 }
 
 export function mediaFileUrl(project: string, filename: string): string {

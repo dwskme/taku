@@ -2,30 +2,50 @@
   import NumberFlow from "@number-flow/svelte";
   import { Tabs } from "bits-ui";
   import {
+    Calendar,
     Check,
+    Code2,
     Copy,
     ExternalLink,
+    FileCheck2,
+    FileText,
+    Heading1,
+    Heading2,
+    ListChecks,
     Loader2,
+    Minus,
     Plus,
+    Quote,
     RefreshCw,
     Save,
     Send,
+    Slash,
     Sparkles,
     Trash2,
   } from "lucide-svelte";
   import { Pane, PaneGroup, PaneResizer } from "paneforge";
   import { toast } from "svelte-sonner";
   import MarkdownEditor from "../components/MarkdownEditor.svelte";
+  import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
+  import Input from "../components/ui/Input.svelte";
   import {
+    type ContentLintResult,
     type ContentPlatform,
     type ContentRecord,
+    type SnippetRecord,
+    type TemplateRecord,
     contentRecordToMarkdown,
     deleteContent,
+    deleteTemplate,
     fetchContent,
+    fetchSnippets,
+    fetchTemplates,
     formatCopyBundle,
+    lintContent,
     queuePublishSite,
     saveContent,
+    saveTemplate,
     slugifyTitle,
   } from "../lib/api";
   import { cn } from "../lib/cn";
@@ -33,15 +53,39 @@
   import { lintLinkedIn, parseFrontmatter, splitXThread } from "../lib/preview";
   import { app } from "../lib/state.svelte";
 
-  let platform = $state<ContentPlatform>("linkedin");
-  let filter = $state<"all" | ContentPlatform>("all");
+  const SLASH_BLOCKS = [
+    { label: "Heading 1", insert: "\n# Heading\n" },
+    { label: "Heading 2", insert: "\n## Section\n" },
+    { label: "Callout", insert: "\n> **Note:** Key insight here.\n" },
+    { label: "Code block", insert: "\n```ts\n// code\n```\n" },
+    { label: "Checklist", insert: "\n- [ ] First step\n- [ ] Second step\n" },
+    { label: "Divider", insert: "\n---\n" },
+  ] as const;
+
+  let studioView = $state<"editor" | "calendar">("editor");
+  let sidebarTab = $state<"drafts" | "templates">("drafts");
+  let editorMode = $state<"raw" | "rich">("raw");
+  let slashOpen = $state(false);
+
+  let platform = $state<string>("linkedin");
+  let filter = $state<string>("all");
   let drafts = $state<ContentRecord[]>([]);
+  let templates = $state<TemplateRecord[]>([]);
+  let snippets = $state<SnippetRecord[]>([]);
   let vaultNote = $state("");
+
   let copied = $state(false);
   let saving = $state(false);
   let deleting = $state(false);
   let queueing = $state(false);
   let liExpanded = $state(false);
+
+  let linting = $state(false);
+  let lintResult = $state<ContentLintResult | null>(null);
+
+  let newTplName = $state("");
+  let newTplPlatform = $state("newsletter");
+  let savingTpl = $state(false);
 
   const parsed = $derived(parseFrontmatter(app.studioDraft));
   const cleanBody = $derived(parsed.body.trim());
@@ -51,12 +95,17 @@
   const draftStatus = $derived(String(parsed.frontmatter.status ?? "draft"));
   const draftProject = $derived(String(parsed.frontmatter.project ?? ""));
 
+  const localWordCount = $derived(
+    cleanBody ? cleanBody.split(/\s+/).filter(Boolean).length : 0,
+  );
+  const localReadMins = $derived(Math.max(1, Math.ceil(localWordCount / 220)));
+
   function normalizePlatform(value: unknown): ContentPlatform {
     if (value === "x" || value === "reddit" || value === "blog") return value;
     return "linkedin";
   }
 
-  async function loadDrafts(nextFilter: "all" | ContentPlatform) {
+  async function loadDrafts(nextFilter: string) {
     const res = await fetchContent(nextFilter === "all" ? undefined : nextFilter);
     if (res.ok) {
       drafts = res.data;
@@ -71,22 +120,62 @@
     vaultNote = `Error (${res.status})`;
   }
 
+  async function loadAux() {
+    const [tplRes, snipRes] = await Promise.all([fetchTemplates(), fetchSnippets()]);
+    if (tplRes.ok) templates = tplRes.data;
+    if (snipRes.ok) snippets = snipRes.data;
+  }
+
   $effect(() => {
     void loadDrafts(filter);
+  });
+
+  $effect(() => {
+    void loadAux();
   });
 
   const activeObsidianPath = $derived.by(() => {
     const match = drafts.find((d) => d.id === app.activeDraftId);
     if (match?.path) return match.path;
     const slug = slugifyTitle(String(parsed.frontmatter.slug ?? draftTitle));
-    return `content/${normalizePlatform(parsed.frontmatter.platform ?? platform)}/${slug}.md`;
+    return `content/${String(parsed.frontmatter.platform ?? platform)}/${slug}.md`;
+  });
+
+  const calendarDays = $derived.by(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const monthLabel = now.toLocaleString("en-US", { month: "long", year: "numeric" });
+    const cells: Array<{ day: number | null; iso: string; items: ContentRecord[] }> = [];
+    for (let i = 0; i < firstDay; i++) cells.push({ day: null, iso: "", items: [] });
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const items = drafts.filter((item) => (item.updated ?? "").startsWith(iso));
+      cells.push({ day: d, iso, items });
+    }
+    return { monthLabel, cells };
   });
 
   function selectDraft(item: ContentRecord) {
     app.activeDraftId = item.id;
     app.studioDraft = contentRecordToMarkdown(item);
-    platform = normalizePlatform(item.platform);
+    platform = item.platform || "linkedin";
     liExpanded = false;
+    studioView = "editor";
+  }
+
+  function applyTemplate(tpl: TemplateRecord) {
+    app.activeDraftId = undefined;
+    app.studioDraft = `---\ntitle: "${tpl.name}"\nplatform: "${tpl.platform}"\nstatus: "draft"\nproject: ""\n---\n\n${tpl.body.trim()}\n`;
+    platform = tpl.platform || "linkedin";
+    toast.success(`Loaded ${tpl.name} template`);
+  }
+
+  function insertIntoDraft(snippet: string) {
+    app.studioDraft = `${app.studioDraft.trimEnd()}\n${snippet}`;
+    slashOpen = false;
   }
 
   function updateFrontmatterField(key: "title" | "status" | "project", value: string) {
@@ -100,7 +189,7 @@
   async function handleSave(): Promise<ContentRecord | null> {
     saving = true;
     const title = draftTitle.trim() || "Untitled draft";
-    const fmPlatform = normalizePlatform(parsed.frontmatter.platform ?? platform);
+    const fmPlatform = String(parsed.frontmatter.platform ?? platform).trim() || "linkedin";
     const slug = slugifyTitle(String(parsed.frontmatter.slug ?? title));
 
     const res = await saveContent({
@@ -128,8 +217,53 @@
     return null;
   }
 
+  async function handleLint() {
+    if (linting) return;
+    linting = true;
+    const res = await lintContent(cleanBody, draftTitle);
+    linting = false;
+    if (res.ok) {
+      lintResult = res.data;
+      if (res.data.warnings.length === 0 && res.data.ai_cliches.length === 0) {
+        toast.success("Prose lint clean");
+      } else {
+        toast.info(`Found ${res.data.warnings.length + res.data.ai_cliches.length} lint notes`);
+      }
+      return;
+    }
+    if (res.offline) toast.info("Backend offline");
+    else toast.error(`Lint failed (${res.status})`);
+  }
+
+  async function handleSaveTemplate(e: SubmitEvent) {
+    e.preventDefault();
+    if (!newTplName.trim() || savingTpl) return;
+    savingTpl = true;
+    const res = await saveTemplate({
+      name: newTplName.trim(),
+      platform: newTplPlatform.trim() || "blog",
+      body: cleanBody || "# Section\n\nWrite here...",
+    });
+    savingTpl = false;
+    if (res.ok) {
+      newTplName = "";
+      toast.success(`Saved template ${res.data.name}`);
+      await loadAux();
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
+
+  async function handleDeleteTemplate(slug: string) {
+    const res = await deleteTemplate(slug);
+    if (res.ok) {
+      templates = templates.filter((t) => t.slug !== slug);
+      toast.success("Deleted template");
+    }
+  }
+
   async function handleCopyBundle() {
-    const text = formatCopyBundle(platform, draftTitle, parsed.body, xThread);
+    const text = formatCopyBundle(normalizePlatform(platform), draftTitle, parsed.body, xThread);
     try {
       await navigator.clipboard.writeText(text);
       copied = true;
@@ -205,28 +339,59 @@
 
 <div class="flex h-[calc(100vh-5.5rem)] min-h-[560px] flex-col">
   <header class="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-4">
-    <div class="flex min-w-0 flex-wrap items-baseline gap-3">
-      <h1 class="font-editorial text-[22px] font-normal leading-tight tracking-[-0.015em] text-ink">
+    <div class="flex min-w-0 flex-wrap items-center gap-3">
+      <h1 class="font-editorial text-[24px] font-medium leading-tight tracking-[-0.02em] text-ink">
         Content Studio
       </h1>
-      <span class="truncate font-code text-xs text-muted">{activeObsidianPath}</span>
+      <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+        <button
+          type="button"
+          onclick={() => (studioView = "editor")}
+          class={cn(
+            "inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors duration-110",
+            studioView === "editor"
+              ? "bg-surface text-ink shadow-[var(--shadow-control)]"
+              : "text-muted hover:text-ink",
+          )}
+        >
+          <FileText class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Editor</span>
+        </button>
+        <button
+          type="button"
+          onclick={() => (studioView = "calendar")}
+          class={cn(
+            "inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors duration-110",
+            studioView === "calendar"
+              ? "bg-surface text-ink shadow-[var(--shadow-control)]"
+              : "text-muted hover:text-ink",
+          )}
+        >
+          <Calendar class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Calendar</span>
+        </button>
+      </div>
+      <span class="hidden truncate font-code text-xs text-muted xl:inline">{activeObsidianPath}</span>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-1.5">
       <a
         href={obsidianUrl(activeObsidianPath)}
-        class="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-xs font-medium text-muted transition-[background-color,color] duration-120 hover:bg-raised hover:text-ink"
+        class="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-xs font-medium text-muted transition-[background-color,color] duration-110 hover:bg-raised hover:text-ink"
       >
-        <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+        <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
         <span>Obsidian</span>
       </a>
       <Button variant="ghost" size="sm" onclick={() => app.openAsk(app.studioDraft)}>
-        <Sparkles class="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+        <Sparkles class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
         <span>Ask</span>
       </Button>
+      <Button variant="ghost" size="sm" loading={linting} onclick={() => void handleLint()}>
+        <FileCheck2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+        <span>Lint</span>
+      </Button>
       <Button variant="ghost" size="sm" onclick={() => void handleReload()}>
-        <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.75} />
-        <span>Reload</span>
+        <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
       </Button>
       {#if app.activeDraftId}
         <Button
@@ -235,19 +400,14 @@
           loading={deleting}
           onclick={() => void handleDeleteDraft()}
         >
-          {#if deleting}
-            <Loader2 class="h-3.5 w-3.5 animate-spin" />
-          {:else}
-            <Trash2 class="h-3.5 w-3.5" strokeWidth={1.75} />
-          {/if}
-          <span>Delete</span>
+          <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
         </Button>
       {/if}
       <Button variant="default" size="sm" loading={saving} onclick={() => void handleSave()}>
         {#if saving}
           <Loader2 class="h-3.5 w-3.5 animate-spin" />
         {:else}
-          <Save class="h-3.5 w-3.5" strokeWidth={1.75} />
+          <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
         {/if}
         <span>{saving ? "Saving..." : "Save"}</span>
       </Button>
@@ -256,8 +416,8 @@
           <Check class="h-3.5 w-3.5 text-ok" strokeWidth={2} />
           <span>Copied</span>
         {:else}
-          <Copy class="h-3.5 w-3.5" strokeWidth={1.75} />
-          <span>Copy Bundle</span>
+          <Copy class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Copy</span>
         {/if}
       </Button>
       <Button
@@ -269,271 +429,508 @@
         {#if queueing}
           <Loader2 class="h-3.5 w-3.5 animate-spin" />
         {:else}
-          <Send class="h-3.5 w-3.5" strokeWidth={1.75} />
+          <Send class="h-3.5 w-3.5" strokeWidth={1.85} />
         {/if}
         <span>{queueing ? "Queueing..." : "Queue Publish"}</span>
       </Button>
     </div>
   </header>
 
-  <div class="min-h-0 flex-1 pt-4">
-    <PaneGroup
-      direction="horizontal"
-      autoSaveId="taku-studio-panes"
-      class="h-full border-t border-b border-rule"
-    >
-      <Pane defaultSize={18} minSize={14} maxSize={26} class="flex min-w-0 flex-col bg-surface">
-        <div class="flex items-center justify-between border-b border-rule px-3.5 py-2.5">
-          <span class="text-xs font-medium text-ink">Vault drafts</span>
-          <button
-            type="button"
-            onclick={() => {
-              app.startNewDraft();
-              toast.info("Started new draft");
-            }}
-            class="inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius-control)] px-1.5 py-0.5 text-xs font-medium text-accent-ink transition-colors duration-120 hover:bg-accent-soft"
-          >
-            <Plus class="h-3 w-3" strokeWidth={2} />
-            <span>New</span>
-          </button>
-        </div>
-
-        <div class="flex flex-wrap gap-1 border-b border-rule px-3 py-2">
-          {#each ["all", "linkedin", "x", "reddit", "blog"] as const as tab (tab)}
-            <button
-              type="button"
-              onclick={() => (filter = tab)}
-              class={cn(
-                "cursor-pointer rounded-[4px] px-2 py-0.5 text-xs transition-[background-color,color] duration-120",
-                filter === tab
-                  ? "bg-raised font-medium text-ink"
-                  : "text-muted hover:bg-raised/60 hover:text-ink",
-              )}
-            >
-              {tab}
-            </button>
-          {/each}
-        </div>
-
-        <div class="flex-1 overflow-y-auto">
-          {#if drafts.length > 0}
-            <ul class="divide-y divide-rule">
-              {#each drafts as item (item.id)}
-                <li>
+  {#if studioView === "calendar"}
+    <div class="flex-1 overflow-y-auto pt-5">
+      <div class="mb-4 flex items-baseline justify-between">
+        <h2 class="font-editorial text-xl font-medium text-ink">{calendarDays.monthLabel}</h2>
+        <span class="font-code text-xs text-muted tabular-nums">{drafts.length} drafts indexed</span>
+      </div>
+      <div class="grid grid-cols-7 gap-2">
+        {#each ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as dow (dow)}
+          <div class="px-2 py-1 font-code text-[11px] text-muted">{dow}</div>
+        {/each}
+        {#each calendarDays.cells as cell, idx (idx)}
+          <div class="min-h-[96px] rounded-[var(--radius-panel)] border border-rule bg-surface p-2">
+            {#if cell.day !== null}
+              <div class="mb-1.5 font-code text-[11px] text-muted tabular-nums">{cell.day}</div>
+              <div class="flex flex-col gap-1">
+                {#each cell.items as item (item.id)}
                   <button
                     type="button"
                     onclick={() => selectDraft(item)}
-                    class={cn(
-                      "relative w-full cursor-pointer px-3.5 py-2.5 text-left transition-colors duration-100",
-                      app.activeDraftId === item.id
-                        ? "bg-raised text-ink"
-                        : "text-muted hover:bg-raised/50 hover:text-ink",
-                    )}
+                    class="w-full cursor-pointer truncate rounded-[4px] bg-accent-soft px-1.5 py-0.5 text-left text-[11px] font-medium text-accent-ink hover:opacity-90"
                   >
-                    {#if app.activeDraftId === item.id}
-                      <span
-                        class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
-                        aria-hidden="true"
-                      ></span>
-                    {/if}
-                    <div class="truncate text-xs font-medium">{item.title || item.slug}</div>
-                    <div class="mt-1 flex items-center gap-2 font-code text-[10px] text-muted">
-                      <span>{item.platform}</span>
-                      <span>{item.status}</span>
-                    </div>
+                    {item.title || item.slug}
                   </button>
-                </li>
-              {/each}
-            </ul>
-          {:else}
-            <p class="px-3.5 py-4 text-xs text-muted">
-              {vaultNote || "No drafts."}
-            </p>
-          {/if}
-        </div>
-      </Pane>
-
-      <PaneResizer class="taku-resizer" />
-
-      <Pane defaultSize={44} minSize={30} class="flex min-w-0 flex-col bg-surface">
-        <div class="flex flex-wrap items-center gap-2 border-b border-rule px-4 py-2.5">
-          <input
-            type="text"
-            value={draftTitle}
-            onchange={(e) => updateFrontmatterField("title", e.currentTarget.value)}
-            placeholder="Draft title"
-            aria-label="Draft title"
-            class="h-7 min-w-0 flex-1 rounded-[var(--radius-control)] border border-transparent bg-transparent px-2 text-sm font-medium text-ink placeholder:text-muted/75 transition-colors duration-120 hover:bg-sunken/70 focus-visible:bg-canvas"
-          />
-          <input
-            type="text"
-            value={draftStatus}
-            onchange={(e) => updateFrontmatterField("status", e.currentTarget.value)}
-            placeholder="status"
-            aria-label="Draft status"
-            class="h-7 w-20 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink-2 placeholder:text-muted/75"
-          />
-          <input
-            type="text"
-            value={draftProject}
-            onchange={(e) => updateFrontmatterField("project", e.currentTarget.value)}
-            placeholder="project"
-            aria-label="Draft project"
-            class="h-7 w-24 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink-2 placeholder:text-muted/75"
-          />
-        </div>
-
-        <div class="min-h-0 flex-1">
-          <MarkdownEditor value={app.studioDraft} onchange={(next) => (app.studioDraft = next)} />
-        </div>
-      </Pane>
-
-      <PaneResizer class="taku-resizer" />
-
-      <Pane defaultSize={38} minSize={28} class="flex min-w-0 flex-col bg-sunken">
-        <Tabs.Root
-          value={platform}
-          onValueChange={(v) => {
-            platform = normalizePlatform(v);
-          }}
-          class="flex h-full flex-col"
-        >
-          <div class="flex items-center justify-between gap-2 border-b border-rule bg-canvas/80 px-4 py-2">
-            <Tabs.List class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
-              {#each ["linkedin", "x", "reddit", "blog"] as const as tab (tab)}
-                <Tabs.Trigger
-                  value={tab}
-                  class="cursor-pointer rounded-[4px] px-2.5 py-1 text-xs font-medium text-muted transition-[background-color,color] duration-120 hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
-                >
-                  {tab === "linkedin" ? "LinkedIn" : tab === "x" ? "X" : tab === "reddit" ? "Reddit" : "Blog"}
-                </Tabs.Trigger>
-              {/each}
-            </Tabs.List>
-
-            <span class="font-code text-xs text-muted tabular-nums">
-              <NumberFlow value={liLint.chars} /> chars
-            </span>
-          </div>
-
-          <div class="flex-1 overflow-y-auto p-6">
-            <Tabs.Content value="linkedin" class="mx-auto max-w-[480px] space-y-3">
-              <div class="space-y-4 rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
-                <div class="flex items-start gap-3">
-                  <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft font-editorial text-sm font-medium text-accent-ink">
-                    SK
-                  </div>
-                  <div class="min-w-0 leading-tight">
-                    <div class="text-sm font-medium text-ink">Samir K C</div>
-                    <div class="mt-0.5 truncate text-xs text-muted">
-                      Software and AI Systems Engineer
-                    </div>
-                    <div class="mt-0.5 font-code text-[10px] text-muted">Just now</div>
-                  </div>
-                </div>
-
-                <div class="whitespace-pre-wrap text-sm leading-relaxed text-ink">
-                  {#if liLint.overFold && !liExpanded}
-                    <span>{cleanBody.slice(0, liLint.foldIndex)}</span>
-                    <button
-                      type="button"
-                      onclick={() => (liExpanded = true)}
-                      class="ml-1 cursor-pointer font-code text-xs text-accent-ink hover:underline"
-                    >
-                      ...see more
-                    </button>
-                  {:else}
-                    <span>{cleanBody}</span>
-                    {#if liLint.overFold}
-                      <button
-                        type="button"
-                        onclick={() => (liExpanded = false)}
-                        class="ml-2 cursor-pointer font-code text-xs text-muted hover:text-ink"
-                      >
-                        show less
-                      </button>
-                    {/if}
-                  {/if}
-                </div>
-
-                <div class="flex items-center justify-between border-t border-rule pt-3 text-xs text-muted">
-                  <span>Like</span>
-                  <span>Comment</span>
-                  <span>Repost</span>
-                  <span>Send</span>
-                </div>
-              </div>
-
-              {#if liLint.warnings.length > 0}
-                <ul class="space-y-1 rounded-[var(--radius-control)] bg-warn-soft px-3.5 py-2.5 font-code text-[11px] text-warn">
-                  {#each liLint.warnings as w (w)}
-                    <li>{w}</li>
-                  {/each}
-                </ul>
-              {/if}
-            </Tabs.Content>
-
-            <Tabs.Content value="x" class="mx-auto max-w-[480px]">
-              <div class="rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
-                {#each xThread as tweet, idx (idx)}
-                  <div class="flex gap-3">
-                    <div class="flex flex-col items-center">
-                      <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft font-editorial text-xs font-medium text-accent-ink">
-                        SK
-                      </div>
-                      {#if idx < xThread.length - 1}
-                        <div class="my-1.5 w-px flex-1 bg-rule"></div>
-                      {/if}
-                    </div>
-                    <div class="min-w-0 flex-1 pb-4">
-                      <div class="flex items-baseline gap-2 text-xs">
-                        <span class="font-medium text-ink">Samir K C</span>
-                        <span class="font-code text-muted">@dwskme</span>
-                        <span class="ml-auto font-code text-[10px] text-muted tabular-nums">
-                          {idx + 1}/{xThread.length}
-                        </span>
-                      </div>
-                      <p class="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-ink">
-                        {tweet}
-                      </p>
-                      <div class="mt-2 font-code text-[10px] text-muted tabular-nums">
-                        <NumberFlow value={tweet.length} /> / 280
-                      </div>
-                    </div>
-                  </div>
                 {/each}
               </div>
-            </Tabs.Content>
-
-            <Tabs.Content value="reddit" class="mx-auto max-w-[520px]">
-              <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
-                <div class="flex items-center gap-3 font-code text-[11px] text-muted">
-                  <span>r/SideProject</span>
-                  <span>u/dwskme</span>
-                </div>
-                <h2 class="font-editorial text-xl font-normal text-ink">{draftTitle}</h2>
-                <p class="whitespace-pre-wrap text-sm leading-relaxed text-ink-2">
-                  {cleanBody}
-                </p>
-                <div class="flex items-center gap-4 border-t border-rule pt-3 text-xs text-muted">
-                  <span>Vote</span>
-                  <span>Comments</span>
-                  <span>Share</span>
-                </div>
-              </div>
-            </Tabs.Content>
-
-            <Tabs.Content value="blog" class="mx-auto max-w-[540px]">
-              <article class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-6 shadow-[var(--shadow-panel)]">
-                <div class="font-code text-[11px] text-muted">samirkc.dev</div>
-                <h2 class="font-editorial text-2xl font-normal text-ink">{draftTitle}</h2>
-                <p class="whitespace-pre-wrap text-sm leading-relaxed text-ink-2">
-                  {cleanBody}
-                </p>
-              </article>
-            </Tabs.Content>
+            {/if}
           </div>
-        </Tabs.Root>
-      </Pane>
-    </PaneGroup>
-  </div>
+        {/each}
+      </div>
+    </div>
+  {:else}
+    <div class="min-h-0 flex-1 pt-4">
+      <PaneGroup
+        direction="horizontal"
+        autoSaveId="taku-studio-panes"
+        class="h-full border-t border-b border-rule"
+      >
+        <Pane defaultSize={19} minSize={15} maxSize={28} class="flex min-w-0 flex-col bg-surface">
+          <div class="flex items-center justify-between border-b border-rule px-3 py-2">
+            <div class="inline-flex gap-1">
+              <button
+                type="button"
+                onclick={() => (sidebarTab = "drafts")}
+                class={cn(
+                  "cursor-pointer rounded-[4px] px-2 py-0.5 text-xs font-medium",
+                  sidebarTab === "drafts" ? "bg-raised text-ink" : "text-muted hover:text-ink",
+                )}
+              >
+                Drafts
+              </button>
+              <button
+                type="button"
+                onclick={() => (sidebarTab = "templates")}
+                class={cn(
+                  "cursor-pointer rounded-[4px] px-2 py-0.5 text-xs font-medium",
+                  sidebarTab === "templates" ? "bg-raised text-ink" : "text-muted hover:text-ink",
+                )}
+              >
+                Templates
+              </button>
+            </div>
+            <button
+              type="button"
+              onclick={() => {
+                app.startNewDraft();
+                toast.info("Started new draft");
+              }}
+              class="inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius-control)] px-1.5 py-0.5 text-xs font-medium text-accent-ink hover:bg-accent-soft"
+            >
+              <Plus class="h-3 w-3" strokeWidth={2} />
+              <span>New</span>
+            </button>
+          </div>
+
+          {#if sidebarTab === "drafts"}
+            <div class="flex flex-wrap gap-1 border-b border-rule px-3 py-2">
+              {#each ["all", "linkedin", "x", "reddit", "blog"] as const as tab (tab)}
+                <button
+                  type="button"
+                  onclick={() => (filter = tab)}
+                  class={cn(
+                    "cursor-pointer rounded-[4px] px-2 py-0.5 text-xs transition-[background-color,color] duration-110",
+                    filter === tab
+                      ? "bg-raised font-medium text-ink"
+                      : "text-muted hover:bg-raised/60 hover:text-ink",
+                  )}
+                >
+                  {tab}
+                </button>
+              {/each}
+            </div>
+
+            <div class="flex-1 overflow-y-auto">
+              {#if drafts.length > 0}
+                <ul class="divide-y divide-rule">
+                  {#each drafts as item (item.id)}
+                    <li>
+                      <button
+                        type="button"
+                        onclick={() => selectDraft(item)}
+                        class={cn(
+                          "relative w-full cursor-pointer px-3.5 py-2.5 text-left transition-colors duration-100",
+                          app.activeDraftId === item.id
+                            ? "bg-raised text-ink"
+                            : "text-muted hover:bg-raised/50 hover:text-ink",
+                        )}
+                      >
+                        {#if app.activeDraftId === item.id}
+                          <span
+                            class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
+                            aria-hidden="true"
+                          ></span>
+                        {/if}
+                        <div class="truncate text-xs font-medium">{item.title || item.slug}</div>
+                        <div class="mt-1 flex items-center gap-2 font-code text-[10px] text-muted">
+                          <span>{item.platform}</span>
+                          <span>{item.status}</span>
+                        </div>
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              {:else}
+                <p class="px-3.5 py-4 text-xs text-muted">
+                  {vaultNote || "No drafts."}
+                </p>
+              {/if}
+            </div>
+          {:else}
+            <div class="flex-1 space-y-3 overflow-y-auto p-3">
+              <form onsubmit={(e) => void handleSaveTemplate(e)} class="space-y-2 border-b border-rule pb-3">
+                <Input
+                  surface="sunken"
+                  bind:value={newTplName}
+                  placeholder="Save current as template..."
+                  class="h-7.5 text-xs"
+                />
+                <div class="flex items-center gap-1.5">
+                  <Input
+                    surface="sunken"
+                    bind:value={newTplPlatform}
+                    placeholder="channel (youtube, changelog...)"
+                    class="h-7.5 flex-1 font-code text-[11px]"
+                  />
+                  <Button type="submit" variant="default" size="sm" loading={savingTpl}>
+                    <Plus class="h-3 w-3" />
+                  </Button>
+                </div>
+              </form>
+
+              <ul class="divide-y divide-rule">
+                {#each templates as tpl (tpl.slug)}
+                  <li class="flex items-center justify-between gap-2 py-2">
+                    <button
+                      type="button"
+                      onclick={() => applyTemplate(tpl)}
+                      class="min-w-0 flex-1 cursor-pointer text-left hover:text-accent-ink"
+                    >
+                      <div class="truncate text-xs font-medium text-ink">{tpl.name}</div>
+                      <div class="font-code text-[10px] text-muted">{tpl.platform}</div>
+                    </button>
+                    {#if !tpl.builtin}
+                      <button
+                        type="button"
+                        onclick={() => void handleDeleteTemplate(tpl.slug)}
+                        aria-label="Delete template"
+                        class="cursor-pointer text-muted hover:text-danger"
+                      >
+                        <Trash2 class="h-3 w-3" />
+                      </button>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
+        </Pane>
+
+        <PaneResizer class="taku-resizer" />
+
+        <Pane defaultSize={43} minSize={30} class="flex min-w-0 flex-col bg-surface">
+          <div class="flex flex-wrap items-center gap-2 border-b border-rule px-4 py-2">
+            <input
+              type="text"
+              value={draftTitle}
+              onchange={(e) => updateFrontmatterField("title", e.currentTarget.value)}
+              placeholder="Draft title"
+              aria-label="Draft title"
+              class="h-7 min-w-0 flex-1 rounded-[var(--radius-control)] border border-transparent bg-transparent px-2 text-sm font-medium text-ink placeholder:text-muted/75 hover:bg-sunken/70 focus-visible:bg-canvas"
+            />
+            <input
+              type="text"
+              value={draftStatus}
+              onchange={(e) => updateFrontmatterField("status", e.currentTarget.value)}
+              placeholder="status"
+              aria-label="Draft status"
+              class="h-7 w-20 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink-2"
+            />
+            <input
+              type="text"
+              value={draftProject}
+              onchange={(e) => updateFrontmatterField("project", e.currentTarget.value)}
+              placeholder="project"
+              aria-label="Draft project"
+              class="h-7 w-24 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink-2"
+            />
+            <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5 text-[11px]">
+              <button
+                type="button"
+                onclick={() => (editorMode = "raw")}
+                class={editorMode === "raw"
+                  ? "cursor-pointer rounded-[4px] bg-surface px-2 py-0.5 font-medium text-ink shadow-[var(--shadow-control)]"
+                  : "cursor-pointer rounded-[4px] px-2 py-0.5 text-muted hover:text-ink"}
+              >
+                Raw
+              </button>
+              <button
+                type="button"
+                onclick={() => (editorMode = "rich")}
+                class={editorMode === "rich"
+                  ? "cursor-pointer rounded-[4px] bg-surface px-2 py-0.5 font-medium text-ink shadow-[var(--shadow-control)]"
+                  : "cursor-pointer rounded-[4px] px-2 py-0.5 text-muted hover:text-ink"}
+              >
+                Block
+              </button>
+            </div>
+          </div>
+
+          {#if editorMode === "rich"}
+            <div class="relative flex flex-wrap items-center gap-1 border-b border-rule bg-sunken/60 px-3 py-1.5">
+              <button
+                type="button"
+                onclick={() => insertIntoDraft("\n# Heading\n")}
+                title="Insert H1"
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-raised hover:text-ink"
+              >
+                <Heading1 class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onclick={() => insertIntoDraft("\n## Section\n")}
+                title="Insert H2"
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-raised hover:text-ink"
+              >
+                <Heading2 class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onclick={() => insertIntoDraft("\n> Callout quote\n")}
+                title="Insert quote"
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-raised hover:text-ink"
+              >
+                <Quote class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onclick={() => insertIntoDraft("\n```ts\n// code\n```\n")}
+                title="Insert code block"
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-raised hover:text-ink"
+              >
+                <Code2 class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onclick={() => insertIntoDraft("\n- [ ] Task item\n")}
+                title="Insert checklist"
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-raised hover:text-ink"
+              >
+                <ListChecks class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onclick={() => insertIntoDraft("\n---\n")}
+                title="Insert divider"
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-raised hover:text-ink"
+              >
+                <Minus class="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onclick={() => (slashOpen = !slashOpen)}
+                class="ml-auto inline-flex h-7 cursor-pointer items-center gap-1 rounded-[4px] border border-rule bg-surface px-2 text-xs text-ink hover:border-rule-strong"
+              >
+                <Slash class="h-3 w-3 text-accent" />
+                <span>Insert block / snippet</span>
+              </button>
+
+              {#if slashOpen}
+                <div class="absolute right-3 top-10 z-30 w-64 rounded-[var(--radius-panel)] border border-rule-strong bg-overlay p-1.5 shadow-[var(--shadow-overlay)]">
+                  {#each SLASH_BLOCKS as blk (blk.label)}
+                    <button
+                      type="button"
+                      onclick={() => insertIntoDraft(blk.insert)}
+                      class="flex w-full cursor-pointer items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-xs text-ink hover:bg-raised"
+                    >
+                      <span>{blk.label}</span>
+                    </button>
+                  {/each}
+                  {#if snippets.length > 0}
+                    <div class="my-1 h-px bg-rule"></div>
+                    <div class="px-2.5 py-1 text-[11px] font-medium text-muted">Vault snippets</div>
+                    {#each snippets.slice(0, 5) as sn (sn.slug)}
+                      <button
+                        type="button"
+                        onclick={() => insertIntoDraft(sn.body)}
+                        class="flex w-full cursor-pointer items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-xs text-ink hover:bg-raised"
+                      >
+                        <span class="truncate">{sn.title}</span>
+                      </button>
+                    {/each}
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          <div class="min-h-0 flex-1">
+            <MarkdownEditor value={app.studioDraft} onchange={(next) => (app.studioDraft = next)} />
+          </div>
+        </Pane>
+
+        <PaneResizer class="taku-resizer" />
+
+        <Pane defaultSize={38} minSize={28} class="flex min-w-0 flex-col bg-sunken">
+          <Tabs.Root
+            value={normalizePlatform(platform)}
+            onValueChange={(v) => {
+              platform = v;
+            }}
+            class="flex h-full flex-col"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-rule bg-canvas/85 px-4 py-2">
+              <Tabs.List class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+                {#each ["linkedin", "x", "reddit", "blog"] as const as tab (tab)}
+                  <Tabs.Trigger
+                    value={tab}
+                    class="cursor-pointer rounded-[4px] px-2.5 py-1 text-xs font-medium text-muted transition-[background-color,color] duration-110 hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+                  >
+                    {tab === "linkedin" ? "LinkedIn" : tab === "x" ? "X" : tab === "reddit" ? "Reddit" : "Blog"}
+                  </Tabs.Trigger>
+                {/each}
+              </Tabs.List>
+
+              <div class="flex items-center gap-3 font-code text-[11px] text-muted tabular-nums">
+                <span><NumberFlow value={liLint.chars} /> chars</span>
+                <span>{localWordCount}w</span>
+                <span>{localReadMins}m read</span>
+              </div>
+            </div>
+
+            <div class="flex-1 space-y-4 overflow-y-auto p-6">
+              {#if lintResult && (lintResult.warnings.length > 0 || lintResult.ai_cliches.length > 0)}
+                <div class="mx-auto max-w-[520px] space-y-1.5 rounded-[var(--radius-control)] bg-warn-soft px-3.5 py-2.5 font-code text-[11px] text-warn">
+                  <div class="flex items-center justify-between">
+                    <span>Prose lint ({lintResult.words} words)</span>
+                    <button
+                      type="button"
+                      onclick={() => (lintResult = null)}
+                      class="cursor-pointer underline"
+                    >
+                      dismiss
+                    </button>
+                  </div>
+                  {#each lintResult.ai_cliches as c (c)}
+                    <div>AI cliché: {c}</div>
+                  {/each}
+                  {#each lintResult.warnings as w (w)}
+                    <div>{w}</div>
+                  {/each}
+                </div>
+              {/if}
+
+              <Tabs.Content value="linkedin" class="mx-auto max-w-[480px] space-y-3">
+                <div class="space-y-4 rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
+                  <div class="flex items-start gap-3">
+                    <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft font-editorial text-sm font-medium text-accent-ink">
+                      SK
+                    </div>
+                    <div class="min-w-0 leading-tight">
+                      <div class="text-sm font-medium text-ink">Samir K C</div>
+                      <div class="mt-0.5 truncate text-xs text-muted">
+                        Software and AI Systems Engineer
+                      </div>
+                      <div class="mt-0.5 font-code text-[10px] text-muted">Just now</div>
+                    </div>
+                  </div>
+
+                  <div class="whitespace-pre-wrap text-sm leading-relaxed text-ink">
+                    {#if liLint.overFold && !liExpanded}
+                      <span>{cleanBody.slice(0, liLint.foldIndex)}</span>
+                      <button
+                        type="button"
+                        onclick={() => (liExpanded = true)}
+                        class="ml-1 cursor-pointer font-code text-xs text-accent-ink hover:underline"
+                      >
+                        ...see more
+                      </button>
+                    {:else}
+                      <span>{cleanBody}</span>
+                      {#if liLint.overFold}
+                        <button
+                          type="button"
+                          onclick={() => (liExpanded = false)}
+                          class="ml-2 cursor-pointer font-code text-xs text-muted hover:text-ink"
+                        >
+                          show less
+                        </button>
+                      {/if}
+                    {/if}
+                  </div>
+
+                  <div class="flex items-center justify-between border-t border-rule pt-3 text-xs text-muted">
+                    <span>Like</span>
+                    <span>Comment</span>
+                    <span>Repost</span>
+                    <span>Send</span>
+                  </div>
+                </div>
+
+                {#if liLint.warnings.length > 0}
+                  <ul class="space-y-1 rounded-[var(--radius-control)] bg-warn-soft px-3.5 py-2.5 font-code text-[11px] text-warn">
+                    {#each liLint.warnings as w (w)}
+                      <li>{w}</li>
+                    {/each}
+                  </ul>
+                {/if}
+              </Tabs.Content>
+
+              <Tabs.Content value="x" class="mx-auto max-w-[480px]">
+                <div class="rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
+                  {#each xThread as tweet, idx (idx)}
+                    <div class="flex gap-3">
+                      <div class="flex flex-col items-center">
+                        <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft font-editorial text-xs font-medium text-accent-ink">
+                          SK
+                        </div>
+                        {#if idx < xThread.length - 1}
+                          <div class="my-1.5 w-px flex-1 bg-rule"></div>
+                        {/if}
+                      </div>
+                      <div class="min-w-0 flex-1 pb-4">
+                        <div class="flex items-baseline gap-2 text-xs">
+                          <span class="font-medium text-ink">Samir K C</span>
+                          <span class="font-code text-muted">@dwskme</span>
+                          <span class="ml-auto font-code text-[10px] text-muted tabular-nums">
+                            {idx + 1}/{xThread.length}
+                          </span>
+                        </div>
+                        <p class="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-ink">
+                          {tweet}
+                        </p>
+                        <div class="mt-2 font-code text-[10px] text-muted tabular-nums">
+                          <NumberFlow value={tweet.length} /> / 280
+                        </div>
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+              </Tabs.Content>
+
+              <Tabs.Content value="reddit" class="mx-auto max-w-[520px]">
+                <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
+                  <div class="flex items-center gap-3 font-code text-[11px] text-muted">
+                    <span>r/SideProject</span>
+                    <span>u/dwskme</span>
+                  </div>
+                  <h2 class="font-editorial text-xl font-medium text-ink">{draftTitle}</h2>
+                  <p class="whitespace-pre-wrap text-sm leading-relaxed text-ink-2">
+                    {cleanBody}
+                  </p>
+                  <div class="flex items-center gap-4 border-t border-rule pt-3 text-xs text-muted">
+                    <span>Vote</span>
+                    <span>Comments</span>
+                    <span>Share</span>
+                  </div>
+                </div>
+              </Tabs.Content>
+
+              <Tabs.Content value="blog" class="mx-auto max-w-[540px]">
+                <article class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-6 shadow-[var(--shadow-panel)]">
+                  <div class="flex items-center justify-between font-code text-[11px] text-muted">
+                    <span>samirkc.dev</span>
+                    <Badge variant="muted">{platform}</Badge>
+                  </div>
+                  <h2 class="font-editorial text-2xl font-medium text-ink">{draftTitle}</h2>
+                  <p class="whitespace-pre-wrap text-sm leading-relaxed text-ink-2">
+                    {cleanBody}
+                  </p>
+                </article>
+              </Tabs.Content>
+            </div>
+          </Tabs.Root>
+        </Pane>
+      </PaneGroup>
+    </div>
+  {/if}
 </div>

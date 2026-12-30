@@ -3,15 +3,18 @@
   import {
     AlertTriangle,
     BookOpen,
+    Calendar,
     Compass,
     ExternalLink,
     Film,
     Kanban,
     Layers,
+    Network,
     Palette,
     PenLine,
     Plus,
     RefreshCw,
+    Scissors,
     Search,
     ShieldCheck,
     SlidersHorizontal,
@@ -289,8 +292,41 @@
               }}
               class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
             >
-              <Plus class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+              <Plus class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.85} />
               <span>New draft in Studio</span>
+            </Command.Item>
+            <Command.Item
+              value="editorial calendar schedule studio"
+              onSelect={() => {
+                app.commandOpen = false;
+                app.navigate("/studio");
+              }}
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+            >
+              <Calendar class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.85} />
+              <span>Open Studio & Editorial Calendar</span>
+            </Command.Item>
+            <Command.Item
+              value="web clipper rss snippets library"
+              onSelect={() => {
+                app.commandOpen = false;
+                app.navigate("/library");
+              }}
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+            >
+              <Scissors class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.85} />
+              <span>Web Clipper, RSS & Snippets</span>
+            </Command.Item>
+            <Command.Item
+              value="knowledge graph backlinks wikilinks"
+              onSelect={() => {
+                app.commandOpen = false;
+                app.navigate("/library");
+              }}
+              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+            >
+              <Network class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.85} />
+              <span>Knowledge Graph & Backlinks</span>
             </Command.Item>
             <Command.Item
               value="scan repositories radar"
