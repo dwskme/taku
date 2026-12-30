@@ -12,6 +12,7 @@
 		"mcp": "bun server/src/mcp.ts",
 		"server:dev": "bun --watch server/src/index.ts",
 		"test:e2e": "bun scripts/e2e-smoke.ts",
+		"test:all": "bun run --cwd server typecheck && bun run test:e2e && bun run web:check",
 		"web:dev": "bun run --cwd web dev",
 		"web:build": "bun run --cwd web build",
 		"web:check": "bun run --cwd web typecheck && bun run --cwd web check && bun run --cwd web test"

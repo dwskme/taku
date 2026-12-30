@@ -170,11 +170,12 @@ async function runHttpSmoke(vaultDir: string) {
 			name: string;
 			install_cmd?: string;
 		}[];
-		assert(tools.length >= 10, `tools len ${tools.length}`);
+		assert(tools.length >= 12, `tools len ${tools.length}`);
+		assert(tools.some((t) => t.name === "hl") && tools.some((t) => t.name === "lnav"), "hl & lnav in tools");
 		assert(tools.every((t) => Boolean(t.install_cmd)), "tools have install_cmd");
 		const badInstall = await fetch(`${baseUrl}/api/tools/rm-rf/install`, { method: "POST" });
 		assert(badInstall.status === 400, `bad tool install status ${badInstall.status}`);
-		check(`GET /api/tools/status (${tools.length} tools) + install allowlist`);
+		check(`GET /api/tools/status (${tools.length} tools incl. hl/lnav) + install allowlist`);
 
 		// 10. GET /api/decisions
 		const decisions = (await (await fetch(`${baseUrl}/api/decisions`)).json()) as unknown[];
@@ -305,7 +306,126 @@ async function runHttpSmoke(vaultDir: string) {
 		assert(ghIssues.available === false && Array.isArray(ghIssues.issues), "github issues fallback");
 		check("GET /api/github/repo + /api/github/issues graceful fallback");
 
-		console.log(`HTTP E2E passed: ${passed}/19 checks`);
+		// 20. Projects CRUD + Archive + Workspace (README + linked posts + tasks)
+		const fakeRepoDir = join(vaultDir, "fake-repo");
+		mkdirSync(fakeRepoDir, { recursive: true });
+		writeFileSync(join(fakeRepoDir, "README.md"), "# Custom Studio App\n\nLive README content.\n", "utf8");
+		const createdProj = (await (
+			await fetch(`${baseUrl}/api/projects`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					slug: "custom-app",
+					title: "Custom Studio App",
+					summary: "Non-git flexible project",
+					repo_path: fakeRepoDir,
+					pinned: true,
+					tags: ["local", "studio"],
+					links: [{ label: "Docs", url: "https://example.com/docs", kind: "docs" }],
+				}),
+			})
+		).json()) as { slug: string; pinned: boolean; links: { label: string }[] };
+		assert(createdProj.slug === "custom-app" && createdProj.pinned === true, "project POST create");
+		const archivedProj = (await (
+			await fetch(`${baseUrl}/api/projects/custom-app`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ title: "Custom Studio App", status: "archived" }),
+			})
+		).json()) as { status: string; links: { label: string }[] };
+		assert(archivedProj.status === "archived" && archivedProj.links.length === 1, "project PUT archive preserves links");
+		const ws = (await (await fetch(`${baseUrl}/api/projects/custom-app/workspace`)).json()) as {
+			project: { slug: string };
+			readme_markdown: string;
+			posts: unknown[];
+			tasks: unknown[];
+		};
+		assert(ws.project.slug === "custom-app" && ws.readme_markdown.includes("Live README content"), "project workspace README");
+		check("POST/PUT /api/projects + GET /api/projects/:slug/workspace (README + links)");
+
+		// 21. Tasks / Kanban CRUD (boards/tasks.md)
+		const createdTask = (await (
+			await fetch(`${baseUrl}/api/tasks`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					title: "Ship Kanban board",
+					project: "custom-app",
+					status: "todo",
+					priority: "high",
+					tags: ["phase-8"],
+				}),
+			})
+		).json()) as { id: string; status: string };
+		assert(Boolean(createdTask.id) && createdTask.status === "todo", "task POST");
+		const movedTask = (await (
+			await fetch(`${baseUrl}/api/tasks/${createdTask.id}`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ status: "in_progress" }),
+			})
+		).json()) as { status: string };
+		assert(movedTask.status === "in_progress", "task PUT move status");
+		const projTasks = (await (await fetch(`${baseUrl}/api/tasks?project=custom-app`)).json()) as {
+			id: string;
+		}[];
+		assert(projTasks.some((t) => t.id === createdTask.id), "task GET project filter");
+		const delTaskRes = await fetch(`${baseUrl}/api/tasks/${createdTask.id}`, { method: "DELETE" });
+		assert(delTaskRes.status === 200, "task DELETE");
+		check("GET/POST/PUT/DELETE /api/tasks (Kanban)");
+
+		// 22. Plugin Lifecycle (POST/PATCH/DELETE) + Catalog
+		const pluginsWithCatalog = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
+			catalog: { id: string; stage: string }[];
+		};
+		assert(pluginsWithCatalog.catalog.length >= 10, `catalog len ${pluginsWithCatalog.catalog.length}`);
+		const newPlugin = (await (
+			await fetch(`${baseUrl}/api/plugins`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ id: "my-custom-plug", name: "My Custom Plugin", kind: "hybrid" }),
+			})
+		).json()) as { id: string; enabled: boolean };
+		assert(newPlugin.id === "my-custom-plug" && newPlugin.enabled === true, "plugin POST");
+		const toggledPlugin = (await (
+			await fetch(`${baseUrl}/api/plugins/my-custom-plug`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ enabled: false }),
+			})
+		).json()) as { enabled: boolean };
+		assert(toggledPlugin.enabled === false, "plugin PATCH disable");
+		const delPlugin = await fetch(`${baseUrl}/api/plugins/my-custom-plug`, { method: "DELETE" });
+		assert(delPlugin.status === 200, "plugin DELETE");
+		check(`POST/PATCH/DELETE /api/plugins + catalog (${pluginsWithCatalog.catalog.length} items)`);
+
+		// 23. 3-Tier AI Router (Tier 1 instant 0-quota + SSE event: tool)
+		const aiInstantRes = await fetch(`${baseUrl}/api/ai/prompt`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ prompt: "add task Instant router check @custom-app", tier: "auto" }),
+		});
+		assert(aiInstantRes.status === 200, `ai instant status ${aiInstantRes.status}`);
+		const aiSseBody = await aiInstantRes.text();
+		assert(aiSseBody.includes("event: tool") && aiSseBody.includes("task_manage"), "ai SSE tool event");
+		assert(aiSseBody.includes("Instant router check"), "ai SSE chunk text");
+		check("POST /api/ai/prompt Tier 1 instant router + SSE tool event");
+
+		// 24. Structured JSONL Logger & Filtered /api/logs + DELETE /api/logs
+		const badNotFound = await fetch(`${baseUrl}/api/projects/does-not-exist-xyz`);
+		assert(badNotFound.status === 404, "trigger 404 log entry");
+		const logsRes = (await (await fetch(`${baseUrl}/api/logs?level=error,warn`)).json()) as {
+			entries: { level: string; source: string }[];
+			warn_count: number;
+		};
+		assert(logsRes.entries.length >= 1 && logsRes.warn_count >= 1, "filtered logs captured warn/error");
+		const clearedLogs = (await (await fetch(`${baseUrl}/api/logs`, { method: "DELETE" })).json()) as {
+			ok: boolean;
+		};
+		assert(clearedLogs.ok === true, "clear logs");
+		check("GET/DELETE /api/logs structured JSONL filtering");
+
+		console.log(`HTTP E2E passed: ${passed}/24 checks`);
 	} finally {
 		try {
 			server.kill("SIGTERM");
@@ -379,7 +499,7 @@ async function runMcpSmoke(vaultDir: string) {
 
 	const listResp = JSON.parse(lines[1]) as { id: number; result?: { tools?: { name: string }[] } };
 	const tools = listResp.result?.tools ?? [];
-	assert(listResp.id === 2 && tools.length === 17, `mcp tools/list expected 17 tools, got ${tools.length}`);
+	assert(listResp.id === 2 && tools.length === 18, `mcp tools/list expected 18 tools, got ${tools.length}`);
 
 	const promptsResp = JSON.parse(lines[2]) as {
 		id: number;
