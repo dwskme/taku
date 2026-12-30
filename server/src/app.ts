@@ -1,0 +1,508 @@
+import type { Database } from "bun:sqlite";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { streamSSE } from "hono/streaming";
+import { readDailyBrief, readKirokuStatus, updateDailyFocus } from "./adapters.ts";
+import { handleAiPrompt } from "./ai.ts";
+import { loadSettings, saveSettings } from "./config.ts";
+import {
+	approveItem,
+	countPendingApprovals,
+	deleteRecordByPath,
+	enqueueApproval,
+	listApprovals,
+	listJobRuns,
+	recordHookJob,
+	rejectItem,
+	searchRecords,
+	upsertRecord,
+} from "./db.ts";
+import { emitEvent, subscribeEvents } from "./events.ts";
+import {
+	closeGithubIssue,
+	createGithubIssue,
+	editGithubRepo,
+	listGithubIssues,
+	viewGithubRepo,
+} from "./github.ts";
+import {
+	createDecision,
+	decisionToVaultRecord,
+	generateStoryboard,
+	listDecisions,
+	listMediaAssets,
+	probeToolsStatus,
+	readMediaFile,
+	renderVisual,
+	seedDemoWorkspace,
+} from "./labs.ts";
+import { radarRepoToProject, scanDevRoots } from "./radar.ts";
+import { listPlugins } from "./plugins.ts";
+import { handleToolInstall } from "./tools.ts";
+import type {
+	ContentUpsert,
+	DecisionCreate,
+	FocusUpdateRequest,
+	LibraryNote,
+	LibraryNoteUpsert,
+	ProjectRecord,
+	ProjectUpsert,
+	StoryboardRequest,
+	TakuConfig,
+	TakuTomlSettings,
+	VisualRenderRequest,
+} from "./types.ts";
+import {
+	BadRequestError,
+	buildContentRecord,
+	contentToVaultRecord,
+	deleteContent,
+	deleteLibraryNote,
+	deleteProject,
+	findContentById,
+	getLibraryNote,
+	getProject,
+	libraryNoteToVaultRecord,
+	listContent,
+	listLibraryNotes,
+	listProjects,
+	NotFoundError,
+	projectToVaultRecord,
+	validateSlug,
+	writeContent,
+	writeLibraryNote,
+	writeProject,
+} from "./vault.ts";
+
+export function createApp(config: TakuConfig, db: Database): Hono {
+	const app = new Hono();
+
+	const allowedOrigins = new Set([
+		config.corsOrigin,
+		"http://localhost:5173",
+		"http://127.0.0.1:5173",
+		"http://localhost:4173",
+	]);
+
+	app.use(
+		"/api/*",
+		cors({
+			origin: (origin) => {
+				if (!origin) return config.corsOrigin;
+				return allowedOrigins.has(origin) ? origin : "";
+			},
+			allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+			allowHeaders: ["Content-Type", "Authorization"],
+		}),
+	);
+
+	app.onError((err, c) => {
+		const status =
+			err instanceof BadRequestError
+				? 400
+				: err instanceof NotFoundError
+					? 404
+					: typeof (err as { status?: number }).status === "number"
+						? ((err as { status?: number }).status as 400 | 404 | 500)
+						: 500;
+		return c.json({ error: err.message || "Internal server error" }, status);
+	});
+
+	app.get("/api/health", (c) => {
+		return c.json({
+			ok: true,
+			engine: "bun",
+			vault_path: config.vaultPath,
+			pending_approvals: countPendingApprovals(db),
+		});
+	});
+
+	app.get("/api/projects", (c) => {
+		return c.json(listProjects(config.vaultPath));
+	});
+
+	app.get("/api/projects/:slug", (c) => {
+		const slug = c.req.param("slug");
+		const project = getProject(config.vaultPath, slug);
+		if (!project) throw new NotFoundError(`Project not found: ${slug}`);
+		return c.json(project);
+	});
+
+	app.put("/api/projects/:slug", async (c) => {
+		const slug = c.req.param("slug");
+		validateSlug(slug);
+		const draft = (await c.req.json()) as ProjectUpsert;
+		if (!draft?.title) throw new BadRequestError("Project title is required");
+		const record: ProjectRecord = {
+			slug,
+			title: draft.title,
+			status: draft.status?.trim() || "active",
+			updated: draft.updated ?? "",
+			summary: draft.summary ?? "",
+			repo_path: draft.repo_path ?? "",
+			repo_url: draft.repo_url ?? "",
+			tech: Array.isArray(draft.tech) ? draft.tech : [],
+			latest_tag: draft.latest_tag ?? "",
+			body: draft.body ?? "",
+		};
+		const relPath = writeProject(config.vaultPath, record);
+		upsertRecord(db, projectToVaultRecord(record));
+		emitEvent("vault.changed", { event: "upsert", path: relPath });
+		return c.json(record);
+	});
+
+	app.delete("/api/projects/:slug", (c) => {
+		const slug = c.req.param("slug");
+		const relPath = deleteProject(config.vaultPath, slug);
+		deleteRecordByPath(db, relPath);
+		emitEvent("vault.changed", { event: "unlink", path: relPath });
+		return c.json({ ok: true, deleted: slug, path: relPath });
+	});
+
+	app.get("/api/radar", (c) => {
+		return c.json(listProjects(config.vaultPath));
+	});
+
+	app.post("/api/radar/scan", (c) => {
+		const repos = scanDevRoots(config.devRoots, config.ignoreDirs);
+		for (const repo of repos) {
+			const proj = radarRepoToProject(repo);
+			try {
+				writeProject(config.vaultPath, proj);
+				upsertRecord(db, projectToVaultRecord(proj));
+			} catch {
+				// Skip repos with invalid slugs.
+			}
+		}
+		emitEvent("vault.changed", { event: "radar_scan", scanned: repos.length });
+		return c.json({ scanned: repos.length, repos });
+	});
+
+	app.get("/api/content", (c) => {
+		const platform = c.req.query("platform") ?? "";
+		const status = c.req.query("status") ?? "";
+		return c.json(listContent(config.vaultPath, platform, status));
+	});
+
+	app.post("/api/content", async (c) => {
+		const draft = (await c.req.json()) as ContentUpsert;
+		if (!draft?.title || !draft?.platform) {
+			throw new BadRequestError("title and platform are required");
+		}
+		const rec = buildContentRecord("", draft);
+		writeContent(config.vaultPath, rec);
+		upsertRecord(db, contentToVaultRecord(rec));
+		emitEvent("vault.changed", { event: "upsert", path: rec.path });
+		return c.json(rec);
+	});
+
+	app.put("/api/content/:id", async (c) => {
+		const id = c.req.param("id");
+		const draft = (await c.req.json()) as ContentUpsert;
+		if (!draft?.title || !draft?.platform) {
+			throw new BadRequestError("title and platform are required");
+		}
+		const rec = buildContentRecord(id, draft);
+		writeContent(config.vaultPath, rec);
+		upsertRecord(db, contentToVaultRecord(rec));
+		emitEvent("vault.changed", { event: "upsert", path: rec.path });
+		return c.json(rec);
+	});
+
+	app.delete("/api/content/:id", (c) => {
+		const id = c.req.param("id");
+		const removed = deleteContent(config.vaultPath, id);
+		deleteRecordByPath(db, removed.path);
+		emitEvent("vault.changed", { event: "unlink", path: removed.path });
+		return c.json({ ok: true, deleted: removed });
+	});
+
+	// ONLY gated action under Fast Autopilot: publishing to samirkc.dev.
+	app.post("/api/content/:id/publish-site", (c) => {
+		const id = c.req.param("id");
+		const item = findContentById(config.vaultPath, id);
+		if (!item) throw new NotFoundError(`Content not found: ${id}`);
+		const apr = enqueueApproval(db, "publish_site", item.path, JSON.stringify(item), "ui");
+		emitEvent("approval.created", { approval_id: apr.id, target_path: item.path });
+		return c.json({ status: "pending_approval", approval_id: apr.id });
+	});
+
+	app.get("/api/approvals", (c) => {
+		return c.json(listApprovals(db));
+	});
+
+	app.post("/api/approvals/:id/approve", (c) => {
+		const id = c.req.param("id");
+		const updated = approveItem(db, config.vaultPath, config.siteRoot, id);
+		emitEvent("approval.resolved", { id: updated.id, status: updated.status });
+		return c.json(updated);
+	});
+
+	app.post("/api/approvals/:id/reject", (c) => {
+		const id = c.req.param("id");
+		const updated = rejectItem(db, id);
+		emitEvent("approval.resolved", { id: updated.id, status: updated.status });
+		return c.json(updated);
+	});
+
+	app.get("/api/kiroku", (c) => {
+		if (!config.kirokuEnabled) {
+			return c.json({ available: false, items: [] });
+		}
+		return c.json(readKirokuStatus(config.kirokuDbPath));
+	});
+
+	app.get("/api/daily", (c) => {
+		return c.json(readDailyBrief(config, db));
+	});
+
+	app.post("/api/daily/focus", async (c) => {
+		const req = (await c.req.json()) as FocusUpdateRequest;
+		const brief = updateDailyFocus(config, db, req);
+		emitEvent("vault.changed", { event: "focus", path: "daily/backlog.md" });
+		return c.json(brief);
+	});
+
+	app.put("/api/daily/focus", async (c) => {
+		const req = (await c.req.json()) as FocusUpdateRequest;
+		const brief = updateDailyFocus(config, db, req);
+		emitEvent("vault.changed", { event: "focus", path: "daily/backlog.md" });
+		return c.json(brief);
+	});
+
+	app.delete("/api/daily/focus", async (c) => {
+		let text = c.req.query("text") ?? "";
+		if (!text) {
+			try {
+				const body = (await c.req.json()) as { text?: string };
+				text = body?.text ?? "";
+			} catch {
+				// No JSON body provided.
+			}
+		}
+		const brief = updateDailyFocus(config, db, { text, remove: true });
+		emitEvent("vault.changed", { event: "focus", path: "daily/backlog.md" });
+		return c.json(brief);
+	});
+
+	app.get("/api/library", (c) => {
+		return c.json(listLibraryNotes(config.vaultPath));
+	});
+
+	app.get("/api/library/:slug", (c) => {
+		const slug = c.req.param("slug");
+		const note = getLibraryNote(config.vaultPath, slug);
+		if (!note) throw new NotFoundError(`Library note not found: ${slug}`);
+		return c.json(note);
+	});
+
+	app.put("/api/library/:slug", async (c) => {
+		const slug = c.req.param("slug");
+		validateSlug(slug);
+		const draft = (await c.req.json()) as LibraryNoteUpsert;
+		if (!draft?.title?.trim()) throw new BadRequestError("Note title is required");
+		const note: LibraryNote = {
+			slug,
+			title: draft.title.trim(),
+			tags: Array.isArray(draft.tags) ? draft.tags.map((t) => String(t).trim()).filter(Boolean) : [],
+			status: draft.status?.trim() || "active",
+			updated: draft.updated?.trim() || new Date().toISOString().slice(0, 10),
+			body: draft.body ?? "",
+			path: `library/${slug}.md`,
+		};
+		const relPath = writeLibraryNote(config.vaultPath, note);
+		upsertRecord(db, libraryNoteToVaultRecord(note));
+		emitEvent("vault.changed", { event: "upsert", path: relPath });
+		return c.json(note);
+	});
+
+	app.delete("/api/library/:slug", (c) => {
+		const slug = c.req.param("slug");
+		const relPath = deleteLibraryNote(config.vaultPath, slug);
+		deleteRecordByPath(db, relPath);
+		emitEvent("vault.changed", { event: "unlink", path: relPath });
+		return c.json({ ok: true, deleted: slug, path: relPath });
+	});
+
+	app.get("/api/tools/status", (c) => {
+		return c.json(probeToolsStatus());
+	});
+
+	app.post("/api/tools/:name/install", (c) => {
+		return handleToolInstall(c, c.req.param("name"));
+	});
+
+	app.get("/api/plugins", (c) => {
+		return c.json(listPlugins(config));
+	});
+
+	app.get("/api/github/repo", (c) => {
+		const repo = c.req.query("repo") ?? undefined;
+		const path = c.req.query("path") ?? undefined;
+		return c.json(viewGithubRepo({ repo, path }));
+	});
+
+	app.patch("/api/github/repo", async (c) => {
+		const body = (await c.req.json()) as {
+			repo?: string;
+			path?: string;
+			description?: string;
+			homepage?: string;
+			add_topics?: string[];
+			remove_topics?: string[];
+		};
+		const result = editGithubRepo(body);
+		if (result.ok) {
+			emitEvent("github.updated", { repo: result.repo });
+		}
+		return c.json(result, result.ok ? 200 : 502);
+	});
+
+	app.get("/api/github/issues", (c) => {
+		const repo = c.req.query("repo") ?? undefined;
+		const path = c.req.query("path") ?? undefined;
+		const state = c.req.query("state") ?? "open";
+		const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 20;
+		return c.json(listGithubIssues({ repo, path, state, limit }));
+	});
+
+	app.post("/api/github/issues", async (c) => {
+		const body = (await c.req.json()) as {
+			repo?: string;
+			path?: string;
+			title: string;
+			body?: string;
+			labels?: string[];
+		};
+		const result = createGithubIssue(body);
+		if (result.ok) {
+			emitEvent("github.updated", { repo: result.repo, issue: result.number });
+		}
+		return c.json(result, result.ok ? 200 : 502);
+	});
+
+	app.post("/api/github/issues/:number/close", async (c) => {
+		const num = Number(c.req.param("number"));
+		const body = (await c.req.json().catch(() => ({}))) as { repo?: string; path?: string };
+		const result = closeGithubIssue({ repo: body.repo, path: body.path, number: num });
+		if (result.ok) {
+			emitEvent("github.updated", { repo: result.repo, issue: num, state: "closed" });
+		}
+		return c.json(result, result.ok ? 200 : 502);
+	});
+
+	app.get("/api/decisions", (c) => {
+		return c.json(listDecisions(config.vaultPath));
+	});
+
+	app.post("/api/decisions", async (c) => {
+		const input = (await c.req.json()) as DecisionCreate;
+		if (!input?.title) throw new BadRequestError("Decision title is required");
+		const rec = createDecision(config.vaultPath, input);
+		upsertRecord(db, decisionToVaultRecord(rec));
+		emitEvent("vault.changed", { event: "upsert", path: rec.path });
+		return c.json(rec);
+	});
+
+	app.get("/api/media", (c) => {
+		return c.json(listMediaAssets(config.vaultPath));
+	});
+
+	app.get("/api/media/file/:project/:filename", (c) => {
+		const project = c.req.param("project");
+		const filename = c.req.param("filename");
+		const { bytes, contentType } = readMediaFile(config.vaultPath, project, filename);
+		return new Response(new Uint8Array(bytes), {
+			status: 200,
+			headers: { "Content-Type": contentType },
+		});
+	});
+
+	app.post("/api/visual/render", async (c) => {
+		const req = (await c.req.json()) as VisualRenderRequest;
+		const res = renderVisual(config.vaultPath, req);
+		emitEvent("vault.changed", { event: "visual", path: res.output_path || res.source_path });
+		return c.json(res);
+	});
+
+	app.post("/api/media/storyboard", async (c) => {
+		const req = (await c.req.json()) as StoryboardRequest;
+		const res = generateStoryboard(config.vaultPath, req);
+		emitEvent("vault.changed", { event: "storyboard", path: res.storyboard_path });
+		return c.json(res);
+	});
+
+	app.post("/api/hooks/:name", (c) => {
+		const name = c.req.param("name");
+		const job = recordHookJob(db, name);
+		emitEvent("job.status", { id: job.id, job_name: job.job_name, status: job.status });
+		return c.json(job);
+	});
+
+	app.get("/api/jobs", (c) => {
+		return c.json(listJobRuns(db));
+	});
+
+	app.post("/api/demo/seed", (c) => {
+		const res = seedDemoWorkspace(config.vaultPath, db);
+		emitEvent("vault.changed", { event: "seed", seeded: res.seeded });
+		return c.json(res);
+	});
+
+	app.get("/api/search", (c) => {
+		const query = c.req.query("q") ?? "";
+		const hits = searchRecords(db, query, 20);
+		return c.json({ query, hits });
+	});
+
+	app.get("/api/settings", (c) => {
+		const loaded = loadSettings(config.configPath);
+		return c.json(loaded);
+	});
+
+	app.put("/api/settings", async (c) => {
+		const incoming = (await c.req.json()) as Partial<TakuTomlSettings>;
+		const saved = saveSettings(incoming, config.configPath);
+		emitEvent("settings.updated", { path: saved.path });
+		return c.json({ ok: true, ...saved });
+	});
+
+	app.get("/api/events", (c) => {
+		return streamSSE(c, async (stream) => {
+			await stream.writeSSE({
+				event: "connected",
+				data: JSON.stringify({ ok: true, engine: "bun", vault_path: config.vaultPath }),
+			});
+
+			let closed = false;
+			const unsubscribe = subscribeEvents((ev) => {
+				if (closed) return;
+				void stream.writeSSE({
+					event: ev.type,
+					data: JSON.stringify(ev),
+				});
+			});
+
+			const heartbeat = setInterval(() => {
+				if (closed) return;
+				void stream.writeSSE({
+					event: "ping",
+					data: JSON.stringify({ ts: Date.now() }),
+				});
+			}, 15_000);
+
+			await new Promise<void>((resolve) => {
+				stream.onAbort(() => {
+					closed = true;
+					clearInterval(heartbeat);
+					unsubscribe();
+					resolve();
+				});
+			});
+		});
+	});
+
+	app.post("/api/ai/prompt", (c) => handleAiPrompt(c, config));
+
+	return app;
+}

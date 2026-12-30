@@ -1,0 +1,509 @@
+import type { Database } from "bun:sqlite";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import matter from "gray-matter";
+import { countPendingApprovals, enqueueApproval, upsertRecord } from "./db.ts";
+import { probeAllTools } from "./tools.ts";
+import type {
+	DecisionCreate,
+	DecisionRecord,
+	DemoSeedResult,
+	MediaAsset,
+	StoryboardRequest,
+	StoryboardResult,
+	ToolStatus,
+	VaultRecord,
+	VisualRenderRequest,
+	VisualRenderResult,
+} from "./types.ts";
+import {
+	BadRequestError,
+	ensureVaultDirs,
+	NotFoundError,
+	reindexVault,
+	sanitizeSlug,
+	validateSlug,
+} from "./vault.ts";
+
+export function probeToolsStatus(): ToolStatus[] {
+	return probeAllTools();
+}
+
+function yamlEscape(v: string): string {
+	return v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, " ");
+}
+
+function toStr(val: unknown, fallback = ""): string {
+	if (typeof val === "string") return val;
+	if (val instanceof Date) return val.toISOString().slice(0, 10);
+	if (typeof val === "number" || typeof val === "boolean") return String(val);
+	return fallback;
+}
+
+export function renderDecisionMarkdown(d: DecisionRecord): string {
+	const lines = ["---"];
+	lines.push(`title: "${yamlEscape(d.title)}"`);
+	lines.push(`date: "${yamlEscape(d.date)}"`);
+	lines.push(`status: "${yamlEscape(d.status)}"`);
+	if (d.project) lines.push(`project: "${yamlEscape(d.project)}"`);
+	if (d.chosen) lines.push(`chosen: "${yamlEscape(d.chosen)}"`);
+	lines.push("---");
+	let out = `${lines.join("\n")}\n`;
+	if (d.body) {
+		out += `\n${d.body}`;
+		if (!d.body.endsWith("\n")) out += "\n";
+	}
+	return out;
+}
+
+export function decisionFromMarkdown(slug: string, raw: string): DecisionRecord {
+	const parsed = matter(raw);
+	const fm = parsed.data as Record<string, unknown>;
+	return {
+		slug,
+		title: toStr(fm.title, slug),
+		date: toStr(fm.date, ""),
+		status: toStr(fm.status, "accepted"),
+		project: toStr(fm.project, ""),
+		chosen: toStr(fm.chosen, ""),
+		body: parsed.content.trim(),
+		path: `decisions/${slug}.md`,
+	};
+}
+
+export function decisionToVaultRecord(d: DecisionRecord): VaultRecord {
+	return {
+		id: `decision:${d.slug}`,
+		kind: "decision",
+		path: d.path,
+		title: d.title,
+		platform: "",
+		status: d.status,
+		frontmatter_json: JSON.stringify(d),
+		body: d.body,
+		updated_at: d.date,
+	};
+}
+
+export function listDecisions(vaultPath: string): DecisionRecord[] {
+	const dir = join(vaultPath, "decisions");
+	if (!existsSync(dir)) return [];
+	const out: DecisionRecord[] = [];
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.length <= 3) continue;
+		const slug = entry.name.slice(0, -3);
+		try {
+			const raw = readFileSync(join(dir, entry.name), "utf8");
+			out.push(decisionFromMarkdown(slug, raw));
+		} catch {
+			// Skip unreadable decision file.
+		}
+	}
+	return out;
+}
+
+export function createDecision(vaultPath: string, input: DecisionCreate): DecisionRecord {
+	const slug = input.slug?.trim() || sanitizeSlug(input.title);
+	validateSlug(slug);
+	const rec: DecisionRecord = {
+		slug,
+		title: input.title,
+		date: input.date?.trim() || new Date().toISOString().slice(0, 10),
+		status: input.status?.trim() || "accepted",
+		project: input.project ?? "",
+		chosen: input.chosen ?? "",
+		body: input.body ?? "",
+		path: `decisions/${slug}.md`,
+	};
+	const dir = join(vaultPath, "decisions");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `${slug}.md`), renderDecisionMarkdown(rec), "utf8");
+	return rec;
+}
+
+function classifyMediaKind(filename: string): string {
+	if (/\.(png|svg|jpe?g|webp)$/i.test(filename)) return "image";
+	if (/\.(mp4|mov|webm|gif)$/i.test(filename)) return "video";
+	if (filename.endsWith(".tape")) return "tape";
+	if (/\.(d2|typ)$/i.test(filename)) return "source";
+	if (/\.(md|pdf)$/i.test(filename)) return "doc";
+	return "file";
+}
+
+export function validateMediaFilename(filename: string): void {
+	if (
+		!filename ||
+		filename === "." ||
+		filename === ".." ||
+		filename.includes("..") ||
+		!/^[A-Za-z0-9._-]+$/.test(filename)
+	) {
+		throw new BadRequestError(`Invalid media filename: ${filename}`);
+	}
+}
+
+export function mediaContentType(filename: string): string {
+	if (filename.endsWith(".svg")) return "image/svg+xml";
+	if (filename.endsWith(".png")) return "image/png";
+	if (filename.endsWith(".jpg") || filename.endsWith(".jpeg")) return "image/jpeg";
+	if (filename.endsWith(".webp")) return "image/webp";
+	if (filename.endsWith(".gif")) return "image/gif";
+	if (filename.endsWith(".mp4")) return "video/mp4";
+	if (filename.endsWith(".webm")) return "video/webm";
+	if (filename.endsWith(".wav")) return "audio/wav";
+	return "text/plain; charset=utf-8";
+}
+
+export function readMediaFile(
+	vaultPath: string,
+	project: string,
+	filename: string,
+): { bytes: Uint8Array; contentType: string } {
+	validateSlug(project);
+	validateMediaFilename(filename);
+	const absPath = join(vaultPath, "media", project, filename);
+	if (!existsSync(absPath)) {
+		throw new NotFoundError(`Media file not found: ${project}/${filename}`);
+	}
+	return {
+		bytes: readFileSync(absPath),
+		contentType: mediaContentType(filename),
+	};
+}
+
+export function listMediaAssets(vaultPath: string): MediaAsset[] {
+	const root = join(vaultPath, "media");
+	if (!existsSync(root)) return [];
+	const out: MediaAsset[] = [];
+	for (const d of readdirSync(root, { withFileTypes: true })) {
+		if (!d.isDirectory() || d.name.startsWith(".")) continue;
+		const projDir = join(root, d.name);
+		for (const f of readdirSync(projDir, { withFileTypes: true })) {
+			if (!f.isFile() || f.name.startsWith(".")) continue;
+			out.push({
+				project: d.name,
+				filename: f.name,
+				kind: classifyMediaKind(f.name),
+				path: `media/${d.name}/${f.name}`,
+			});
+		}
+	}
+	return out;
+}
+
+function visualExts(tool: string): [string, string] {
+	if (tool === "d2") return ["d2", "svg"];
+	if (tool === "typst") return ["typ", "pdf"];
+	if (tool === "freeze") return ["txt", "svg"];
+	if (tool === "takumi") return ["json", "png"];
+	throw new BadRequestError(`Unsupported visual tool: ${tool}`);
+}
+
+function runVisualCli(tool: string, srcAbs: string, outAbs: string): boolean {
+	const args =
+		tool === "d2"
+			? [srcAbs, outAbs]
+			: tool === "typst"
+				? ["compile", srcAbs, outAbs]
+				: tool === "freeze"
+					? [srcAbs, "-o", outAbs]
+					: ["render", srcAbs, "-o", outAbs];
+	try {
+		const proc = Bun.spawnSync([tool, ...args], {
+			stdout: "pipe",
+			stderr: "pipe",
+			timeout: 10_000,
+		});
+		return proc.exitCode === 0;
+	} catch {
+		return false;
+	}
+}
+
+export function renderVisual(vaultPath: string, req: VisualRenderRequest): VisualRenderResult {
+	const [srcExt, outExt] = visualExts(req.tool);
+	validateSlug(req.project);
+	validateSlug(req.name);
+
+	const relDir = `media/${req.project}`;
+	const absDir = join(vaultPath, relDir);
+	mkdirSync(absDir, { recursive: true });
+
+	const srcRel = `${relDir}/${req.name}.${srcExt}`;
+	const srcAbs = join(vaultPath, srcRel);
+	writeFileSync(srcAbs, req.source, "utf8");
+
+	const outRel = `${relDir}/${req.name}.${outExt}`;
+	const outAbs = join(vaultPath, outRel);
+
+	if (!Bun.which(req.tool)) {
+		return {
+			status: "saved_source_only",
+			source_path: srcRel,
+			output_path: "",
+			note: `${req.tool} CLI not installed; saved source only`,
+		};
+	}
+
+	if (runVisualCli(req.tool, srcAbs, outAbs) && existsSync(outAbs)) {
+		return {
+			status: "rendered",
+			source_path: srcRel,
+			output_path: outRel,
+			note: `Rendered via ${req.tool}`,
+		};
+	}
+
+	return {
+		status: "saved_source_only",
+		source_path: srcRel,
+		output_path: "",
+		note: `${req.tool} render failed; saved source only`,
+	};
+}
+
+export function generateStoryboard(vaultPath: string, req: StoryboardRequest): StoryboardResult {
+	validateSlug(req.project);
+	const relDir = `media/${req.project}`;
+	const absDir = join(vaultPath, relDir);
+	mkdirSync(absDir, { recursive: true });
+
+	const hook = req.hook?.trim() || "Local-first workflow in under 60 seconds.";
+	const steps = req.demo_steps ?? [];
+
+	let sb = `# ${req.title} — 60s Demo Storyboard\n\n`;
+	sb += `- **Project:** \`${req.project}\`\n`;
+	sb += "- **Target Runtime:** 45–60s (16:9, 1280x720)\n\n";
+	sb += `## 0:00–0:08 · Hook\n${hook}\n\n`;
+	sb += "## 0:08–0:48 · Live Demo Beats\n";
+	if (steps.length === 0) {
+		sb += "1. Show project overview and core command.\n";
+	} else {
+		steps.forEach((step, idx) => {
+			sb += `${idx + 1}. ${step}\n`;
+		});
+	}
+	sb += "\n## 0:48–1:00 · Call to Action\nLink repo, docs, and next milestone.\n";
+
+	let tape = "# Auto-generated by Taku Offline Media Lab\n";
+	tape += "Output demo.mp4\n";
+	tape += "Set FontSize 16\n";
+	tape += "Set Width 1280\n";
+	tape += "Set Height 720\n";
+	tape += "Set Padding 24\n";
+	tape += "Sleep 500ms\n";
+	if (steps.length === 0) {
+		tape += `Type "echo '${req.title}'"\nEnter\nSleep 1s\n`;
+	} else {
+		for (const step of steps) {
+			const escaped = step.replace(/"/g, '\\"').replace(/\n/g, " ");
+			tape += `Type "${escaped}"\nEnter\nSleep 1500ms\n`;
+		}
+	}
+	tape += "Sleep 1s\n";
+
+	const sbRel = `${relDir}/storyboard.md`;
+	const tapeRel = `${relDir}/demo.tape`;
+	writeFileSync(join(vaultPath, sbRel), sb, "utf8");
+	writeFileSync(join(vaultPath, tapeRel), tape, "utf8");
+
+	return {
+		storyboard_path: sbRel,
+		tape_path: tapeRel,
+	};
+}
+
+function writeIfMissing(vaultPath: string, relPath: string, content: string): number {
+	const absPath = join(vaultPath, relPath);
+	if (existsSync(absPath)) return 0;
+	mkdirSync(dirname(absPath), { recursive: true });
+	writeFileSync(absPath, content, "utf8");
+	return 1;
+}
+
+export function seedDemoWorkspace(vaultPath: string, db: Database): DemoSeedResult {
+	ensureVaultDirs(vaultPath);
+	let seeded = 0;
+
+	seeded += writeIfMissing(
+		vaultPath,
+		"projects/taku.md",
+		`---
+title: "Taku Studio Engine"
+status: "active"
+updated: "2026-12-30"
+summary: "Local-first personal studio workbench built with Bun, Hono, SQLite FTS5, and Svelte 5."
+repo_path: "~/Development/web/samirkc-studio"
+repo_url: "https://github.com/dwskme/taku"
+tech: "bun, hono, svelte, sqlite, mcp"
+latest_tag: "v0.7.5-beta"
+---
+
+Taku keeps every project card, draft, decision, and storyboard in plain Markdown files with a rebuildable SQLite FTS5 index and a human-gated publishing queue.
+`,
+	);
+
+	seeded += writeIfMissing(
+		vaultPath,
+		"projects/kiroku.md",
+		`---
+title: "Kiroku Media Library"
+status: "active"
+updated: "2026-12-30"
+summary: "Offline-first tracker for books, anime, and films backed by local SQLite."
+repo_path: "~/Development/apps/kiroku"
+tech: "rust, sqlite, typescript"
+latest_tag: "v0.3.0"
+---
+
+Read-only SQLite adapter surfaces active watching and reading items directly inside Taku's Desk unwind strip.
+`,
+	);
+
+	seeded += writeIfMissing(
+		vaultPath,
+		"content/linkedin/taku-launch.md",
+		`---
+title: "Building Taku: A Local-First Studio Engine"
+platform: "linkedin"
+status: "ready"
+created: "2026-12-30"
+project: "taku"
+---
+
+Most creator dashboards lock your writing behind a SaaS database.
+
+We built Taku to stay 100% local-first: plain Markdown + YAML in your Obsidian vault, indexed by SQLite FTS5, with a human approval gate before anything ever publishes to samirkc.dev.
+
+Fast Autopilot keeps local actions instant while gating external site publishing through pending_approvals.
+`,
+	);
+
+	seeded += writeIfMissing(
+		vaultPath,
+		"content/x/taku-thread.md",
+		`---
+title: "Taku v0.7.5-beta Architecture Thread"
+platform: "x"
+status: "draft"
+created: "2026-12-30"
+project: "taku"
+---
+
+1/ Built Taku: a local-first personal studio engine in Bun + Hono + Svelte 5. Zero SaaS lock-in, plain Markdown vault, rebuildable SQLite FTS5.
+
+2/ Fast Autopilot executes local vault actions immediately; only content_publish_site writes to pending_approvals first.
+`,
+	);
+
+	seeded += writeIfMissing(
+		vaultPath,
+		"decisions/local-first-vault.md",
+		`---
+title: "Markdown Vault as Source of Truth"
+date: "2026-12-30"
+status: "accepted"
+project: "taku"
+chosen: "Obsidian-compatible Markdown+YAML with rebuildable SQLite FTS5"
+---
+
+Keeping all studio records in plain Markdown ensures zero vendor lock-in, effortless git history, and instant rebuild of \`.taku/index.db\` at any time.
+`,
+	);
+
+	seeded += writeIfMissing(
+		vaultPath,
+		"media/taku/architecture.svg",
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320">
+  <rect width="760" height="320" fill="#F8F7F4"/>
+  <rect x="24" y="24" width="712" height="272" fill="none" stroke="#18181B" stroke-width="1.5"/>
+  <text x="48" y="62" font-family="Georgia, serif" font-size="22" fill="#18181B">Taku Local-First Architecture</text>
+  <line x1="48" y1="78" x2="712" y2="78" stroke="#D4D4D8" stroke-width="1"/>
+  <rect x="48" y="112" width="184" height="128" fill="#FFFFFF" stroke="#18181B" stroke-width="1.5"/>
+  <text x="64" y="146" font-family="ui-monospace, monospace" font-size="13" fill="#18181B">01. Atelier UI</text>
+  <text x="64" y="172" font-family="system-ui, sans-serif" font-size="12" fill="#52525B">Svelte 5 + Vite</text>
+  <text x="64" y="194" font-family="system-ui, sans-serif" font-size="12" fill="#52525B">127.0.0.1:5173</text>
+  <line x1="232" y1="176" x2="288" y2="176" stroke="#18181B" stroke-width="1.5"/>
+  <polygon points="288,176 280,171 280,181" fill="#18181B"/>
+  <rect x="288" y="112" width="184" height="128" fill="#18181B" stroke="#18181B" stroke-width="1.5"/>
+  <text x="304" y="146" font-family="ui-monospace, monospace" font-size="13" fill="#F8F7F4">02. Bun Engine</text>
+  <text x="304" y="172" font-family="system-ui, sans-serif" font-size="12" fill="#D4D4D8">Hono API + Stdio MCP</text>
+  <text x="304" y="194" font-family="system-ui, sans-serif" font-size="12" fill="#D4D4D8">SQLite FTS5 + agy -p</text>
+  <line x1="472" y1="176" x2="528" y2="176" stroke="#18181B" stroke-width="1.5"/>
+  <polygon points="528,176 520,171 520,181" fill="#18181B"/>
+  <rect x="528" y="112" width="184" height="128" fill="#FFFFFF" stroke="#18181B" stroke-width="1.5"/>
+  <text x="544" y="146" font-family="ui-monospace, monospace" font-size="13" fill="#18181B">03. StudioVault</text>
+  <text x="544" y="172" font-family="system-ui, sans-serif" font-size="12" fill="#52525B">Markdown + YAML</text>
+  <text x="544" y="194" font-family="system-ui, sans-serif" font-size="12" fill="#52525B">media/ + decisions/</text>
+</svg>
+`,
+	);
+
+	seeded += writeIfMissing(
+		vaultPath,
+		"media/taku/storyboard.md",
+		`# Taku v0.7.5-beta — 60s Demo Storyboard
+
+- **Project:** \`taku\`
+- **Target Runtime:** 45–60s (16:9, 1280x720)
+
+## 0:00–0:08 · Hook
+One local command boots a Bun + Hono + SQLite FTS5 backend and editorial studio over your Obsidian vault.
+
+## 0:08–0:48 · Live Demo Beats
+1. \`bun run studio\` starts the Bun API + Vite UI cleanly.
+2. Load Demo Workspace populates projects, drafts, decisions, and SVG architecture.
+3. Queue publish from Studio -> Approve in Desk Approvals Drawer.
+
+## 0:48–1:00 · Call to Action
+Clone \`dwskme/taku\` and keep your entire creative workflow local-first.
+`,
+	);
+
+	seeded += writeIfMissing(
+		vaultPath,
+		"media/taku/demo.tape",
+		`# Auto-generated by Taku Offline Media Lab
+Output demo.mp4
+Set FontSize 16
+Set Width 1280
+Set Height 720
+Set Padding 24
+Sleep 500ms
+Type "bun run studio"
+Enter
+Sleep 2s
+`,
+	);
+
+	seeded += writeIfMissing(
+		vaultPath,
+		"daily/backlog.md",
+		`# Daily Focus
+- [ ] Walk through Taku investor demo flow
+- [ ] Review queued LinkedIn launch post in Approvals
+- [x] Verify Bun SQLite FTS5 index and stdio MCP server
+`,
+	);
+
+	reindexVault(db, vaultPath);
+	for (const d of listDecisions(vaultPath)) {
+		upsertRecord(db, decisionToVaultRecord(d));
+	}
+
+	if (countPendingApprovals(db) === 0) {
+		enqueueApproval(
+			db,
+			"publish_site",
+			"content/linkedin/taku-launch.md",
+			JSON.stringify({
+				title: "Building Taku: A Local-First Studio Engine",
+				platform: "linkedin",
+			}),
+			"demo",
+		);
+		seeded += 1;
+	}
+
+	return { ok: true, seeded };
+}
