@@ -7,6 +7,12 @@ taku.toml
 *.db-wal
 *.db-shm
 
+# Private local agentic & tooling setup
+.agents/
+AGENTS.md
+CLAUDE.md
+.hallmark/
+
 # Dependencies & build outputs
 node_modules/
 web/node_modules/
