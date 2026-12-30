@@ -562,7 +562,36 @@ async function runHttpSmoke(vaultDir: string) {
 		assert(syncRes.ok === false && syncRes.synced === 0, "github sync-board graceful fallback");
 		check("POST /api/visual/render (svg) + POST /api/github/sync-board");
 
-		console.log(`HTTP E2E passed: ${passed}/30 checks`);
+		// 31. PATCH /api/projects/:slug + POST /api/ai/generate-kit + GET /api/queue
+		const patchedProj = (await (
+			await fetch(`${baseUrl}/api/projects/custom-app`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ demo_url: "https://example.com/demo" }),
+			})
+		).json()) as { demo_url?: string; title: string };
+		assert(patchedProj.demo_url === "https://example.com/demo" && patchedProj.title === "Custom Studio App", "project PATCH preserves title + demo_url");
+		const kit = (await (
+			await fetch(`${baseUrl}/api/ai/generate-kit`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					thought: "Shipped local queue and mood generator",
+					project: "custom-app",
+					mood: "ship-log",
+					create_tasks: true,
+				}),
+			})
+		).json()) as { title: string; created_tasks: unknown[] };
+		assert(Boolean(kit.title) && kit.created_tasks.length >= 1, "generate-kit created tasks");
+		const queue = (await (await fetch(`${baseUrl}/api/queue`)).json()) as {
+			items: unknown[];
+			active_count: number;
+		};
+		assert(queue.items.length >= 2 && queue.active_count === 0, `queue items=${queue.items.length}`);
+		check(`PATCH /api/projects + POST /api/ai/generate-kit + GET /api/queue (${queue.items.length} jobs)`);
+
+		console.log(`HTTP E2E passed: ${passed}/31 checks`);
 	} finally {
 		try {
 			server.kill("SIGTERM");
