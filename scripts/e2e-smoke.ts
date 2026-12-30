@@ -425,7 +425,105 @@ async function runHttpSmoke(vaultDir: string) {
 		assert(clearedLogs.ok === true, "clear logs");
 		check("GET/DELETE /api/logs structured JSONL filtering");
 
-		console.log(`HTTP E2E passed: ${passed}/24 checks`);
+		// 25. GET/POST/DELETE /api/templates + POST /api/content/lint
+		const templates = (await (await fetch(`${baseUrl}/api/templates`)).json()) as {
+			slug: string;
+		}[];
+		assert(
+			templates.length >= 7 && templates.some((t) => t.slug === "youtube"),
+			`templates len ${templates.length}`,
+		);
+		const createdTpl = (await (
+			await fetch(`${baseUrl}/api/templates`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					slug: "podcast-notes",
+					name: "Podcast Show Notes",
+					platform: "podcast",
+					body: "## Episode Summary\n\n## Links",
+				}),
+			})
+		).json()) as { slug: string; builtin: boolean };
+		assert(createdTpl.slug === "podcast-notes" && !createdTpl.builtin, "template POST");
+		const delTpl = await fetch(`${baseUrl}/api/templates/podcast-notes`, { method: "DELETE" });
+		assert(delTpl.status === 200, "template DELETE");
+		const lint = (await (
+			await fetch(`${baseUrl}/api/content/lint`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					title: "Test Draft",
+					body: "Let us delve into this game-changer seamless tapestry of ideas.",
+				}),
+			})
+		).json()) as { words: number; ai_cliches: string[]; warnings: string[] };
+		assert(lint.words >= 10 && lint.ai_cliches.includes("delve") && lint.warnings.length >= 1, "prose lint");
+		check("GET/POST/DELETE /api/templates + POST /api/content/lint");
+
+		// 26. GET/POST/DELETE /api/snippets
+		const createdSnip = (await (
+			await fetch(`${baseUrl}/api/snippets`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					title: "PR Review Playbook",
+					kind: "prompt",
+					tags: ["review"],
+					body: "Review diff for edge cases and missing tests.",
+				}),
+			})
+		).json()) as { slug: string; kind: string };
+		assert(createdSnip.slug === "pr-review-playbook" && createdSnip.kind === "prompt", "snippet POST");
+		const snips = (await (await fetch(`${baseUrl}/api/snippets`)).json()) as { slug: string }[];
+		assert(snips.some((s) => s.slug === "pr-review-playbook"), "snippet GET");
+		const delSnip = await fetch(`${baseUrl}/api/snippets/pr-review-playbook`, { method: "DELETE" });
+		assert(delSnip.status === 200, "snippet DELETE");
+		check("GET/POST/DELETE /api/snippets");
+
+		// 27. GET /api/graph (backlinks & wikilinks)
+		await fetch(`${baseUrl}/api/library/graph-link-note`, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				title: "Graph Link Note",
+				body: "References [[taku]] and [[local-first-vault]].",
+			}),
+		});
+		const graph = (await (await fetch(`${baseUrl}/api/graph`)).json()) as {
+			nodes: { path: string }[];
+			edges: { source: string; target: string }[];
+			backlinks: Record<string, string[]>;
+		};
+		assert(graph.nodes.length >= 4 && graph.edges.length >= 2, `graph nodes=${graph.nodes.length} edges=${graph.edges.length}`);
+		assert(
+			(graph.backlinks["projects/taku.md"] ?? []).includes("library/graph-link-note.md"),
+			"graph backlinks populated",
+		);
+		check(`GET /api/graph (${graph.nodes.length} nodes, ${graph.edges.length} edges)`);
+
+		// 28. GET/POST/DELETE /api/rss + POST /api/library/clip validation
+		const addedFeed = (await (
+			await fetch(`${baseUrl}/api/rss`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ title: "Example Feed", url: "https://example.com/feed.xml" }),
+			})
+		).json()) as { id: string };
+		assert(Boolean(addedFeed.id), "rss POST");
+		const feeds = (await (await fetch(`${baseUrl}/api/rss`)).json()) as { id: string }[];
+		assert(feeds.some((f) => f.id === addedFeed.id), "rss GET");
+		const delFeed = await fetch(`${baseUrl}/api/rss/${addedFeed.id}`, { method: "DELETE" });
+		assert(delFeed.status === 200, "rss DELETE");
+		const badClip = await fetch(`${baseUrl}/api/library/clip`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ url: "file:///etc/passwd" }),
+		});
+		assert(badClip.status === 400, `clip invalid protocol status ${badClip.status}`);
+		check("GET/POST/DELETE /api/rss + POST /api/library/clip validation");
+
+		console.log(`HTTP E2E passed: ${passed}/28 checks`);
 	} finally {
 		try {
 			server.kill("SIGTERM");
@@ -499,7 +597,7 @@ async function runMcpSmoke(vaultDir: string) {
 
 	const listResp = JSON.parse(lines[1]) as { id: number; result?: { tools?: { name: string }[] } };
 	const tools = listResp.result?.tools ?? [];
-	assert(listResp.id === 2 && tools.length === 18, `mcp tools/list expected 18 tools, got ${tools.length}`);
+	assert(listResp.id === 2 && tools.length === 19, `mcp tools/list expected 19 tools, got ${tools.length}`);
 
 	const promptsResp = JSON.parse(lines[2]) as {
 		id: number;
