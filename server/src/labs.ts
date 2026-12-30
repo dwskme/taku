@@ -451,7 +451,7 @@ summary: "Local-first personal studio workbench built with Bun, Hono, SQLite FTS
 repo_path: "~/Development/web/samirkc-studio"
 repo_url: "https://github.com/dwskme/taku"
 tech: "bun, hono, svelte, sqlite, mcp"
-latest_tag: "v0.7.5-beta"
+latest_tag: "v0.8.0-beta"
 ---
 
 Taku keeps every project card, draft, decision, and storyboard in plain Markdown files with a rebuildable SQLite FTS5 index and a human-gated publishing queue.
@@ -498,7 +498,7 @@ Fast Autopilot keeps local actions instant while gating external site publishing
 		vaultPath,
 		"content/x/taku-thread.md",
 		`---
-title: "Taku v0.7.5-beta Architecture Thread"
+title: "Taku v0.8.0-beta Architecture Thread"
 platform: "x"
 status: "draft"
 created: "2026-12-30"
@@ -557,7 +557,7 @@ Keeping all studio records in plain Markdown ensures zero vendor lock-in, effort
 	seeded += writeIfMissing(
 		vaultPath,
 		"media/taku/storyboard.md",
-		`# Taku v0.7.5-beta — 60s Demo Storyboard
+		`# Taku v0.8.0-beta — 60s Demo Storyboard
 
 - **Project:** \`taku\`
 - **Target Runtime:** 45–60s (16:9, 1280x720)

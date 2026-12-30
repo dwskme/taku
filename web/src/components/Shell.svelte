@@ -228,7 +228,7 @@
 
       <div class="flex items-center justify-between px-2 pt-0.5 font-code text-[11px] text-muted">
         <span>{THEMES.find((t) => t.id === app.theme)?.label ?? "Blood"}</span>
-        <span class="tabular-nums">v0.7.5-beta</span>
+        <span class="tabular-nums">v0.8.0-beta</span>
       </div>
     </div>
   </aside>

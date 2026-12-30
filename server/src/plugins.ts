@@ -340,13 +340,13 @@ export function listPlugins(config: TakuConfig): {
 		{
 			id: "taku-mcp",
 			name: "Taku Studio MCP Server",
-			version: "0.7.5-beta",
+			version: "0.8.0-beta",
 			source: "builtin",
 			kind: "mcp-server",
 			enabled: takuMcpEnabled,
 			available: true,
 			description:
-				"Bidirectional stdio MCP server exposing 18 zero-think vault/content/focus/task/GitHub tools and 4 playbooks for Antigravity, Claude Code, and other MCP clients.",
+				"Bidirectional stdio MCP server exposing 20 zero-think vault/content/focus/task/GitHub tools and 4 playbooks for Antigravity, Claude Code, and other MCP clients.",
 			mcp: {
 				command: "bun",
 				args: [mcpScript],

@@ -203,8 +203,8 @@ engine -> vault: Read / Write + FTS5`;
   // 1. Editorial / Social Card Studio state
   let cardKicker = $state("samirkc.dev");
   let cardHeadline = $state("Local-first personal studio with zero lock-in.");
-  let cardSub = $state("Plain Markdown vault, SQLite FTS5 index, and 18 deterministic MCP tools.");
-  let cardFooter = $state("Taku v0.7.5-beta");
+  let cardSub = $state("Plain Markdown vault, SQLite FTS5 index, and 20 deterministic MCP tools.");
+  let cardFooter = $state("Taku v0.8.0-beta");
   let cardRatio = $state<"wide" | "square">("wide");
 
   // 2. Code Art Card state
