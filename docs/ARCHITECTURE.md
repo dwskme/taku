@@ -4,21 +4,22 @@
 
 ```text
 samirkc-studio/ (OSS Engine — "Taku")       ~/StudioVault/ (Private Obsidian Vault)
-├── web/ (Solid 2.0 + Bun + Vite 8)         ├── content/{linkedin,x,reddit,blog}/
-│   ├── Native History router (router.ts)   ├── projects/
-│   ├── @kobalte/core v2.2                  ├── daily/
-│   ├── CodeMirror 6 + YAML bar             ├── library/
-│   └── Tailwind v4 (Swiss Editorial)       ├── decisions/
-├── backend/ (Blood* or Rust fallback)      └── media/<slug>/
-│   ├── HTTP API + SSE (127.0.0.1:4177)
-│   ├── SQLite (WAL + FTS5) index           External Read-Only Adapters
-│   ├── Stdio MCP Server (JSON-RPC 2.0)     ├── ~/.kiroku/library.db
-│   ├── Vault Watcher & Job Runner          ├── Apple Reminders (osascript)
-│   └── Approval Queue (pending_approvals)  ├── ~/Development/* (shallow git only)
-└── shared/ (WASM preview & lint module)    └── samirkc.dev/src/data/brand-kit.json
+├── web/ (Svelte 5 + Bun + Vite 6)          ├── content/<channel>/<slug>.md
+│   ├── bits-ui v2, svelte-sonner, lucide   ├── templates/ (custom YAML channels)
+│   ├── Edra + CodeMirror 6 + paneforge     ├── projects/, daily/, library/, decisions/
+│   ├── Browser-first WASM visual/media     ├── boards/ (Markdown Kanban)
+│   └── Tailwind v4 (Hallmark Floor)        └── media/<slug>/
+├── server/ (Phase 8: Bun + Hono + SQLite)
+│   ├── HTTP API + SSE (127.0.0.1:4177)     External Read-Only / CLI Bridges
+│   ├── bun:sqlite (WAL + FTS5) index       ├── agy -p (Antigravity Pro, zero API key)
+│   ├── @modelcontextprotocol/sdk (stdio)   ├── gh CLI (Issues + Projects v2 Kanban)
+│   ├── chokidar watch + CLI installer      ├── ~/.kiroku/library.db
+│   └── Approval Queue (site publish only)  ├── Apple Reminders (osascript)
+├── experimental/blood/ (Study lane only)   ├── ~/Development/* (shallow git only)
+└── shared/ (preview & lint utilities)      └── samirkc.dev/src/data/brand-kit.json
 ```
 
-*\*Blood (`v0.0.26`) is gated by `docs/BLOOD_SPIKE_REPORT.md`. Fallback is Rust (`Axum` + `rusqlite` + `wasm-bindgen`) behind the exact same contracts below.*
+*Per **ADR-009**, Phase 8 migrates the live backend to Bun + Hono + `bun:sqlite` + `@modelcontextprotocol/sdk` (`server/`). The existing Blood `v0.0.26` backend (`backend/`) is relocated to `experimental/blood/` for study/usability testing and excluded from live builds and stable releases.*
 
 ## 2. Vault YAML Frontmatter Schemas
 
@@ -72,25 +73,30 @@ CREATE TABLE job_runs (
 
 ## 4. HTTP API & SSE (`127.0.0.1:4177`)
 
-- `GET /api/health` — engine name (`blood`/`rust`), vault path, pending approvals count.
+- `GET /api/health` — engine name (`bun`/`blood`), vault path, pending approvals count.
 - `GET /api/projects`, `GET /api/projects/:slug`, `PUT /api/projects/:slug`
 - `POST /api/radar/scan` — shallow `dev_roots` scan (README, manifest, `git log -n 10`, tags).
-- `GET /api/content?platform=&status=`, `POST /api/content`, `PUT /api/content/:id`
+- `GET /api/content?platform=&status=`, `POST /api/content`, `PUT /api/content/:id`, `DELETE /api/content/:id`
 - `GET /api/search?q=` — ranked SQLite FTS5 query across `records_fts`.
 - `GET /api/daily`, `GET /api/kiroku` — daily brief & read-only Kiroku media snapshot.
 - `GET /api/approvals`, `POST /api/approvals/:id/approve`, `POST /api/approvals/:id/reject`
+- `POST /api/ai/prompt` *(Phase 8)* — streaming SSE bridge spawning headless `agy -p` (cached Google AI Pro login, zero API key) with compact MCP tool instructions.
+- `GET/POST/PATCH /api/github/issues` *(Phase 10)* — 2-way `gh` CLI wrapper for GitHub Issues & Projects v2 Kanban sync.
+- `GET /api/tools`, `POST /api/tools/:name/install` *(Phase 8)* — probe & 1-click installer for optional native CLIs (`brew`/`uv`/`bun`) with streamed logs.
+- `GET/PUT /api/settings` *(Phase 8)* — read/write `taku.toml` from the Settings UI.
 - `POST /api/hooks/:name` — optional webhook trigger for **Dagu** or **n8n**.
 - `GET /api/events` — SSE stream (`vault.changed`, `job.status`, `approval.created`).
 
-## 5. Stdio MCP Server (14 Focused Tools)
+## 5. Bidirectional Antigravity Pro & Zero-Think MCP Server
 
-- **Content:** `content_list`, `content_create`, `content_update`, `content_lint`, `content_publish_site`*
-- **Radar:** `projects_scan`, `project_get_pulse`
-- **Daily OS:** `daily_brief`, `task_upsert`, `kiroku_status`
-- **Visuals & Decisions:** `card_render`, `media_list`, `decision_create`
-- **Search:** `vault_search` (FTS5; pairs with `tobi/qmd` for semantic search)
+- **Direction 1 (Taku UI → Antigravity):** `/api/ai/prompt` invokes `~/.local/bin/agy -p` (or `agy` on `PATH`) and streams Markdown tokens over SSE into `@humanspeak/svelte-markdown`. Uses the cached Google AI Pro login — zero `GEMINI_API_KEY`.
+- **Direction 2 (Antigravity IDE/App → Taku):** Stdio MCP server registered in `~/.gemini/config/mcp_config.json`. Phase 8 upgrades from hand-rolled JSON-RPC to **`@modelcontextprotocol/sdk`** with deterministic, single-shot "zero-think" action tools plus MCP Prompts/Playbooks:
+  - **Vault & Library:** `vault_search`, `vault_read`, `vault_write`, `vault_delete`, `clip_url` (`defuddle`)
+  - **Daily OS & Radar:** `daily_brief`, `focus_manage`, `projects_scan`, `kiroku_status`
+  - **Content & Visuals:** `content_manage`, `diagram_render`, `media_list`, `decision_create`, `content_publish_site`*
+  - **Project Tracking:** `gh_issue_manage` (list/create/triage/move Kanban cards via `gh`)
 
-*\*Mutating publishes and deletes MUST enqueue into `pending_approvals` and return `pending_approval` — never execute autonomously.*
+*\*Fast Autopilot policy (ADR-009): local vault, Library, Kanban, GitHub Issue, and diagram/media actions execute immediately. ONLY `content_publish_site` (publishing to `samirkc.dev`) enqueues into `pending_approvals` and waits for human approval.*
 
 ## 6. WASM Module Boundary (`taku-wasm` ↔ `web/src/lib/preview.ts`)
 

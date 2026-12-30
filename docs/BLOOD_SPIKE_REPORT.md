@@ -25,4 +25,4 @@ ok listed=0 picked=4 executed=1 passed=4 failed=0 skipped=0 refused=0 cached=3
 ## Caveats Before Production Use
 - Blood is **early pre-alpha** with no backward-compatibility guarantee before `1.0`.
 - First-party crypto/TLS modules are explicitly marked **unaudited** — keep Taku bound to `127.0.0.1` (use Tailscale for remote access).
-- Keep the shared HTTP / MCP / SQLite FTS5 / WASM contract in `.agents/skills/taku-backend-contract/SKILL.md` so swapping to Rust remains low-friction if a breaking compiler release blocks progress.
+- Keep the shared HTTP / MCP / SQLite FTS5 / WASM contract in `docs/ARCHITECTURE.md` so swapping backends remains low-friction if a breaking compiler release blocks progress.
