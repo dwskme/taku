@@ -32,3 +32,8 @@
 ## ADR-007: Lightweight CLI Toolbelt Over Heavy Docker Stacks
 - **Decision:** Standardize on optional native binaries/MLX CLIs (`qmd`, `Takumi`, `Typst`, `D2`, `Freeze`, `Cap`, `VHS`, `FFmpeg`, `Parakeet-MLX`, `Kokoro-82M`/`chatterbox-mlx`, `Dagu`) + webhook hook for optional `n8n`.
 - **Why:** ~0 MB idle RAM on Apple M3 Pro (18 GB) vs. 1–5 GB idle for Dockerized Postgres/Redis stacks.
+
+## ADR-008: Svelte 5 + `bits-ui` v2 + Hallmark Anti-AI-Slop Floor (Supersedes ADR-003)
+- **Decision:** Migrate `web/` from Solid 2.0 to **Svelte 5** (`svelte@5.63.1` Runes, Vite 6, Tailwind CSS v4) with `bits-ui@2.24.4`, `svelte-sonner@1.2.3`, `@number-flow/svelte@0.4.2`, and `lucide-svelte@1.0.1`, enforcing the Hallmark Anti-AI-Slop Floor (`web/src/styles/app.css`).
+- **Why:** Solid 2.0 lacked native ecosystem support for dialogs/drawers, command palettes, toasts, and icons without hand-rolling primitives. Svelte 5 provides zero-conflict first-party primitives (`bits-ui` v2, `svelte-sonner`, `NumberFlow`, `lucide-svelte`) while preserving 100% of pure TypeScript API/preview/Obsidian modules and unit tests.
+- **Revisit if:** None — Svelte 5 + Hallmark Floor is the locked UI foundation for beta and 1.0.
