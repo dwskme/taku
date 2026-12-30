@@ -170,7 +170,7 @@
 
   --ink: #0d0d0e;
   --ink-2: #38383d;
-  --muted: #5c5c63;
+  --muted: #4e4e56;
 
   --accent: #d92d20;
   --accent-hover: #b42318;
@@ -583,6 +583,39 @@ select:focus-visible {
 .taku-markdown a {
   color: var(--accent-ink);
   text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.taku-markdown p + p {
+  margin-top: 0.75rem;
+}
+
+.taku-markdown blockquote {
+  border-left: 2px solid var(--accent);
+  background-color: var(--surface-sunken);
+  padding: 0.625rem 0.875rem;
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  color: var(--ink-2);
+}
+
+.taku-markdown img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-control);
+  margin-block: 0.5rem;
+}
+
+.taku-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.taku-markdown th,
+.taku-markdown td {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.5rem 0.625rem;
+  text-align: left;
 }
 
 @media (prefers-reduced-motion: reduce) {

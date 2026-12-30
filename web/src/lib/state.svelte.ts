@@ -3,10 +3,13 @@ import {
   type ApprovalItem,
   type DemoSeedResult,
   type HealthData,
+  type QueueJob,
   type RadarRepo,
   buildProjectDraft,
   fetchApprovals,
   fetchHealth,
+  fetchProjects,
+  fetchQueue,
   seedDemoWorkspace,
 } from "./api";
 
@@ -90,6 +93,7 @@ project: ""
 Write the concrete problem first, then the honest trade-off.`;
 
 const THEME_KEY = "taku-theme";
+const PROJECT_KEY = "taku-active-project";
 const VALID_THEMES = new Set<string>(THEMES.map((t) => t.id));
 
 function readInitialPath(): string {
@@ -109,6 +113,11 @@ function readInitialTheme(): Theme {
   return normalizeTheme(window.localStorage.getItem(THEME_KEY));
 }
 
+function readInitialProject(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(PROJECT_KEY) || "";
+}
+
 function applyThemeDom(next: Theme): void {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("data-theme", next);
@@ -118,6 +127,10 @@ class AppStore {
   pathname = $state(readInitialPath());
   theme = $state<Theme>(readInitialTheme());
   health = $state<HealthData | null>(null);
+  healthStatus = $state<"checking" | "online" | "offline">("checking");
+
+  activeProject = $state<string>(readInitialProject());
+  availableProjects = $state<Array<{ slug: string; title: string }>>([]);
 
   studioDraft = $state(SAMPLE_DRAFT);
   activeDraftId = $state<string | undefined>(undefined);
@@ -136,10 +149,16 @@ class AppStore {
   logsOpen = $state(false);
   errorLogCount = $state(0);
 
+  queueOpen = $state(false);
+  queueItems = $state<QueueJob[]>([]);
+
   isDark = $derived(this.theme !== "swiss" && this.theme !== "industrial");
   pendingApprovals = $derived(this.approvals.filter((a) => a.status === "pending"));
   pendingCount = $derived(
     this.approvalsLoaded ? this.pendingApprovals.length : (this.health?.pending_approvals ?? 0),
+  );
+  activeQueueCount = $derived(
+    this.queueItems.filter((j) => j.status === "running" || j.status === "queued").length,
   );
 
   constructor() {
@@ -172,6 +191,14 @@ class AppStore {
     this.setTheme(next);
   }
 
+  setActiveProject(slug: string): void {
+    this.activeProject = slug;
+    if (typeof window !== "undefined") {
+      if (slug) window.localStorage.setItem(PROJECT_KEY, slug);
+      else window.localStorage.removeItem(PROJECT_KEY);
+    }
+  }
+
   openStudioWithRepo(repo: RadarRepo): void {
     this.activeDraftId = undefined;
     this.studioDraft = buildProjectDraft(repo);
@@ -180,7 +207,10 @@ class AppStore {
 
   startNewDraft(): void {
     this.activeDraftId = undefined;
-    this.studioDraft = NEW_DRAFT_TEMPLATE;
+    const proj = this.activeProject || "";
+    this.studioDraft = proj
+      ? NEW_DRAFT_TEMPLATE.replace('project: ""', `project: "${proj}"`)
+      : NEW_DRAFT_TEMPLATE;
     this.navigate("/studio");
   }
 
@@ -194,8 +224,28 @@ class AppStore {
     const res = await fetchHealth();
     if (res.ok) {
       this.health = res.data;
+      this.healthStatus = "online";
     } else if (res.offline) {
       this.health = null;
+      this.healthStatus = "offline";
+    }
+  }
+
+  async refreshProjectsList(): Promise<void> {
+    const res = await fetchProjects();
+    if (res.ok) {
+      this.availableProjects = res.data
+        .filter((p) => p.slug !== "_template")
+        .map((p) => ({ slug: p.slug, title: p.title || p.slug }));
+    }
+  }
+
+  async refreshQueue(): Promise<void> {
+    const res = await fetchQueue();
+    if (res.ok) {
+      this.queueItems = Array.isArray(res.data)
+        ? res.data
+        : (res.data.items ?? res.data.jobs ?? []);
     }
   }
 
@@ -213,7 +263,11 @@ class AppStore {
   async seedDemo(): Promise<ApiResult<DemoSeedResult>> {
     const res = await seedDemoWorkspace();
     if (res.ok) {
-      await Promise.all([this.refreshHealth(), this.refreshApprovals()]);
+      await Promise.all([
+        this.refreshHealth(),
+        this.refreshApprovals(),
+        this.refreshProjectsList(),
+      ]);
       this.deskVersion += 1;
     }
     return res;

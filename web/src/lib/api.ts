@@ -51,6 +51,7 @@ export interface TaskRecord {
   project: string;
   tags: string[];
   priority: TaskPriority;
+  due?: string;
   notes: string;
   created: string;
   updated: string;
@@ -62,6 +63,7 @@ export interface TaskUpsert {
   project?: string;
   tags?: string[];
   priority?: TaskPriority;
+  due?: string;
   notes?: string;
 }
 
@@ -175,6 +177,47 @@ export interface GitHubSyncBoardResponse {
   synced?: number;
   total?: number;
   error?: string;
+}
+
+export interface QueueJob {
+  id: string;
+  kind: "ai" | "cli" | "visual" | "media" | "sync";
+  title: string;
+  project?: string;
+  status: "queued" | "running" | "done" | "error";
+  started_at: string;
+  finished_at?: string;
+  detail?: string;
+}
+
+export type GenerateKitMood =
+  | "ship-log"
+  | "story"
+  | "contrarian"
+  | "technical"
+  | "calm"
+  | "show-hn";
+
+export interface GenerateKitInput {
+  thought: string;
+  project?: string;
+  mood: GenerateKitMood;
+  platform?: string;
+  create_tasks?: boolean;
+  use_ai?: boolean;
+}
+
+export interface GenerateKitResult {
+  ok?: boolean;
+  title: string;
+  platform: string;
+  mood: string;
+  project?: string;
+  tags: string[];
+  markdown?: string;
+  body: string;
+  suggested_tasks: Array<{ title: string; priority?: TaskPriority; tags?: string[] }>;
+  created_tasks?: TaskRecord[];
 }
 
 export interface RadarRepo {
@@ -336,11 +379,20 @@ export interface VisualRenderResult {
   note: string;
 }
 
+export interface StoryboardBeatInput {
+  time: string;
+  label: string;
+  copy: string;
+  cmd?: string;
+}
+
 export interface StoryboardInput {
   project: string;
   title: string;
   hook: string;
   demo_steps: string[];
+  mode?: "gif" | "video";
+  beats?: StoryboardBeatInput[];
 }
 
 export interface StoryboardResult {
@@ -1268,6 +1320,7 @@ export function deleteTemplate(
 export function lintContent(
   body: string,
   title?: string,
+  platform?: string,
   fetcher?: Fetcher,
 ): Promise<ApiResult<ContentLintResult>> {
   return requestJson<ContentLintResult>(
@@ -1275,7 +1328,7 @@ export function lintContent(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body, title }),
+      body: JSON.stringify({ body, title, platform }),
     },
     fetcher,
   );
@@ -1390,6 +1443,33 @@ export function syncGitHubBoard(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ repo }),
+    },
+    fetcher,
+  );
+}
+
+export function fetchQueue(
+  fetcher?: Fetcher,
+): Promise<
+  ApiResult<{ items?: QueueJob[]; jobs?: QueueJob[]; active_count?: number } | QueueJob[]>
+> {
+  return requestJson<{ items?: QueueJob[]; jobs?: QueueJob[]; active_count?: number } | QueueJob[]>(
+    "/queue",
+    { method: "GET" },
+    fetcher,
+  );
+}
+
+export function generateKit(
+  input: GenerateKitInput,
+  fetcher?: Fetcher,
+): Promise<ApiResult<GenerateKitResult>> {
+  return requestJson<GenerateKitResult>(
+    "/ai/generate-kit",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
     },
     fetcher,
   );

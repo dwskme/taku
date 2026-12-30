@@ -2,11 +2,13 @@
   import NumberFlow from "@number-flow/svelte";
   import { Separator } from "bits-ui";
   import {
+    Activity,
     AlertTriangle,
     BookOpen,
     Compass,
     ExternalLink,
     Film,
+    FolderGit2,
     Kanban,
     Layers,
     PenLine,
@@ -28,6 +30,7 @@
   import CommandPalette from "./ui/CommandPalette.svelte";
   import Kbd from "./ui/Kbd.svelte";
   import LogsDrawer from "./ui/LogsDrawer.svelte";
+  import QueueDrawer from "./ui/QueueDrawer.svelte";
 
   interface Props {
     children: Snippet;
@@ -63,20 +66,41 @@
 
   const mainClass = $derived.by(() => {
     if (layoutMode === "workbench") {
-      return "mx-auto w-full max-w-[1680px] flex-1 px-6 py-5";
+      return "mx-auto w-full max-w-[1680px] flex-1 px-4 py-5 sm:px-6";
     }
     if (layoutMode === "index") {
-      return "mx-auto w-full max-w-[1200px] flex-1 px-8 py-8";
+      return "mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 sm:px-8 sm:py-8";
     }
-    return "mx-auto w-full max-w-[1080px] flex-1 px-8 py-10";
+    return "mx-auto w-full max-w-[1080px] flex-1 px-4 py-6 sm:px-8 sm:py-10";
   });
 
   $effect(() => {
     void app.refreshHealth();
     void app.refreshApprovals();
+    void app.refreshProjectsList();
+    void app.refreshQueue();
     void fetchLogs({ level: "error", limit: 1 }).then((res) => {
       if (res.ok) app.errorLogCount = res.data.error_count;
     });
+
+    if (typeof EventSource === "undefined") return;
+    const es = new EventSource("/api/events");
+    const onQueue = () => void app.refreshQueue();
+    const onVault = () => {
+      app.deskVersion += 1;
+      void app.refreshProjectsList();
+    };
+    const onLog = () => {
+      void fetchLogs({ level: "error", limit: 1 }).then((res) => {
+        if (res.ok) app.errorLogCount = res.data.error_count;
+      });
+    };
+    es.addEventListener("queue.updated", onQueue);
+    es.addEventListener("vault.changed", onVault);
+    es.addEventListener("log.created", onLog);
+    return () => {
+      es.close();
+    };
   });
 
   function handleNav(e: MouseEvent, to: string) {
@@ -87,7 +111,7 @@
 
 <div class="flex min-h-screen w-full bg-canvas text-ink">
   <aside class="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col border-r border-rule bg-surface px-3.5 py-5">
-    <div class="mb-5 flex items-baseline gap-2 px-2">
+    <div class="mb-4 flex items-baseline gap-2 px-2">
       <span class="font-editorial text-2xl font-medium tracking-[-0.025em] text-ink">Taku</span>
       <span class="font-code text-xs text-muted">卓</span>
     </div>
@@ -95,7 +119,7 @@
     <button
       type="button"
       onclick={() => (app.commandOpen = true)}
-      class="mb-5 flex h-8.5 w-full cursor-pointer items-center justify-between rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 text-[13px] text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink active:scale-[0.985]"
+      class="mb-2.5 flex h-8.5 w-full cursor-pointer items-center justify-between rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 text-[13px] text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink active:scale-[0.985]"
     >
       <span class="inline-flex items-center gap-2">
         <Search class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
@@ -103,6 +127,21 @@
       </span>
       <Kbd>⌘K</Kbd>
     </button>
+
+    <div class="mb-4 flex items-center gap-1.5 rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 py-1">
+      <FolderGit2 class="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.85} />
+      <select
+        value={app.activeProject}
+        onchange={(e) => app.setActiveProject(e.currentTarget.value)}
+        aria-label="Active project session"
+        class="h-6 min-w-0 flex-1 cursor-pointer bg-transparent font-code text-xs text-ink"
+      >
+        <option value="">All Projects</option>
+        {#each app.availableProjects as p (p.slug)}
+          <option value={p.slug}>{p.title}</option>
+        {/each}
+      </select>
+    </div>
 
     <nav class="flex flex-1 flex-col gap-0.5" aria-label="Workspace navigation">
       {#each navItems as item (item.to)}
@@ -195,30 +234,47 @@
   </aside>
 
   <div class="flex min-w-0 flex-1 flex-col">
-    <header class="flex h-12 shrink-0 items-center justify-between border-b border-rule bg-canvas px-8">
-      <div class="flex items-center gap-4 text-xs">
-        <span class="font-code text-muted">~/StudioVault</span>
+    <header class="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-rule bg-canvas px-4 sm:px-8">
+      <div class="flex min-w-0 items-center gap-3 text-xs">
+        <span class="max-w-[120px] truncate font-code text-muted sm:max-w-none">~/StudioVault</span>
         <a
           href={obsidianUrl()}
-          class="inline-flex items-center gap-1.5 text-accent-ink transition-opacity duration-110 hover:underline"
+          class="inline-flex shrink-0 items-center gap-1.5 text-accent-ink transition-opacity duration-110 hover:underline"
         >
           <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
-          <span>Open in Obsidian</span>
+          <span class="hidden sm:inline">Open in Obsidian</span>
+          <span class="sm:hidden">Obsidian</span>
         </a>
       </div>
 
-      <div class="flex items-center gap-2.5 text-xs">
+      <div class="flex shrink-0 items-center gap-2 text-xs">
+        <button
+          type="button"
+          onclick={() => (app.queueOpen = true)}
+          class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] border border-rule bg-surface px-2 text-xs font-medium text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink"
+          aria-label="Open live task queue"
+        >
+          <Activity
+            class={cn("h-3.5 w-3.5 shrink-0", app.activeQueueCount > 0 ? "text-accent" : "text-muted")}
+            strokeWidth={1.85}
+          />
+          <span class="hidden md:inline">Queue</span>
+          {#if app.activeQueueCount > 0}
+            <Badge variant="accent">{app.activeQueueCount}</Badge>
+          {/if}
+        </button>
+
         <button
           type="button"
           onclick={() => (app.logsOpen = true)}
-          class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] border border-rule bg-surface px-2.5 text-xs font-medium text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink"
+          class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] border border-rule bg-surface px-2 text-xs font-medium text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink"
           aria-label="Open diagnostic logs"
         >
           <AlertTriangle
             class={cn("h-3.5 w-3.5 shrink-0", app.errorLogCount > 0 ? "text-danger" : "text-muted")}
             strokeWidth={1.85}
           />
-          <span>Logs</span>
+          <span class="hidden md:inline">Logs</span>
           {#if app.errorLogCount > 0}
             <Badge variant="danger">{app.errorLogCount}</Badge>
           {/if}
@@ -226,18 +282,19 @@
 
         <button
           type="button"
-          onclick={() => app.openAsk()}
+          onclick={() => app.openAsk(app.activeProject ? `Active project: ${app.activeProject}` : "")}
           class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] border border-rule-strong bg-raised/70 px-2.5 text-xs font-medium text-ink shadow-[var(--shadow-control)] transition-[background-color,border-color] duration-110 hover:bg-raised active:scale-[0.98]"
         >
           <Sparkles class="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.85} />
           <span>Ask AI</span>
         </button>
 
-        {#if app.health}
-          <span class="hidden font-code text-ink-2 sm:inline">{app.health.engine} engine</span>
-          <span class="hidden font-code text-muted tabular-nums md:inline">127.0.0.1:4177</span>
+        {#if app.healthStatus === "online" && app.health}
+          <span class="hidden font-code text-ink-2 lg:inline">{app.health.engine} engine</span>
+        {:else if app.healthStatus === "offline"}
+          <Badge variant="warn">Offline</Badge>
         {:else}
-          <Badge variant="warn">Offline preview</Badge>
+          <span class="hidden font-code text-muted lg:inline">connecting...</span>
         {/if}
       </div>
     </header>
@@ -253,3 +310,4 @@
 <ApprovalsDrawer />
 <AskAntigravitySheet />
 <LogsDrawer />
+<QueueDrawer />
