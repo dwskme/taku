@@ -111,9 +111,23 @@ pub struct KirokuStatus {
 }
 
 @derive(std.Json, Eq, Show)
+pub struct FocusItem {
+    pub text: str
+    pub done: bool
+}
+
+@derive(std.Json, Eq, Show)
+pub struct FocusUpdateRequest {
+    pub text: str
+    pub done: Option<bool> = .None
+    pub toggle: bool = false
+}
+
+@derive(std.Json, Eq, Show)
 pub struct DailyBrief {
     pub date: str
     pub backlog: Vec<str>
+    pub backlog_items: Vec<FocusItem> = []
     pub reminders: Vec<str>
     pub kiroku_count: u64
     pub pending_approvals: u64

@@ -449,3 +449,82 @@ test "Wave 2: decisions CRUD, visual render fallback, storyboard+VHS, webhooks, 
         }
     }
 }
+
+test "v0.6: real Kiroku media table query, daily focus toggle/add, and media file serving + traversal guard" {
+    provide { std.sys.Host } {
+        let vault_dir = std.r#test.TempDir.with_prefix("taku-v06-vault-")?
+        defer std.r#test.TempDir.close(move vault_dir)?
+        let vault_path = vault_dir.path().clone()
+        let db_path = std.path.join(std.path.join(vault_path, ".taku"), "index.db")
+        let kiroku_path = std.path.join(vault_path, "kiroku.db")
+
+        // Create mock Kiroku DB matching real ~/.kiroku/library.db `media` table
+        {
+            let kdb = bsqlite.Database.open_rw(kiroku_path)?
+            defer bsqlite.Database.close(move kdb)
+            let _ = kdb.exec("""
+                CREATE TABLE media (
+                    id INTEGER PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    type TEXT,
+                    status TEXT,
+                    current_season INTEGER,
+                    deleted_at TEXT,
+                    updated_at TEXT
+                );
+            """)?
+            let _ = kdb.exec("""
+                INSERT INTO media (title, type, status, current_season, deleted_at, updated_at) VALUES
+                    ('Frieren', 'anime', 'watching', 1, NULL, '2026-12-30'),
+                    ('Dune Messiah', 'book', 'reading', NULL, NULL, '2026-12-29'),
+                    ('Deleted Show', 'anime', 'watching', 2, '2026-12-01', '2026-12-30'),
+                    ('Finished Film', 'movie', 'completed', NULL, NULL, '2026-12-30');
+            """)?
+        }
+
+        // Write a test SVG asset under media/taku/arch.svg
+        let media_proj = std.path.join(std.path.join(vault_path, "media"), "taku")
+        std.sys.Fs.make_dir_all(media_proj)?
+        std.sys.write_text(std.path.join(media_proj, "arch.svg"), "<svg><circle r=\"5\"/></svg>")?
+
+        let cfg = TakuConfig {
+            vault_path: vault_path.clone()
+            db_path: db_path
+            kiroku_db_path: kiroku_path
+            enable_reminders: false
+        }
+
+        provide { TakuApi.Live(cfg), TakuCorsApp(cfg.cors_origin), http.Call.Loopback } {
+            let api = TakuApi.Http.Client { base: "http://127.0.0.1:4177" }
+
+            // Kiroku reads real `media` table, filters out deleted & completed
+            let kiroku = api.kiroku()?
+            assert kiroku.available == true
+            assert kiroku.items.len() == 2
+            assert kiroku.items[0].title == "Frieren"
+            assert kiroku.items[0].progress == "1"
+            assert kiroku.items[1].title == "Dune Messiah"
+
+            // Daily focus add & toggle persists to daily/backlog.md
+            let d1 = api.update_daily_focus(FocusUpdateRequest { text: "Ship v0.6.0-beta" })?
+            assert d1.backlog_items.len() == 1
+            assert d1.backlog_items[0].text == "Ship v0.6.0-beta"
+            assert d1.backlog_items[0].done == false
+
+            let d2 = api.update_daily_focus(FocusUpdateRequest { text: "Ship v0.6.0-beta", toggle: true })?
+            assert d2.backlog_items.len() == 1
+            assert d2.backlog_items[0].done == true
+            let raw_backlog = std.sys.Fs.read_text(std.path.join(std.path.join(vault_path, "daily"), "backlog.md"))?
+            assert raw_backlog.contains("- [x] Ship v0.6.0-beta")
+
+            // Media file serving returns raw SVG with image/svg+xml
+            let svg_resp = http.call(.Get, "/api/media/file/taku/arch.svg")
+            assert svg_resp.status == 200
+            assert svg_resp.content_type == "image/svg+xml"
+
+            // Traversal / bad filename rejected with 400
+            let bad_resp = http.call(.Get, "/api/media/file/taku/..secret.svg")
+            assert bad_resp.status == 400
+        }
+    }
+}

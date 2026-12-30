@@ -58,6 +58,10 @@ pub service TakuApi {
     @http.get(path: "/api/daily")
     fn daily() -> DailyBrief fails { std.sys.IoError }
 
+    @http.post(path: "/api/daily/focus")
+    @http.body(req)
+    fn update_daily_focus(req: FocusUpdateRequest) -> DailyBrief fails { std.sys.IoError, std.Malformed }
+
     @http.get(path: "/api/tools/status")
     fn tools_status() -> Vec<ToolStatus>
 
@@ -70,6 +74,9 @@ pub service TakuApi {
 
     @http.get(path: "/api/media")
     fn list_media() -> Vec<MediaAsset> fails { std.sys.IoError }
+
+    @http.get(path: "/api/media/file/{project}/{filename}")
+    fn media_file(project: str, filename: str) -> http.Response fails { std.sys.IoError, std.Malformed, std.NotFound }
 
     @http.post(path: "/api/visual/render")
     @http.body(req)
@@ -288,6 +295,10 @@ pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs, std.sys.
         read_daily_brief(config)?
     }
 
+    fn update_daily_focus(req: FocusUpdateRequest) -> DailyBrief fails { std.sys.IoError, std.Malformed } {
+        taku_backend.update_daily_focus(config, req)?
+    }
+
     fn tools_status() -> Vec<ToolStatus> {
         probe_tools_status()
     }
@@ -310,6 +321,11 @@ pub layer TakuApi.Live(config: TakuConfig): TakuApi needs { std.sys.Fs, std.sys.
 
     fn list_media() -> Vec<MediaAsset> fails { std.sys.IoError } {
         list_media_assets(config.vault_path)?
+    }
+
+    fn media_file(project: str, filename: str) -> http.Response fails { std.sys.IoError, std.Malformed, std.NotFound } {
+        let (bytes, ct) = read_media_file(config.vault_path, project, filename)?
+        http.Response.bytes(200, move bytes).with_content_type(ct)
     }
 
     fn render_visual(req: VisualRenderRequest) -> VisualRenderResult fails { std.sys.IoError, std.Malformed } {
