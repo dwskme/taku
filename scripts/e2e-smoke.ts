@@ -523,7 +523,46 @@ async function runHttpSmoke(vaultDir: string) {
 		assert(badClip.status === 400, `clip invalid protocol status ${badClip.status}`);
 		check("GET/POST/DELETE /api/rss + POST /api/library/clip validation");
 
-		console.log(`HTTP E2E passed: ${passed}/28 checks`);
+		// 29. GET /api/projects/:slug/git-diff + GET /api/digest/weekly
+		const diffRes = (await (
+			await fetch(`${baseUrl}/api/projects/custom-app/git-diff`)
+		).json()) as { available: boolean; commits: unknown[] };
+		assert(diffRes.available === false && Array.isArray(diffRes.commits), "git-diff graceful non-git");
+		const digest = (await (await fetch(`${baseUrl}/api/digest/weekly`)).json()) as {
+			week_start: string;
+			week_end: string;
+			markdown: string;
+		};
+		assert(Boolean(digest.week_start) && digest.markdown.includes("Weekly Ship Digest"), "weekly digest");
+		check("GET /api/projects/:slug/git-diff + GET /api/digest/weekly");
+
+		// 30. POST /api/visual/render (tool=svg browser-first save) + POST /api/github/sync-board fallback
+		const svgSave = (await (
+			await fetch(`${baseUrl}/api/visual/render`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					tool: "svg",
+					project: "custom-app",
+					name: "social-card",
+					source: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect width="100" height="50"/></svg>',
+				}),
+			})
+		).json()) as { status: string; output_path: string };
+		assert(svgSave.status === "rendered" && svgSave.output_path === "media/custom-app/social-card.svg", "visual svg save");
+		const savedSvgFetch = await fetch(`${baseUrl}/api/media/file/custom-app/social-card.svg`);
+		assert(savedSvgFetch.status === 200, "fetch saved svg asset");
+		const syncRes = (await (
+			await fetch(`${baseUrl}/api/github/sync-board`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ path: vaultDir }),
+			})
+		).json()) as { ok: boolean; synced: number };
+		assert(syncRes.ok === false && syncRes.synced === 0, "github sync-board graceful fallback");
+		check("POST /api/visual/render (svg) + POST /api/github/sync-board");
+
+		console.log(`HTTP E2E passed: ${passed}/30 checks`);
 	} finally {
 		try {
 			server.kill("SIGTERM");
@@ -597,7 +636,7 @@ async function runMcpSmoke(vaultDir: string) {
 
 	const listResp = JSON.parse(lines[1]) as { id: number; result?: { tools?: { name: string }[] } };
 	const tools = listResp.result?.tools ?? [];
-	assert(listResp.id === 2 && tools.length === 19, `mcp tools/list expected 19 tools, got ${tools.length}`);
+	assert(listResp.id === 2 && tools.length === 20, `mcp tools/list expected 20 tools, got ${tools.length}`);
 
 	const promptsResp = JSON.parse(lines[2]) as {
 		id: number;
