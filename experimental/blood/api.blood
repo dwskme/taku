@@ -5,7 +5,7 @@ pub struct TakuConfig {
     pub db_path: str
     pub cors_origin: str = "http://localhost:5173"
     pub dev_roots: Vec<str> = []
-    pub site_root: str = "/Users/dwskme/Development/web/samirkc.dev"
+    pub site_root: str = "~/Development/web/samirkc.dev"
     pub kiroku_db_path: str = ""
     pub enable_reminders: bool = false
 }

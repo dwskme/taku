@@ -17,7 +17,7 @@ priv fn resolve_config() -> TakuConfig needs { std.sys.Env } {
     let vault_path = std.sys.Env.var("TAKU_VAULT_PATH") ?? std.path.join(home, "StudioVault")
     let db_path = std.sys.Env.var("TAKU_DB_PATH") ?? std.path.join(std.path.join(vault_path, ".taku"), "index.db")
     let cors_origin = std.sys.Env.var("TAKU_CORS_ORIGIN") ?? "http://localhost:5173"
-    let site_root = std.sys.Env.var("TAKU_SITE_ROOT") ?? "/Users/dwskme/Development/web/samirkc.dev"
+    let site_root = std.sys.Env.var("TAKU_SITE_ROOT") ?? std.path.join(home, "Development/web/samirkc.dev")
     let kiroku_db_path = std.sys.Env.var("TAKU_KIROKU_DB") ?? std.path.join(std.path.join(home, ".kiroku"), "library.db")
     let dev_roots: Vec<str> = match std.sys.Env.var("TAKU_DEV_ROOTS") {
         .Some(raw) => parse_dev_roots(raw)
