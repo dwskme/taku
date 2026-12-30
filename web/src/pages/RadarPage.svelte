@@ -2,16 +2,20 @@
   import NumberFlow from "@number-flow/svelte";
   import { Dialog } from "bits-ui";
   import {
+    Archive,
     CheckCircle2,
     ExternalLink,
+    FolderOpen,
     GitBranch,
     Loader2,
     PenLine,
+    Pin,
     Plus,
     RefreshCw,
     Save,
     Search,
     Star,
+    Trash2,
     X,
   } from "lucide-svelte";
   import { toast } from "svelte-sonner";
@@ -25,6 +29,8 @@
     type RadarRepo,
     closeGitHubIssue,
     createGitHubIssue,
+    createProject,
+    deleteProject,
     fetchGitHubIssues,
     fetchGitHubRepo,
     fetchProjects,
@@ -32,6 +38,8 @@
     repoDisplayName,
     repoLatestCommit,
     scanRadar,
+    slugifyTitle,
+    updateProject,
   } from "../lib/api";
   import { obsidianUrl } from "../lib/obsidian";
   import { app } from "../lib/state.svelte";
@@ -72,6 +80,88 @@
   let filterQuery = $state("");
   let scanning = $state(false);
   let statusLine = $state("Starter list loaded. Run a scan to index configured dev roots.");
+
+  // Add Custom Project drawer (git or non-git)
+  let addOpen = $state(false);
+  let newProjTitle = $state("");
+  let newProjSummary = $state("");
+  let newProjTech = $state("");
+  let newProjPath = $state("");
+  let creatingProj = $state(false);
+
+  async function handleCreateProject(e: SubmitEvent) {
+    e.preventDefault();
+    if (!newProjTitle.trim() || creatingProj) return;
+    creatingProj = true;
+    const slug = slugifyTitle(newProjTitle);
+    const res = await createProject({
+      slug,
+      title: newProjTitle.trim(),
+      summary: newProjSummary.trim(),
+      repo_path: newProjPath.trim() || undefined,
+      tech: newProjTech
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      status: "active",
+    });
+    creatingProj = false;
+
+    if (res.ok) {
+      repos = [
+        {
+          slug: res.data.slug,
+          name: res.data.title,
+          summary: res.data.summary,
+          tech: res.data.tech ?? [],
+          repo_path: res.data.repo_path,
+        },
+        ...repos.filter((r) => r.slug !== res.data.slug),
+      ];
+      newProjTitle = "";
+      newProjSummary = "";
+      newProjTech = "";
+      newProjPath = "";
+      addOpen = false;
+      toast.success(`Added project ${res.data.title}`);
+      return;
+    }
+    if (res.offline) toast.info("Backend offline");
+    else toast.error(`Create failed (${res.status})`);
+  }
+
+  async function handleArchiveProject(repo: RadarRepo) {
+    const res = await updateProject(repo.slug, {
+      title: repoDisplayName(repo),
+      summary: repo.summary,
+      status: "archived",
+    });
+    if (res.ok) {
+      toast.success(`Archived ${repoDisplayName(repo)}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
+
+  async function handlePinProject(repo: RadarRepo) {
+    const res = await updateProject(repo.slug, {
+      title: repoDisplayName(repo),
+      summary: repo.summary,
+      pinned: true,
+    });
+    if (res.ok) {
+      toast.success(`Pinned ${repoDisplayName(repo)}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
+
+  async function handleDeleteProject(repo: RadarRepo) {
+    repos = repos.filter((r) => r.slug !== repo.slug);
+    const res = await deleteProject(repo.slug);
+    if (res.ok) toast.success(`Removed ${repoDisplayName(repo)}`);
+    else if (res.offline) toast.info("Removed locally (backend offline)");
+  }
 
   // GitHub Inspector slide-over state
   let ghOpen = $state(false);
@@ -314,7 +404,7 @@
   <header class="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-6">
     <div class="space-y-1.5">
       <div class="flex flex-wrap items-baseline gap-3">
-        <h1 class="font-editorial text-[28px] font-normal leading-[1.18] tracking-[-0.015em] text-ink">
+        <h1 class="font-editorial text-[28px] font-medium leading-[1.16] tracking-[-0.02em] text-ink">
           Project Radar
         </h1>
         <span class="font-code text-xs text-muted tabular-nums">
@@ -322,18 +412,24 @@
         </span>
       </div>
       <p class="text-sm text-muted">
-        Reads README heads, manifests, recent commits, and tags without bulk-reading source trees.
+        Reads README heads, manifests, recent commits, and tags — or add any non-git project.
       </p>
     </div>
 
-    <Button variant="accent" loading={scanning} onclick={() => void handleScan()}>
-      {#if scanning}
-        <Loader2 class="h-3.5 w-3.5 animate-spin" />
-      {:else}
-        <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.75} />
-      {/if}
-      <span>{scanning ? "Scanning..." : "Scan Repositories"}</span>
-    </Button>
+    <div class="flex flex-wrap items-center gap-2">
+      <Button variant="default" onclick={() => (addOpen = true)}>
+        <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+        <span>Add Project</span>
+      </Button>
+      <Button variant="accent" loading={scanning} onclick={() => void handleScan()}>
+        {#if scanning}
+          <Loader2 class="h-3.5 w-3.5 animate-spin" />
+        {:else}
+          <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
+        {/if}
+        <span>{scanning ? "Scanning..." : "Scan Repositories"}</span>
+      </Button>
+    </div>
   </header>
 
   <div class="flex flex-wrap items-center justify-between gap-4">
@@ -371,9 +467,13 @@
         >
           <div class="min-w-0 space-y-1.5">
             <div class="flex flex-wrap items-baseline gap-2.5">
-              <h2 class="font-editorial text-xl font-normal leading-[1.28] tracking-[-0.01em] text-ink">
+              <button
+                type="button"
+                onclick={() => app.navigate(`/projects/${repo.slug}`)}
+                class="cursor-pointer text-left font-editorial text-xl font-medium leading-[1.28] tracking-[-0.01em] text-ink hover:text-accent-ink"
+              >
                 {repoDisplayName(repo)}
-              </h2>
+              </button>
               {#each repo.tech.slice(0, 4) as tag (tag)}
                 <Badge variant="muted">{tag}</Badge>
               {/each}
@@ -395,28 +495,103 @@
             {/if}
           </div>
 
-          <div class="flex shrink-0 items-center gap-2">
+          <div class="flex flex-wrap shrink-0 items-center gap-1.5">
+            <Button
+              variant="default"
+              size="sm"
+              onclick={() => app.navigate(`/projects/${repo.slug}`)}
+            >
+              <FolderOpen class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+              <span>Workspace</span>
+            </Button>
             <Button variant="ghost" size="sm" onclick={() => void openGitHubInspector(repo)}>
-              <GitBranch class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <GitBranch class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
               <span>GitHub</span>
             </Button>
-            <a
-              href={obsidianUrl(`projects/${repo.slug}.md`)}
-              class="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-xs font-medium text-muted transition-[background-color,color] duration-120 hover:bg-raised hover:text-ink"
-            >
-              <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>Obsidian</span>
-            </a>
-            <Button variant="default" size="sm" onclick={() => app.openStudioWithRepo(repo)}>
-              <PenLine class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>Draft Post</span>
+            <Button variant="ghost" size="sm" onclick={() => app.openStudioWithRepo(repo)}>
+              <PenLine class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+              <span>Draft</span>
             </Button>
+            <button
+              type="button"
+              onclick={() => void handlePinProject(repo)}
+              title="Pin project"
+              aria-label={`Pin ${repoDisplayName(repo)}`}
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+            >
+              <Pin class="h-3.5 w-3.5" strokeWidth={1.85} />
+            </button>
+            <button
+              type="button"
+              onclick={() => void handleArchiveProject(repo)}
+              title="Archive project"
+              aria-label={`Archive ${repoDisplayName(repo)}`}
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+            >
+              <Archive class="h-3.5 w-3.5" strokeWidth={1.85} />
+            </button>
+            <button
+              type="button"
+              onclick={() => void handleDeleteProject(repo)}
+              title="Remove project"
+              aria-label={`Remove ${repoDisplayName(repo)}`}
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-danger-soft hover:text-danger"
+            >
+              <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+            </button>
           </div>
         </div>
       {/each}
     </div>
   {/if}
 </div>
+
+<Dialog.Root bind:open={addOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
+    <Dialog.Content
+      class="taku-sheet-anim fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col border-l border-rule-strong bg-overlay text-ink shadow-[var(--shadow-overlay)]"
+    >
+      <div class="flex items-center justify-between border-b border-rule px-6 py-4">
+        <Dialog.Title class="font-editorial text-xl font-medium tracking-[-0.01em] text-ink">
+          Add custom project
+        </Dialog.Title>
+        <Dialog.Close
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+          aria-label="Close add project"
+        >
+          <X class="h-4 w-4" strokeWidth={1.85} />
+        </Dialog.Close>
+      </div>
+
+      <form onsubmit={(e) => void handleCreateProject(e)} class="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+        <Dialog.Description class="text-xs leading-relaxed text-muted">
+          Track any project — local git repo, writing series, client engagement, or research track.
+        </Dialog.Description>
+        <div class="space-y-1.5">
+          <label for="new-proj-title" class="text-xs font-medium text-ink-2">Project name</label>
+          <Input id="new-proj-title" required surface="sunken" bind:value={newProjTitle} placeholder="Q2 Architecture Book" />
+        </div>
+        <div class="space-y-1.5">
+          <label for="new-proj-sum" class="text-xs font-medium text-ink-2">Summary</label>
+          <Textarea id="new-proj-sum" rows={3} surface="sunken" bind:value={newProjSummary} placeholder="One-line goal or scope..." />
+        </div>
+        <div class="space-y-1.5">
+          <label for="new-proj-tech" class="text-xs font-medium text-ink-2">Tags / Stack (comma-separated)</label>
+          <Input id="new-proj-tech" surface="sunken" bind:value={newProjTech} placeholder="writing, rust, design" class="font-code text-xs" />
+        </div>
+        <div class="space-y-1.5">
+          <label for="new-proj-path" class="text-xs font-medium text-ink-2">Local folder path (optional)</label>
+          <Input id="new-proj-path" surface="sunken" bind:value={newProjPath} placeholder="~/Development/..." class="font-code text-xs" />
+        </div>
+        <Button type="submit" variant="accent" loading={creatingProj}>
+          <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>{creatingProj ? "Adding..." : "Create Project"}</span>
+        </Button>
+      </form>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
 
 <Dialog.Root bind:open={ghOpen}>
   <Dialog.Portal>

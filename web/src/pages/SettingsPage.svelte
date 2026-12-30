@@ -1,19 +1,38 @@
 <script lang="ts">
-  import { Check, Copy, Download, Loader2, Plug, RefreshCw, Save, Terminal } from "lucide-svelte";
+  import {
+    Check,
+    Copy,
+    Download,
+    Loader2,
+    Palette,
+    Plug,
+    Plus,
+    RefreshCw,
+    Save,
+    Terminal,
+    Trash2,
+  } from "lucide-svelte";
   import { toast } from "svelte-sonner";
   import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
   import Input from "../components/ui/Input.svelte";
   import {
+    type PluginCatalogEntry,
     type PluginDescriptor,
     type TakuTomlSettings,
     type ToolStatus,
+    createPlugin,
+    deletePlugin,
     fetchPlugins,
     fetchSettings,
     fetchToolsStatus,
     saveSettings,
+    slugifyTitle,
     streamToolInstall,
+    togglePlugin,
   } from "../lib/api";
+  import { cn } from "../lib/cn";
+  import { THEMES, app } from "../lib/state.svelte";
 
   const INSTALLABLE_TOOLS = [
     "d2",
@@ -25,6 +44,8 @@
     "vale",
     "ffmpeg",
     "asciinema",
+    "hl",
+    "lnav",
   ] as const;
 
   const DEFAULT_SETTINGS: TakuTomlSettings = {
@@ -78,8 +99,14 @@
   let installLog = $state("");
 
   let plugins = $state<PluginDescriptor[]>([]);
+  let catalog = $state<PluginCatalogEntry[]>([]);
   let mcpConfigSnippet = $state(MCP_CONFIG_SNIPPET);
   let copiedMcp = $state(false);
+
+  let newPluginName = $state("");
+  let newPluginDesc = $state("");
+  let newPluginKind = $state("mcp");
+  let addingPlugin = $state(false);
 
   async function loadAll() {
     const [settingsRes, toolsRes, pluginsRes] = await Promise.all([
@@ -100,6 +127,7 @@
     }
     if (pluginsRes.ok) {
       plugins = Array.isArray(pluginsRes.data.plugins) ? pluginsRes.data.plugins : [];
+      catalog = Array.isArray(pluginsRes.data.catalog) ? pluginsRes.data.catalog : [];
       if (pluginsRes.data.mcp_config_snippet) {
         mcpConfigSnippet = JSON.stringify(pluginsRes.data.mcp_config_snippet, null, 2);
       }
@@ -173,8 +201,7 @@
         toast.error(`Install failed: ${msg}`);
       },
       onDone: (data) => {
-        const ok = data.ok !== false;
-        if (ok) {
+        if (data.ok !== false) {
           toast.success(`Installed ${name}`);
         }
       },
@@ -183,6 +210,74 @@
     installingTool = null;
     const toolsRes = await fetchToolsStatus();
     if (toolsRes.ok) tools = toolsRes.data;
+  }
+
+  async function handleTogglePlugin(plugin: PluginDescriptor) {
+    const next = plugin.enabled === false;
+    plugins = plugins.map((p) => (p.id === plugin.id ? { ...p, enabled: next } : p));
+    const res = await togglePlugin(plugin.id, next);
+    if (res.ok) {
+      toast.success(`${next ? "Enabled" : "Disabled"} ${plugin.name}`);
+      await loadAll();
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
+
+  async function handleAddPlugin(e: SubmitEvent) {
+    e.preventDefault();
+    if (!newPluginName.trim() || addingPlugin) return;
+    addingPlugin = true;
+    const id = slugifyTitle(newPluginName);
+    const res = await createPlugin({
+      id,
+      name: newPluginName.trim(),
+      kind: newPluginKind,
+      description: newPluginDesc.trim() || "Custom vault plugin",
+      enabled: true,
+    });
+    addingPlugin = false;
+
+    if (res.ok) {
+      newPluginName = "";
+      newPluginDesc = "";
+      toast.success(`Added plugin ${res.data.name}`);
+      await loadAll();
+      return;
+    }
+    if (res.offline) toast.info("Backend offline");
+    else toast.error(`Failed to add plugin (${res.status})`);
+  }
+
+  async function handleInstallCatalogEntry(entry: PluginCatalogEntry) {
+    const payload = entry.template ?? {
+      id: entry.id,
+      name: entry.name,
+      kind: entry.kind || "mcp",
+      description: entry.description,
+      enabled: true,
+    };
+    const res = await createPlugin({ ...payload, id: entry.id, name: entry.name });
+    if (res.ok) {
+      toast.success(`Installed ${entry.name} template into ~/StudioVault/plugins`);
+      await loadAll();
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Install failed (${res.status})`);
+    }
+  }
+
+  async function handleRemovePlugin(plugin: PluginDescriptor) {
+    const res = await deletePlugin(plugin.id);
+    if (res.ok) {
+      plugins = plugins.filter((p) => p.id !== plugin.id);
+      toast.success(`Removed ${plugin.name}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Remove failed (${res.status})`);
+    }
   }
 
   async function copyMcpConfig() {
@@ -202,22 +297,59 @@
 <div class="space-y-10">
   <header class="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-6">
     <div class="space-y-1.5">
-      <h1 class="font-editorial text-[28px] font-normal leading-[1.18] tracking-[-0.015em] text-ink">
+      <h1 class="font-editorial text-[28px] font-medium leading-[1.16] tracking-[-0.02em] text-ink">
         Settings & Plugins
       </h1>
       <p class="text-sm text-muted">
-        Configure <span class="font-code text-ink-2">{configPath}</span>, install native CLI tools,
-        and manage local app plugins and MCP bridges.
+        Choose a studio theme, edit <span class="font-code text-ink-2">{configPath}</span>, install
+        native CLI tools, and manage plugins and MCP bridges.
       </p>
     </div>
 
     <Button variant="ghost" size="sm" onclick={() => void loadAll()}>
-      <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.75} />
+      <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
       <span>Reload</span>
     </Button>
   </header>
 
-  <section class="space-y-5">
+  <section class="space-y-4">
+    <div class="flex items-center gap-2">
+      <Palette class="h-4 w-4 text-accent" strokeWidth={1.85} />
+      <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Studio Theme</h2>
+    </div>
+
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {#each THEMES as t (t.id)}
+        <button
+          type="button"
+          onclick={() => app.setTheme(t.id)}
+          aria-pressed={app.theme === t.id}
+          class={cn(
+            "flex cursor-pointer items-center gap-3.5 rounded-[var(--radius-panel)] border bg-surface p-3.5 text-left transition-[border-color,background-color] duration-110 hover:border-rule-strong",
+            app.theme === t.id
+              ? "border-accent shadow-[var(--shadow-panel)]"
+              : "border-rule",
+          )}
+        >
+          <span
+            class={cn("h-8 w-8 shrink-0 rounded-full border border-rule-strong", t.swatchClass)}
+            aria-hidden="true"
+          ></span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-medium text-ink">{t.label}</span>
+              {#if app.theme === t.id}
+                <Badge variant="accent">active</Badge>
+              {/if}
+            </div>
+            <div class="truncate text-xs text-muted">{t.vibe}</div>
+          </div>
+        </button>
+      {/each}
+    </div>
+  </section>
+
+  <section class="space-y-5 border-t border-rule pt-8">
     <div class="flex items-baseline justify-between gap-2">
       <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Workspace configuration</h2>
       {#if offline}
@@ -301,7 +433,7 @@
           {#if saving}
             <Loader2 class="h-3.5 w-3.5 animate-spin" />
           {:else}
-            <Save class="h-3.5 w-3.5" strokeWidth={1.75} />
+            <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
           {/if}
           <span>{saving ? "Saving..." : "Save taku.toml"}</span>
         </Button>
@@ -319,7 +451,7 @@
       {#each toolRows as t (t.name)}
         <li class="flex flex-wrap items-center justify-between gap-3 px-1.5 py-3 transition-colors duration-100 hover:bg-surface/65">
           <div class="flex min-w-0 items-center gap-3">
-            <Terminal class="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={1.75} />
+            <Terminal class="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={1.85} />
             <span class="font-code text-xs font-medium text-ink">{t.name}</span>
             <Badge variant={!offline && t.installed ? "ok" : "muted"}>
               {offline ? "offline" : t.installed ? "installed" : "missing"}
@@ -343,7 +475,7 @@
                 <Loader2 class="h-3.5 w-3.5 animate-spin" />
                 <span>Installing...</span>
               {:else}
-                <Download class="h-3.5 w-3.5" strokeWidth={1.75} />
+                <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
                 <span>Install</span>
               {/if}
             </Button>
@@ -357,12 +489,12 @@
     {/if}
   </section>
 
-  <section class="space-y-5 border-t border-rule pt-8">
+  <section class="space-y-6 border-t border-rule pt-8">
     <div class="flex flex-wrap items-baseline justify-between gap-3">
       <div class="space-y-1">
         <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Plugins & MCP Hub</h2>
         <p class="text-xs text-muted">
-          Built-in local adapters plus custom manifests in
+          Enable, disable, add, or remove local plugins in
           <span class="font-code text-ink-2">~/StudioVault/plugins/*/taku-plugin.json</span>.
         </p>
       </div>
@@ -371,48 +503,114 @@
           <Check class="h-3.5 w-3.5 text-ok" strokeWidth={2} />
           <span>Copied MCP Config</span>
         {:else}
-          <Copy class="h-3.5 w-3.5" strokeWidth={1.75} />
+          <Copy class="h-3.5 w-3.5" strokeWidth={1.85} />
           <span>Copy Antigravity MCP Config</span>
         {/if}
       </Button>
     </div>
 
+    <form onsubmit={(e) => void handleAddPlugin(e)} class="flex flex-wrap items-center gap-2">
+      <Input
+        surface="surface"
+        bind:value={newPluginName}
+        placeholder="Custom plugin name..."
+        aria-label="Custom plugin name"
+        class="h-8.5 w-48 text-xs"
+      />
+      <Input
+        surface="surface"
+        bind:value={newPluginDesc}
+        placeholder="Short description..."
+        aria-label="Custom plugin description"
+        class="h-8.5 min-w-[200px] flex-1 text-xs"
+      />
+      <select
+        bind:value={newPluginKind}
+        aria-label="Plugin kind"
+        class="h-8.5 rounded-[var(--radius-control)] border border-rule bg-surface px-2.5 font-code text-xs text-ink"
+      >
+        <option value="mcp">mcp</option>
+        <option value="adapter">adapter</option>
+        <option value="ui">ui</option>
+      </select>
+      <Button type="submit" variant="accent" size="sm" loading={addingPlugin} class="h-8.5 px-3">
+        <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+        <span>Add Plugin</span>
+      </Button>
+    </form>
+
     {#if plugins.length > 0}
       <ul class="divide-y divide-rule border-t border-b border-rule">
         {#each plugins as plugin (plugin.id)}
-          <li class="flex flex-wrap items-baseline justify-between gap-3 px-1.5 py-3.5 transition-colors duration-100 hover:bg-surface/65">
+          <li class="flex flex-wrap items-center justify-between gap-3 px-1.5 py-3.5 transition-colors duration-100 hover:bg-surface/65">
             <div class="min-w-0 space-y-1">
               <div class="flex flex-wrap items-center gap-2.5">
-                <Plug class="h-3.5 w-3.5 shrink-0 text-muted" strokeWidth={1.75} />
+                <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] border border-rule bg-raised">
+                  <Plug class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+                </div>
                 <span class="text-sm font-medium text-ink">{plugin.name}</span>
                 {#if plugin.kind}
                   <Badge variant="muted">{plugin.kind}</Badge>
                 {/if}
                 <Badge variant={plugin.enabled !== false && plugin.status !== "unavailable" ? "ok" : "muted"}>
-                  {plugin.status || (plugin.enabled !== false ? "connected" : "disabled")}
+                  {plugin.enabled === false ? "disabled" : plugin.status || "connected"}
                 </Badge>
               </div>
               {#if plugin.description}
                 <p class="text-xs text-muted">{plugin.description}</p>
               {/if}
             </div>
-            {#if plugin.capabilities && plugin.capabilities.length > 0}
-              <div class="flex flex-wrap gap-1.5">
-                {#each plugin.capabilities.slice(0, 4) as cap (cap)}
-                  <Badge variant="muted">{cap}</Badge>
-                {/each}
-              </div>
-            {/if}
+            <div class="flex items-center gap-2">
+              <Button variant="default" size="sm" onclick={() => void handleTogglePlugin(plugin)}>
+                <span>{plugin.enabled === false ? "Enable" : "Disable"}</span>
+              </Button>
+              {#if plugin.source === "vault" || plugin.manifest_path}
+                <Button variant="danger" size="sm" onclick={() => void handleRemovePlugin(plugin)}>
+                  <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+                  <span>Remove</span>
+                </Button>
+              {/if}
+            </div>
           </li>
         {/each}
       </ul>
     {:else}
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-b border-rule py-4">
-        <p class="text-sm text-muted">
-          {offline
-            ? "Start taku-backend to inspect connected plugins and manifests."
-            : "No plugins reported yet."}
-        </p>
+      <div class="border-t border-b border-rule py-4 text-sm text-muted">
+        {offline
+          ? "Start taku-backend to inspect connected plugins and manifests."
+          : "No plugins installed yet."}
+      </div>
+    {/if}
+
+    {#if catalog.length > 0}
+      <div class="space-y-3 pt-2">
+        <div class="flex items-baseline justify-between">
+          <h3 class="text-xs font-medium text-ink">Experimental & Coming Soon Catalog</h3>
+          <span class="font-code text-[11px] text-muted tabular-nums">{catalog.length} templates</span>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {#each catalog as item (item.id)}
+            <div class="flex flex-col justify-between gap-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 shadow-[var(--shadow-panel)]">
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-medium text-ink">{item.name}</span>
+                  <Badge variant={item.stage === "experimental" ? "warn" : "muted"}>
+                    {item.stage === "experimental" ? "experimental" : "coming soon"}
+                  </Badge>
+                </div>
+                <p class="text-xs leading-relaxed text-muted">{item.description}</p>
+              </div>
+              <Button
+                variant="default"
+                size="sm"
+                onclick={() => void handleInstallCatalogEntry(item)}
+              >
+                <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+                <span>Install Template</span>
+              </Button>
+            </div>
+          {/each}
+        </div>
       </div>
     {/if}
 

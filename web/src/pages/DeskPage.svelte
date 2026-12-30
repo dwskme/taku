@@ -25,6 +25,8 @@
   import Button from "../components/ui/Button.svelte";
   import Input from "../components/ui/Input.svelte";
   import {
+    type AiTier,
+    type AiToolEvent,
     type DailyBrief,
     type FocusItem,
     type KirokuResponse,
@@ -47,12 +49,15 @@
   const TIMER_PRESETS = [25, 15, 5] as const;
 
   const AUTOPILOT_STARTERS = [
+    "add task Ship Blood 6-theme studio",
+    "show errors",
     "Organize today's focus",
     "Draft a post from latest commits",
-    "Create a GitHub issue",
   ] as const;
 
   let autopilotPrompt = $state("");
+  let autopilotTier = $state<AiTier>("auto");
+  let autopilotTools = $state<AiToolEvent[]>([]);
   let autopilotOutput = $state("");
   let autopilotError = $state("");
   let autopilotRunning = $state(false);
@@ -76,10 +81,19 @@
     autopilotRunning = true;
     autopilotOutput = "";
     autopilotError = "";
+    autopilotTools = [];
 
     await streamAiPrompt(
-      { prompt: clean, mode: "ask" },
+      { prompt: clean, mode: "ask", tier: autopilotTier, effort: "low" },
       {
+        onTool: (ev) => {
+          const idx = autopilotTools.findIndex((t) => t.name === ev.name);
+          if (idx >= 0) {
+            autopilotTools = autopilotTools.map((t, i) => (i === idx ? ev : t));
+          } else {
+            autopilotTools = [...autopilotTools, ev];
+          }
+        },
         onChunk: (text) => {
           autopilotOutput += text;
         },
@@ -327,7 +341,7 @@
   <section class="flex flex-wrap items-end justify-between gap-6 border-b border-rule pb-8">
     <div class="max-w-[62ch] space-y-3">
       <div class="flex flex-wrap items-baseline gap-4">
-        <h1 class="optical-display font-editorial text-4xl font-normal leading-[1.12] tracking-[-0.02em] text-ink">
+        <h1 class="optical-display font-editorial text-4xl font-medium leading-[1.08] tracking-[-0.025em] text-ink">
           A quiet desk for engineering, writing, and local craft.
         </h1>
         {#if daily?.date}
@@ -397,17 +411,43 @@
       {/if}
     </form>
 
-    <div class="flex flex-wrap items-center gap-1.5">
-      {#each AUTOPILOT_STARTERS as starter (starter)}
-        <button
-          type="button"
-          onclick={() => (autopilotPrompt = starter)}
-          class="cursor-pointer rounded-[4px] border border-rule bg-canvas px-2.5 py-1 text-xs text-muted transition-colors duration-100 hover:border-rule-strong hover:text-ink"
-        >
-          {starter}
-        </button>
-      {/each}
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-1.5">
+        {#each AUTOPILOT_STARTERS as starter (starter)}
+          <button
+            type="button"
+            onclick={() => (autopilotPrompt = starter)}
+            class="cursor-pointer rounded-[4px] border border-rule bg-canvas px-2.5 py-1 text-xs text-muted transition-colors duration-100 hover:border-rule-strong hover:text-ink"
+          >
+            {starter}
+          </button>
+        {/each}
+      </div>
+
+      <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5 font-code text-[11px]">
+        {#each ["auto", "instant", "local", "pro"] as const as t (t)}
+          <button
+            type="button"
+            onclick={() => (autopilotTier = t)}
+            class={autopilotTier === t
+              ? "cursor-pointer rounded-[4px] bg-surface px-2 py-0.5 font-medium text-ink shadow-[var(--shadow-control)]"
+              : "cursor-pointer rounded-[4px] px-2 py-0.5 text-muted hover:text-ink"}
+          >
+            {t}
+          </button>
+        {/each}
+      </div>
     </div>
+
+    {#if autopilotTools.length > 0}
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        {#each autopilotTools as ev (ev.name)}
+          <Badge variant={ev.status === "done" ? "ok" : "accent"}>
+            {ev.name}{ev.summary ? `: ${ev.summary}` : ""}
+          </Badge>
+        {/each}
+      </div>
+    {/if}
 
     {#if autopilotError}
       <div class="rounded-[var(--radius-control)] bg-danger-soft px-3.5 py-2 text-xs text-danger">

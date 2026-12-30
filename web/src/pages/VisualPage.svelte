@@ -1,6 +1,17 @@
 <script lang="ts">
-  import { Dialog } from "bits-ui";
-  import { ExternalLink, Loader2, Plus, Sparkles, X } from "lucide-svelte";
+  import { Dialog, Tabs } from "bits-ui";
+  import {
+    BarChart3,
+    Code2,
+    Download,
+    ExternalLink,
+    LayoutTemplate,
+    Loader2,
+    Plus,
+    Shapes,
+    Sparkles,
+    X,
+  } from "lucide-svelte";
   import { Pane, PaneGroup, PaneResizer } from "paneforge";
   import { toast } from "svelte-sonner";
   import Badge from "../components/ui/Badge.svelte";
@@ -29,7 +40,7 @@
   const CORE_CLIS = ["takumi", "typst", "d2", "freeze", "qmd"];
 
   const STARTER_D2 = `vault: ~/StudioVault (Markdown + YAML)
-engine: Taku Blood API (127.0.0.1:4177)
+engine: Taku Bun API (127.0.0.1:4177)
 ui: Svelte 5 Atelier
 
 ui -> engine: HTTP /api
@@ -39,9 +50,64 @@ engine -> vault: Read / Write + FTS5`;
     return /\.(svg|png|jpe?g|webp|gif)$/i.test(filename);
   }
 
+  function escapeXml(value: string): string {
+    return value
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  let labMode = $state<"card" | "code" | "chart" | "diagram">("card");
+
+  // 1. Editorial / Social Card Studio state
+  let cardKicker = $state("samirkc.dev");
+  let cardHeadline = $state("Local-first personal studio with zero lock-in.");
+  let cardSub = $state("Plain Markdown vault, SQLite FTS5 index, and 18 deterministic MCP tools.");
+  let cardFooter = $state("Taku v0.7.5-beta");
+  let cardRatio = $state<"wide" | "square">("wide");
+
+  // 2. Code Art Card state
+  let codeFilename = $state("server/src/mcp.ts");
+  let codeLang = $state("TypeScript");
+  let codeBody = $state(`server.tool("vault_search", { query: z.string() }, async ({ query }) => {
+  const hits = searchRecords(db, query, 12);
+  return { content: [{ type: "text", text: JSON.stringify(hits, null, 2) }] };
+});`);
+
+  // 3. Data Chart Builder state
+  let chartTitle = $state("Weekly Shipping Cadence");
+  let chartType = $state<"bar" | "line">("bar");
+  let chartCsv = $state("Mon, 4\nTue, 7\nWed, 5\nThu, 9\nFri, 6\nSat, 3");
+
+  const parsedChart = $derived.by(() => {
+    const rawRows = chartCsv
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [label, rawVal] = line.split(/[,\t]/).map((s) => s.trim());
+        const value = Number(rawVal);
+        return { label: label || "Item", value: Number.isFinite(value) ? Math.max(0, value) : 0 };
+      });
+    const maxVal = Math.max(1, ...rawRows.map((r) => r.value));
+    const step = 552 / Math.max(1, rawRows.length);
+    const barW = Math.max(18, step * 0.56);
+    const rows = rawRows.map((r, i) => {
+      const barH = (r.value / maxVal) * 150;
+      const x = 24 + i * step + (step - barW) / 2;
+      const cx = 24 + i * step + step / 2;
+      const y = 184 - barH;
+      return { ...r, x, cx, y, barW, barH };
+    });
+    const polylinePoints = rows.map((r) => `${r.cx},${r.y}`).join(" ");
+    return { rows, maxVal, polylinePoints };
+  });
+
+  // 4. Native Diagrams state
   let tools = $state<ToolStatus[]>([]);
   let toolsOffline = $state(false);
-
   let tool = $state<VisualTool>("d2");
   let project = $state("taku");
   let name = $state("architecture");
@@ -102,6 +168,129 @@ engine -> vault: Read / Write + FTS5`;
     const trimmed = source.trim();
     return trimmed.startsWith("<svg") && trimmed.endsWith("</svg>") ? trimmed : null;
   });
+
+  function downloadSvg(svgMarkup: string, filename: string) {
+    const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${filename}`);
+  }
+
+  function exportSocialCardSvg() {
+    const cs = getComputedStyle(document.documentElement);
+    const bg = cs.getPropertyValue("--surface").trim() || "#131316";
+    const rule = cs.getPropertyValue("--rule-strong").trim() || "#3a3a44";
+    const ink = cs.getPropertyValue("--ink").trim() || "#f4f4f6";
+    const muted = cs.getPropertyValue("--muted").trim() || "#90909c";
+    const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+    const w = cardRatio === "wide" ? 1200 : 1080;
+    const h = cardRatio === "wide" ? 630 : 1080;
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+  <rect width="${w}" height="${h}" fill="${bg}"/>
+  <rect x="36" y="36" width="${w - 72}" height="${h - 72}" rx="12" fill="none" stroke="${rule}" stroke-width="2"/>
+  <rect x="84" y="88" width="48" height="4" rx="2" fill="${accent}"/>
+  <text x="84" y="132" fill="${muted}" font-family="IBM Plex Mono, monospace" font-size="22">${escapeXml(cardKicker)}</text>
+  <foreignObject x="84" y="176" width="${w - 168}" height="${h - 320}">
+    <div xmlns="http://www.w3.org/1999/xhtml" style="color:${ink};font-family:Newsreader,Georgia,serif;font-size:62px;line-height:1.12;font-weight:500;">${escapeXml(cardHeadline)}</div>
+    <div xmlns="http://www.w3.org/1999/xhtml" style="margin-top:28px;color:${muted};font-family:Geist,sans-serif;font-size:28px;line-height:1.5;">${escapeXml(cardSub)}</div>
+  </foreignObject>
+  <text x="84" y="${h - 76}" fill="${muted}" font-family="IBM Plex Mono, monospace" font-size="20">${escapeXml(cardFooter)}</text>
+</svg>`;
+    downloadSvg(svg, `${slugifyTitle(cardHeadline)}.svg`);
+  }
+
+  function exportCodeCardSvg() {
+    const cs = getComputedStyle(document.documentElement);
+    const bg = cs.getPropertyValue("--bg").trim() || "#09090b";
+    const surface = cs.getPropertyValue("--surface").trim() || "#131316";
+    const rule = cs.getPropertyValue("--rule-strong").trim() || "#3a3a44";
+    const ink = cs.getPropertyValue("--ink").trim() || "#f4f4f6";
+    const muted = cs.getPropertyValue("--muted").trim() || "#90909c";
+    const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+    const lines = codeBody.split(/\r?\n/);
+    const height = Math.max(320, 140 + lines.length * 28);
+    const textLines = lines
+      .map(
+        (line, i) =>
+          `<text x="68" y="${124 + i * 28}" fill="${ink}" font-family="IBM Plex Mono, monospace" font-size="16" xml:space="preserve">${escapeXml(line || " ")}</text>`,
+      )
+      .join("\n  ");
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="${height}" viewBox="0 0 960 ${height}">
+  <rect width="960" height="${height}" fill="${bg}"/>
+  <rect x="36" y="32" width="888" height="${height - 64}" rx="10" fill="${surface}" stroke="${rule}" stroke-width="1.5"/>
+  <rect x="36" y="32" width="888" height="44" rx="10" fill="${surface}"/>
+  <line x1="36" y1="76" x2="924" y2="76" stroke="${rule}" stroke-width="1"/>
+  <text x="64" y="59" fill="${ink}" font-family="IBM Plex Mono, monospace" font-size="14">${escapeXml(codeFilename)}</text>
+  <text x="896" y="59" text-anchor="end" fill="${accent}" font-family="IBM Plex Mono, monospace" font-size="13">${escapeXml(codeLang)}</text>
+  ${textLines}
+</svg>`;
+    downloadSvg(svg, `${slugifyTitle(codeFilename)}.svg`);
+  }
+
+  function exportChartSvg() {
+    const cs = getComputedStyle(document.documentElement);
+    const surface = cs.getPropertyValue("--surface").trim() || "#131316";
+    const rule = cs.getPropertyValue("--rule").trim() || "#26262c";
+    const ink = cs.getPropertyValue("--ink").trim() || "#f4f4f6";
+    const muted = cs.getPropertyValue("--muted").trim() || "#90909c";
+    const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+    const rows = parsedChart.rows;
+    const maxVal = parsedChart.maxVal;
+    const w = 720;
+    const h = 360;
+    const padL = 52;
+    const padR = 32;
+    const padT = 68;
+    const padB = 56;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const step = rows.length > 0 ? plotW / rows.length : plotW;
+
+    let series = "";
+    if (chartType === "bar") {
+      series = rows
+        .map((r, i) => {
+          const barW = Math.max(16, step * 0.56);
+          const barH = (r.value / maxVal) * plotH;
+          const x = padL + i * step + (step - barW) / 2;
+          const y = padT + plotH - barH;
+          return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="4" fill="${accent}"/>
+  <text x="${(x + barW / 2).toFixed(1)}" y="${h - 24}" text-anchor="middle" fill="${muted}" font-family="IBM Plex Mono, monospace" font-size="12">${escapeXml(r.label)}</text>`;
+        })
+        .join("\n  ");
+    } else {
+      const pts = rows
+        .map((r, i) => {
+          const x = padL + i * step + step / 2;
+          const y = padT + plotH - (r.value / maxVal) * plotH;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(" ");
+      const labels = rows
+        .map((r, i) => {
+          const x = padL + i * step + step / 2;
+          const y = padT + plotH - (r.value / maxVal) * plotH;
+          return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="${accent}"/>
+  <text x="${x.toFixed(1)}" y="${h - 24}" text-anchor="middle" fill="${muted}" font-family="IBM Plex Mono, monospace" font-size="12">${escapeXml(r.label)}</text>`;
+        })
+        .join("\n  ");
+      series = `<polyline fill="none" stroke="${accent}" stroke-width="2.5" points="${pts}"/>\n  ${labels}`;
+    }
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+  <rect width="${w}" height="${h}" rx="10" fill="${surface}" stroke="${rule}" stroke-width="1.5"/>
+  <text x="${padL}" y="38" fill="${ink}" font-family="Newsreader, Georgia, serif" font-size="22" font-weight="500">${escapeXml(chartTitle)}</text>
+  <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="${rule}" stroke-width="1"/>
+  ${series}
+</svg>`;
+    downloadSvg(svg, `${slugifyTitle(chartTitle)}.svg`);
+  }
 
   async function handleRender(e: SubmitEvent) {
     e.preventDefault();
@@ -168,228 +357,402 @@ engine -> vault: Read / Write + FTS5`;
 <div class="space-y-8">
   <header class="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
     <div class="space-y-1.5">
-      <h1 class="font-editorial text-[28px] font-normal leading-[1.18] tracking-[-0.015em] text-ink">
+      <h1 class="font-editorial text-[28px] font-medium leading-[1.16] tracking-[-0.02em] text-ink">
         Visual Lab
       </h1>
       <p class="text-sm text-muted">
-        Editorial graphics, diagrams, and design decisions via native CLIs without Chromium overhead.
+        Editorial social cards, code art, live SVG data charts, and native CLI diagrams.
       </p>
     </div>
 
     <Button variant="default" onclick={() => (decisionDrawerOpen = true)}>
-      <Plus class="h-3.5 w-3.5" strokeWidth={1.75} />
+      <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
       <span>Log Decision</span>
     </Button>
   </header>
 
-  <section class="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-4">
-    <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
-      <span class="text-xs font-medium text-muted">Native toolbelt</span>
-      {#each visibleTools as t (t.name)}
-        <div class="inline-flex items-center gap-2 text-xs" title={t.path || "not installed"}>
-          <span class="font-code text-ink">{t.name}</span>
-          <Badge variant={!toolsOffline && t.installed ? "ok" : "muted"}>
-            {toolsOffline ? "offline" : t.installed ? "installed" : "missing"}
-          </Badge>
-        </div>
-      {/each}
-    </div>
-    {#if renderResult?.source_path}
-      <a
-        href={obsidianUrl(renderResult.source_path)}
-        class="inline-flex items-center gap-1.5 text-xs text-accent-ink hover:underline"
-      >
-        <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-        <span>Open source in Obsidian</span>
-      </a>
-    {/if}
-  </section>
+  <Tabs.Root
+    value={labMode}
+    onValueChange={(v) => {
+      if (v === "card" || v === "code" || v === "chart" || v === "diagram") labMode = v;
+    }}
+    class="space-y-5"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <Tabs.List class="inline-flex flex-wrap gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-1">
+        <Tabs.Trigger
+          value="card"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted transition-[background-color,color] duration-110 hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+        >
+          <LayoutTemplate class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Social Card</span>
+        </Tabs.Trigger>
+        <Tabs.Trigger
+          value="code"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted transition-[background-color,color] duration-110 hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+        >
+          <Code2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Code Art</span>
+        </Tabs.Trigger>
+        <Tabs.Trigger
+          value="chart"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted transition-[background-color,color] duration-110 hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+        >
+          <BarChart3 class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Data Chart</span>
+        </Tabs.Trigger>
+        <Tabs.Trigger
+          value="diagram"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted transition-[background-color,color] duration-110 hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+        >
+          <Shapes class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>CLI Diagrams</span>
+        </Tabs.Trigger>
+      </Tabs.List>
 
-  <section class="space-y-4">
-    <PaneGroup
-      direction="horizontal"
-      autoSaveId="taku-visual-panes"
-      class="min-h-[440px] border-t border-b border-rule"
-    >
-      <Pane defaultSize={46} minSize={32} class="flex min-w-0 flex-col bg-surface pr-5 py-5 pl-1">
-        <form onsubmit={(e) => void handleRender(e)} class="flex h-full flex-col gap-3">
-          <div class="flex flex-wrap items-center gap-2">
-            <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
-              {#each VISUAL_TOOLS as t (t)}
-                <button
-                  type="button"
-                  onclick={() => (tool = t)}
-                  class={cn(
-                    "cursor-pointer rounded-[4px] px-2.5 py-1 font-code text-xs transition-[background-color,color] duration-120",
-                    tool === t
-                      ? "bg-surface font-medium text-ink shadow-[var(--shadow-control)]"
-                      : "text-muted hover:text-ink",
-                  )}
-                >
-                  {t}
-                </button>
-              {/each}
-            </div>
-
-            <Input
-              type="text"
-              surface="sunken"
-              bind:value={project}
-              placeholder="project"
-              aria-label="Project slug"
-              class="h-8 w-28 font-code text-xs"
-            />
-            <Input
-              type="text"
-              surface="sunken"
-              bind:value={name}
-              placeholder="asset name"
-              aria-label="Asset name"
-              class="h-8 w-36 font-code text-xs"
-            />
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        {#each visibleTools as t (t.name)}
+          <div class="inline-flex items-center gap-1.5 text-xs" title={t.path || "not installed"}>
+            <span class="font-code text-ink-2">{t.name}</span>
+            <Badge variant={!toolsOffline && t.installed ? "ok" : "muted"}>
+              {toolsOffline ? "offline" : t.installed ? "ready" : "missing"}
+            </Badge>
           </div>
-
-          <Textarea
-            rows={12}
-            surface="sunken"
-            bind:value={source}
-            aria-label="Visual source"
-            class="min-h-[260px] flex-1 font-code text-xs leading-relaxed"
-          />
-
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <Button type="submit" variant="accent" loading={rendering}>
-              {#if rendering}
-                <Loader2 class="h-3.5 w-3.5 animate-spin" />
-              {:else}
-                <Sparkles class="h-3.5 w-3.5" strokeWidth={1.75} />
-              {/if}
-              <span>{rendering ? "Rendering..." : "Render / Save Source"}</span>
-            </Button>
-            {#if renderResult}
-              <span class="truncate font-code text-[11px] text-muted">
-                {renderResult.output_path || renderResult.source_path}
-              </span>
-            {/if}
-          </div>
-        </form>
-      </Pane>
-
-      <PaneResizer class="taku-resizer" />
-
-      <Pane defaultSize={54} minSize={34} class="canvas-dots flex min-w-0 flex-col">
-        <div class="flex items-center justify-between border-b border-rule bg-canvas/85 px-4 py-2 font-code text-[11px] text-muted">
-          <span>Live visual canvas</span>
-          <span class="truncate">{previewLabel || (inlineSvg ? "inline svg" : "ready")}</span>
-        </div>
-
-        <div class="flex flex-1 items-center justify-center overflow-auto p-6">
-          {#if inlineSvg}
-            <div class="max-w-full rounded-[var(--radius-panel)] border border-rule bg-surface p-4 shadow-[var(--shadow-panel)]">
-              {@html inlineSvg}
-            </div>
-          {:else if previewSrc}
-            <img
-              src={previewSrc}
-              alt={previewLabel || "Rendered visual preview"}
-              class="max-h-[360px] max-w-full rounded-[var(--radius-panel)] border border-rule bg-surface object-contain p-3 shadow-[var(--shadow-panel)]"
-            />
-          {:else}
-            <svg
-              viewBox="0 0 420 180"
-              class="h-48 w-full max-w-lg"
-              role="img"
-              aria-label="Taku local-first architecture blueprint"
-            >
-              <rect
-                x="14"
-                y="56"
-                width="108"
-                height="64"
-                rx="6"
-                fill="var(--surface)"
-                stroke="var(--rule-strong)"
-                stroke-width="1.5"
-              />
-              <text x="68" y="84" text-anchor="middle" fill="var(--ink)" font-size="11">
-                Svelte 5 UI
-              </text>
-              <text x="68" y="102" text-anchor="middle" fill="var(--muted)" font-size="9">
-                Atelier :5173
-              </text>
-
-              <line x1="122" y1="88" x2="156" y2="88" stroke="var(--accent)" stroke-width="1.5" />
-
-              <rect
-                x="156"
-                y="56"
-                width="108"
-                height="64"
-                rx="6"
-                fill="var(--surface)"
-                stroke="var(--accent)"
-                stroke-width="1.5"
-              />
-              <text x="210" y="84" text-anchor="middle" fill="var(--ink)" font-size="11">
-                Blood Engine
-              </text>
-              <text x="210" y="102" text-anchor="middle" fill="var(--muted)" font-size="9">
-                HTTP + MCP :4177
-              </text>
-
-              <line x1="264" y1="88" x2="298" y2="88" stroke="var(--accent)" stroke-width="1.5" />
-
-              <rect
-                x="298"
-                y="56"
-                width="108"
-                height="64"
-                rx="6"
-                fill="var(--surface)"
-                stroke="var(--rule-strong)"
-                stroke-width="1.5"
-              />
-              <text x="352" y="84" text-anchor="middle" fill="var(--ink)" font-size="11">
-                StudioVault
-              </text>
-              <text x="352" y="102" text-anchor="middle" fill="var(--muted)" font-size="9">
-                Markdown + FTS5
-              </text>
-            </svg>
-          {/if}
-        </div>
-      </Pane>
-    </PaneGroup>
-
-    {#if imageAssets.length > 0}
-      <div class="flex gap-3 overflow-x-auto pb-1">
-        {#each imageAssets as asset (asset.path)}
-          <button
-            type="button"
-            onclick={() => {
-              previewSrc = mediaFileUrl(asset.project, asset.filename);
-              previewLabel = `${asset.project}/${asset.filename}`;
-            }}
-            class={cn(
-              "flex h-20 w-36 shrink-0 cursor-pointer flex-col justify-between rounded-[var(--radius-panel)] border bg-surface p-2 text-left transition-[border-color,background-color] duration-120 hover:bg-raised",
-              previewLabel === `${asset.project}/${asset.filename}`
-                ? "border-accent shadow-[var(--shadow-control)]"
-                : "border-rule",
-            )}
-          >
-            <img
-              src={mediaFileUrl(asset.project, asset.filename)}
-              alt={asset.filename}
-              class="h-11 w-full object-contain"
-            />
-            <span class="truncate font-code text-[10px] text-muted">
-              {asset.filename}
-            </span>
-          </button>
         {/each}
       </div>
-    {/if}
-  </section>
+    </div>
+
+    <Tabs.Content value="card">
+      <div class="grid gap-6 border-t border-b border-rule py-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <div class="space-y-4">
+          <div class="space-y-1.5">
+            <label for="card-kicker" class="text-xs font-medium text-ink-2">Source / Handle</label>
+            <Input id="card-kicker" surface="sunken" bind:value={cardKicker} class="font-code text-xs" />
+          </div>
+          <div class="space-y-1.5">
+            <label for="card-head" class="text-xs font-medium text-ink-2">Headline</label>
+            <Textarea id="card-head" rows={2} surface="sunken" bind:value={cardHeadline} />
+          </div>
+          <div class="space-y-1.5">
+            <label for="card-sub" class="text-xs font-medium text-ink-2">Supporting line</label>
+            <Textarea id="card-sub" rows={3} surface="sunken" bind:value={cardSub} />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div class="space-y-1.5">
+              <label for="card-foot" class="text-xs font-medium text-ink-2">Footer tag</label>
+              <Input id="card-foot" surface="sunken" bind:value={cardFooter} class="font-code text-xs" />
+            </div>
+            <div class="space-y-1.5">
+              <span class="block text-xs font-medium text-ink-2">Aspect</span>
+              <div class="grid grid-cols-2 gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+                <button
+                  type="button"
+                  onclick={() => (cardRatio = "wide")}
+                  class={cardRatio === "wide"
+                    ? "cursor-pointer rounded-[4px] bg-surface py-1.5 text-xs font-medium text-ink shadow-[var(--shadow-control)]"
+                    : "cursor-pointer rounded-[4px] py-1.5 text-xs text-muted hover:text-ink"}
+                >
+                  16:9
+                </button>
+                <button
+                  type="button"
+                  onclick={() => (cardRatio = "square")}
+                  class={cardRatio === "square"
+                    ? "cursor-pointer rounded-[4px] bg-surface py-1.5 text-xs font-medium text-ink shadow-[var(--shadow-control)]"
+                    : "cursor-pointer rounded-[4px] py-1.5 text-xs text-muted hover:text-ink"}
+                >
+                  1:1
+                </button>
+              </div>
+            </div>
+          </div>
+          <Button variant="accent" onclick={exportSocialCardSvg}>
+            <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Export SVG Card</span>
+          </Button>
+        </div>
+
+        <div class="canvas-dots flex min-h-[380px] items-center justify-center rounded-[var(--radius-panel)] border border-rule p-8">
+          <div
+            class={cn(
+              "flex w-full flex-col justify-between rounded-[var(--radius-panel)] border border-rule-strong bg-surface p-8 shadow-[var(--shadow-panel)]",
+              cardRatio === "wide" ? "aspect-[1200/630] max-w-[640px]" : "aspect-square max-w-[440px]",
+            )}
+          >
+            <div class="space-y-3">
+              <div class="h-1 w-10 rounded-full bg-accent"></div>
+              <div class="font-code text-xs text-muted">{cardKicker}</div>
+            </div>
+            <div class="space-y-3 py-4">
+              <h2 class="font-editorial text-3xl font-medium leading-[1.12] tracking-[-0.02em] text-ink">
+                {cardHeadline}
+              </h2>
+              <p class="text-sm leading-relaxed text-ink-2">{cardSub}</p>
+            </div>
+            <div class="font-code text-xs text-muted">{cardFooter}</div>
+          </div>
+        </div>
+      </div>
+    </Tabs.Content>
+
+    <Tabs.Content value="code">
+      <div class="grid gap-6 border-t border-b border-rule py-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <div class="space-y-4">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="space-y-1.5">
+              <label for="code-file" class="text-xs font-medium text-ink-2">Filename</label>
+              <Input id="code-file" surface="sunken" bind:value={codeFilename} class="font-code text-xs" />
+            </div>
+            <div class="space-y-1.5">
+              <label for="code-lang" class="text-xs font-medium text-ink-2">Language</label>
+              <Input id="code-lang" surface="sunken" bind:value={codeLang} class="font-code text-xs" />
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <label for="code-src" class="text-xs font-medium text-ink-2">Snippet</label>
+            <Textarea id="code-src" rows={9} surface="sunken" bind:value={codeBody} class="font-code text-xs" />
+          </div>
+          <Button variant="accent" onclick={exportCodeCardSvg}>
+            <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Export Code SVG</span>
+          </Button>
+        </div>
+
+        <div class="canvas-dots flex min-h-[360px] items-center justify-center rounded-[var(--radius-panel)] border border-rule p-8">
+          <div class="w-full max-w-[680px] overflow-hidden rounded-[var(--radius-panel)] border border-rule-strong bg-surface shadow-[var(--shadow-panel)]">
+            <div class="flex items-center justify-between border-b border-rule px-4 py-2.5 font-code text-xs">
+              <span class="text-ink">{codeFilename}</span>
+              <span class="text-accent-ink">{codeLang}</span>
+            </div>
+            <pre class="overflow-x-auto p-5 font-code text-xs leading-relaxed text-ink">{codeBody}</pre>
+          </div>
+        </div>
+      </div>
+    </Tabs.Content>
+
+    <Tabs.Content value="chart">
+      <div class="grid gap-6 border-t border-b border-rule py-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <div class="space-y-4">
+          <div class="space-y-1.5">
+            <label for="chart-title" class="text-xs font-medium text-ink-2">Chart title</label>
+            <Input id="chart-title" surface="sunken" bind:value={chartTitle} />
+          </div>
+          <div class="space-y-1.5">
+            <span class="block text-xs font-medium text-ink-2">Chart type</span>
+            <div class="grid grid-cols-2 gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+              <button
+                type="button"
+                onclick={() => (chartType = "bar")}
+                class={chartType === "bar"
+                  ? "cursor-pointer rounded-[4px] bg-surface py-1.5 text-xs font-medium text-ink shadow-[var(--shadow-control)]"
+                  : "cursor-pointer rounded-[4px] py-1.5 text-xs text-muted hover:text-ink"}
+              >
+                Bar
+              </button>
+              <button
+                type="button"
+                onclick={() => (chartType = "line")}
+                class={chartType === "line"
+                  ? "cursor-pointer rounded-[4px] bg-surface py-1.5 text-xs font-medium text-ink shadow-[var(--shadow-control)]"
+                  : "cursor-pointer rounded-[4px] py-1.5 text-xs text-muted hover:text-ink"}
+              >
+                Line
+              </button>
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <label for="chart-csv" class="text-xs font-medium text-ink-2">Data (label, value per line)</label>
+            <Textarea id="chart-csv" rows={7} surface="sunken" bind:value={chartCsv} class="font-code text-xs" />
+          </div>
+          <Button variant="accent" onclick={exportChartSvg}>
+            <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Export Chart SVG</span>
+          </Button>
+        </div>
+
+        <div class="canvas-dots flex min-h-[360px] items-center justify-center rounded-[var(--radius-panel)] border border-rule p-6">
+          <div class="w-full max-w-[680px] rounded-[var(--radius-panel)] border border-rule-strong bg-surface p-6 shadow-[var(--shadow-panel)]">
+            <h2 class="mb-4 font-editorial text-xl font-medium text-ink">{chartTitle}</h2>
+            <svg viewBox="0 0 600 220" class="w-full" role="img" aria-label={chartTitle}>
+              <line x1="24" y1="184" x2="576" y2="184" stroke="var(--rule-strong)" stroke-width="1" />
+              {#if chartType === "bar"}
+                {#each parsedChart.rows as row, i (row.label + i)}
+                  <rect
+                    x={row.x}
+                    y={row.y}
+                    width={row.barW}
+                    height={row.barH}
+                    rx="4"
+                    fill="var(--accent)"
+                  />
+                  <text
+                    x={row.cx}
+                    y="204"
+                    text-anchor="middle"
+                    fill="var(--muted)"
+                    font-size="11"
+                  >
+                    {row.label}
+                  </text>
+                {/each}
+              {:else}
+                <polyline
+                  fill="none"
+                  stroke="var(--accent)"
+                  stroke-width="2.5"
+                  points={parsedChart.polylinePoints}
+                />
+                {#each parsedChart.rows as row, i (row.label + i)}
+                  <circle cx={row.cx} cy={row.y} r="4.5" fill="var(--accent)" />
+                  <text
+                    x={row.cx}
+                    y="204"
+                    text-anchor="middle"
+                    fill="var(--muted)"
+                    font-size="11"
+                  >
+                    {row.label}
+                  </text>
+                {/each}
+              {/if}
+            </svg>
+          </div>
+        </div>
+      </div>
+    </Tabs.Content>
+
+    <Tabs.Content value="diagram" class="space-y-4">
+      <PaneGroup
+        direction="horizontal"
+        autoSaveId="taku-visual-panes"
+        class="min-h-[440px] border-t border-b border-rule"
+      >
+        <Pane defaultSize={46} minSize={32} class="flex min-w-0 flex-col bg-surface py-5 pr-5 pl-1">
+          <form onsubmit={(e) => void handleRender(e)} class="flex h-full flex-col gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+                {#each VISUAL_TOOLS as t (t)}
+                  <button
+                    type="button"
+                    onclick={() => (tool = t)}
+                    class={cn(
+                      "cursor-pointer rounded-[4px] px-2.5 py-1 font-code text-xs transition-[background-color,color] duration-110",
+                      tool === t
+                        ? "bg-surface font-medium text-ink shadow-[var(--shadow-control)]"
+                        : "text-muted hover:text-ink",
+                    )}
+                  >
+                    {t}
+                  </button>
+                {/each}
+              </div>
+
+              <Input
+                type="text"
+                surface="sunken"
+                bind:value={project}
+                placeholder="project"
+                aria-label="Project slug"
+                class="h-8 w-28 font-code text-xs"
+              />
+              <Input
+                type="text"
+                surface="sunken"
+                bind:value={name}
+                placeholder="asset name"
+                aria-label="Asset name"
+                class="h-8 w-36 font-code text-xs"
+              />
+            </div>
+
+            <Textarea
+              rows={12}
+              surface="sunken"
+              bind:value={source}
+              aria-label="Visual source"
+              class="min-h-[260px] flex-1 font-code text-xs leading-relaxed"
+            />
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <Button type="submit" variant="accent" loading={rendering}>
+                {#if rendering}
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                {:else}
+                  <Sparkles class="h-3.5 w-3.5" strokeWidth={1.85} />
+                {/if}
+                <span>{rendering ? "Rendering..." : "Render / Save Source"}</span>
+              </Button>
+              {#if renderResult?.source_path}
+                <a
+                  href={obsidianUrl(renderResult.source_path)}
+                  class="inline-flex items-center gap-1.5 text-xs text-accent-ink hover:underline"
+                >
+                  <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+                  <span>Open source</span>
+                </a>
+              {/if}
+            </div>
+          </form>
+        </Pane>
+
+        <PaneResizer class="taku-resizer" />
+
+        <Pane defaultSize={54} minSize={34} class="canvas-dots flex min-w-0 flex-col">
+          <div class="flex items-center justify-between border-b border-rule bg-canvas/85 px-4 py-2 font-code text-[11px] text-muted">
+            <span>Live diagram canvas</span>
+            <span class="truncate">{previewLabel || (inlineSvg ? "inline svg" : "ready")}</span>
+          </div>
+
+          <div class="flex flex-1 items-center justify-center overflow-auto p-6">
+            {#if inlineSvg}
+              <div class="max-w-full rounded-[var(--radius-panel)] border border-rule bg-surface p-4 shadow-[var(--shadow-panel)]">
+                {@html inlineSvg}
+              </div>
+            {:else if previewSrc}
+              <img
+                src={previewSrc}
+                alt={previewLabel || "Rendered visual preview"}
+                class="max-h-[360px] max-w-full rounded-[var(--radius-panel)] border border-rule bg-surface object-contain p-3 shadow-[var(--shadow-panel)]"
+              />
+            {:else}
+              <p class="font-code text-xs text-muted">
+                Run D2, Typst, Freeze, or paste raw SVG to render live.
+              </p>
+            {/if}
+          </div>
+        </Pane>
+      </PaneGroup>
+
+      {#if imageAssets.length > 0}
+        <div class="flex gap-3 overflow-x-auto pb-1">
+          {#each imageAssets as asset (asset.path)}
+            <button
+              type="button"
+              onclick={() => {
+                previewSrc = mediaFileUrl(asset.project, asset.filename);
+                previewLabel = `${asset.project}/${asset.filename}`;
+              }}
+              class={cn(
+                "flex h-20 w-36 shrink-0 cursor-pointer flex-col justify-between rounded-[var(--radius-panel)] border bg-surface p-2 text-left transition-[border-color,background-color] duration-110 hover:bg-raised",
+                previewLabel === `${asset.project}/${asset.filename}`
+                  ? "border-accent shadow-[var(--shadow-control)]"
+                  : "border-rule",
+              )}
+            >
+              <img
+                src={mediaFileUrl(asset.project, asset.filename)}
+                alt={asset.filename}
+                class="h-11 w-full object-contain"
+              />
+              <span class="truncate font-code text-[10px] text-muted">
+                {asset.filename}
+              </span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </Tabs.Content>
+  </Tabs.Root>
 
   <section class="space-y-4 pt-2">
     <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Design Decisions</h2>
@@ -399,7 +762,7 @@ engine -> vault: Read / Write + FTS5`;
           <li class="flex flex-col gap-2 px-1.5 py-4 transition-colors duration-100 hover:bg-surface/65 sm:flex-row sm:items-baseline sm:justify-between">
             <div class="min-w-0 space-y-1">
               <div class="flex flex-wrap items-baseline gap-2.5">
-                <h3 class="font-editorial text-lg font-normal text-ink">{d.title || d.slug}</h3>
+                <h3 class="font-editorial text-lg font-medium text-ink">{d.title || d.slug}</h3>
                 {#if d.chosen}
                   <Badge variant="accent">{d.chosen}</Badge>
                 {/if}
@@ -417,7 +780,7 @@ engine -> vault: Read / Write + FTS5`;
                 href={obsidianUrl(d.path || `decisions/${d.slug}.md`)}
                 class="inline-flex items-center gap-1 text-accent-ink hover:underline"
               >
-                <ExternalLink class="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                <ExternalLink class="h-3 w-3 shrink-0" strokeWidth={1.85} />
                 <span>Obsidian</span>
               </a>
             </div>
@@ -432,7 +795,7 @@ engine -> vault: Read / Write + FTS5`;
             : "No design decisions logged yet."}
         </p>
         <Button variant="ghost" size="sm" onclick={() => (decisionDrawerOpen = true)}>
-          <Plus class="h-3.5 w-3.5" strokeWidth={1.75} />
+          <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
           <span>Log Decision</span>
         </Button>
       </div>
@@ -447,14 +810,14 @@ engine -> vault: Read / Write + FTS5`;
       class="taku-sheet-anim fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col border-l border-rule-strong bg-overlay text-ink shadow-[var(--shadow-overlay)]"
     >
       <div class="flex items-center justify-between border-b border-rule px-6 py-4">
-        <Dialog.Title class="font-editorial text-xl font-normal tracking-[-0.01em] text-ink">
+        <Dialog.Title class="font-editorial text-xl font-medium tracking-[-0.01em] text-ink">
           Log design decision
         </Dialog.Title>
         <Dialog.Close
-          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-colors duration-120 hover:bg-raised hover:text-ink"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-colors duration-110 hover:bg-raised hover:text-ink"
           aria-label="Close drawer"
         >
-          <X class="h-4 w-4" strokeWidth={1.75} />
+          <X class="h-4 w-4" strokeWidth={1.85} />
         </Dialog.Close>
       </div>
 

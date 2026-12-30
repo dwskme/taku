@@ -1,10 +1,18 @@
 <script lang="ts">
-  import { Clapperboard, ExternalLink, Loader2, Play } from "lucide-svelte";
+  import {
+    ArrowDown,
+    ArrowUp,
+    Clapperboard,
+    ExternalLink,
+    Loader2,
+    Play,
+    Plus,
+    Trash2,
+  } from "lucide-svelte";
   import { toast } from "svelte-sonner";
   import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
   import Input from "../components/ui/Input.svelte";
-  import Textarea from "../components/ui/Textarea.svelte";
   import {
     type JobRun,
     type MediaAsset,
@@ -17,6 +25,13 @@
   } from "../lib/api";
   import { cn } from "../lib/cn";
   import { obsidianUrl } from "../lib/obsidian";
+
+  interface StoryBeat {
+    id: string;
+    time: string;
+    label: string;
+    copy: string;
+  }
 
   function isImage(filename: string): boolean {
     return /\.(svg|png|jpe?g|webp|gif)$/i.test(filename);
@@ -39,13 +54,36 @@
   }
 
   let project = $state("taku");
-  let title = $state("Taku Beta 0.7 Walkthrough");
-  let hook = $state("Plain Markdown vault, Blood backend, Svelte 5 editorial UI.");
-  let stepsText = $state(
-    "Toggle live Desk focus items and open Kiroku watchlist\nScan local repositories and preview a LinkedIn card in Studio\nRender a D2 diagram live and approve publish in the drawer",
-  );
-  let generating = $state(false);
+  let title = $state("Taku Studio Walkthrough");
+  let beats = $state<StoryBeat[]>([
+    {
+      id: "beat-1",
+      time: "0:00–0:05",
+      label: "Hook",
+      copy: "Plain Markdown vault, Bun + MCP backend, 6-theme Svelte 5 studio.",
+    },
+    {
+      id: "beat-2",
+      time: "0:05–0:25",
+      label: "Core Flow",
+      copy: "Toggle Desk focus, open Project Workspace README, and drag Kanban tasks.",
+    },
+    {
+      id: "beat-3",
+      time: "0:25–0:45",
+      label: "Proof",
+      copy: "Export an SVG social card in Visual Lab and preview a LinkedIn post in Studio.",
+    },
+    {
+      id: "beat-4",
+      time: "0:45–0:60",
+      label: "CTA",
+      copy: "Clone dwskme/taku locally — zero cloud lock-in.",
+    },
+  ]);
+
   let activeBeat = $state(0);
+  let generating = $state(false);
   let storyPaths = $state<{ storyboard_path: string; tape_path: string } | null>(null);
 
   let assets = $state<MediaAsset[]>([]);
@@ -65,37 +103,51 @@
     void loadMediaLab();
   });
 
-  const parsedSteps = $derived(
-    stepsText
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
+  function addBeat() {
+    const idx = beats.length + 1;
+    beats = [
+      ...beats,
+      {
+        id: `beat-${Date.now()}`,
+        time: `0:${String(Math.min(55, (idx - 1) * 10)).padStart(2, "0")}`,
+        label: `Beat ${idx}`,
+        copy: "Describe what happens on screen...",
+      },
+    ];
+    activeBeat = beats.length - 1;
+  }
 
-  const beats = $derived([
-    { time: "0:00–0:05", label: "Hook", copy: hook.trim() || "State the concrete problem." },
-    {
-      time: "0:05–0:35",
-      label: "Core Flow",
-      copy: parsedSteps[0] || "Walk through the live workflow.",
-    },
-    { time: "0:35–0:50", label: "Proof", copy: parsedSteps[1] || "Show real output or benchmark." },
-    {
-      time: "0:50–0:60",
-      label: "CTA",
-      copy: parsedSteps[2] || "Link repository and invite feedback.",
-    },
-  ]);
+  function removeBeat(index: number) {
+    if (beats.length <= 1) return;
+    beats = beats.filter((_, i) => i !== index);
+    activeBeat = Math.min(activeBeat, beats.length - 1);
+  }
+
+  function moveBeat(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= beats.length) return;
+    const copy = [...beats];
+    const [item] = copy.splice(index, 1);
+    copy.splice(target, 0, item);
+    beats = copy;
+    activeBeat = target;
+  }
 
   async function handleStoryboard(e: SubmitEvent) {
     e.preventDefault();
     if (generating) return;
     generating = true;
+    const hook = beats[0]?.copy.trim() || title.trim();
+    const demoSteps = beats
+      .slice(1)
+      .map((b) => `[${b.time} ${b.label}] ${b.copy.trim()}`)
+      .filter(Boolean);
+
     const res = await createStoryboard({
       project: slugifyTitle(project),
       title: title.trim() || "Product Demo",
-      hook: hook.trim(),
-      demo_steps: parsedSteps,
+      hook,
+      demo_steps: demoSteps.length > 0 ? demoSteps : [hook],
     });
     generating = false;
 
@@ -136,117 +188,136 @@
 
 <div class="space-y-10">
   <header class="space-y-1.5 border-b border-rule pb-6">
-    <h1 class="font-editorial text-[28px] font-normal leading-[1.18] tracking-[-0.015em] text-ink">
+    <h1 class="font-editorial text-[28px] font-medium leading-[1.16] tracking-[-0.02em] text-ink">
       Offline Media Lab
     </h1>
     <p class="text-sm text-muted">
-      Repeatable 45–60s product showcase videos on Apple Silicon using Cap, VHS, Kokoro-82M,
-      Parakeet-MLX, and FFmpeg.
+      Flexible product showcase storyboards, VHS terminal tapes, and local media contact sheet.
     </p>
   </header>
 
   <section class="space-y-5">
-    <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">4-beat storyboard timeline</h2>
-      {#if storyPaths?.storyboard_path}
-        <a
-          href={obsidianUrl(storyPaths.storyboard_path)}
-          class="inline-flex items-center gap-1.5 text-xs text-accent-ink hover:underline"
-        >
-          <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-          <span>Open storyboard in Obsidian</span>
-        </a>
-      {/if}
-    </div>
-
-    <div class="space-y-3">
-      <div class="grid grid-cols-4 gap-3" aria-hidden="true">
-        {#each beats as beat, idx (beat.time)}
-          <div class="flex items-center gap-2">
-            <div
-              class={cn(
-                "h-1.5 flex-1 rounded-full transition-colors duration-150",
-                idx <= activeBeat ? "bg-accent" : "bg-rule",
-              )}
-            ></div>
-          </div>
-        {/each}
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-baseline gap-2.5">
+        <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Storyboard timeline</h2>
+        <span class="font-code text-xs text-muted tabular-nums">{beats.length} beats</span>
       </div>
-
-      <div class="grid gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))] lg:grid-cols-[repeat(4,minmax(0,1fr))]">
-        {#each beats as beat, idx (beat.time)}
-          <button
-            type="button"
-            onclick={() => (activeBeat = idx)}
-            aria-pressed={activeBeat === idx}
-            class={cn(
-              "flex cursor-pointer flex-col gap-2 rounded-[var(--radius-panel)] border p-4 text-left",
-              "transition-[background-color,border-color,transform] duration-120 ease-out active:scale-[0.99]",
-              activeBeat === idx
-                ? "border-accent bg-surface shadow-[var(--shadow-panel)]"
-                : "border-rule bg-surface/65 hover:border-rule-strong hover:bg-surface",
-            )}
+      <div class="flex items-center gap-2">
+        {#if storyPaths?.storyboard_path}
+          <a
+            href={obsidianUrl(storyPaths.storyboard_path)}
+            class="inline-flex items-center gap-1.5 text-xs text-accent-ink hover:underline"
           >
-            <div class="flex w-full items-baseline justify-between font-code text-[11px] tabular-nums">
-              <span class={activeBeat === idx ? "font-medium text-accent-ink" : "text-muted"}>
-                {beat.time}
-              </span>
-              <span class="text-muted">{beat.label}</span>
-            </div>
-            <p class="text-xs leading-relaxed text-ink-2">{beat.copy}</p>
-          </button>
-        {/each}
+            <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+            <span>Open storyboard</span>
+          </a>
+        {/if}
+        <Button variant="default" size="sm" onclick={addBeat}>
+          <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Add Beat</span>
+        </Button>
       </div>
     </div>
 
-    <form onsubmit={(e) => void handleStoryboard(e)} class="space-y-3 pt-2">
-      <div class="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
-        <Input
-          type="text"
-          surface="surface"
-          bind:value={project}
-          placeholder="project slug"
-          aria-label="Project slug"
-          class="font-code text-xs"
-        />
-        <Input
-          type="text"
-          surface="surface"
-          bind:value={title}
-          placeholder="Demo title"
-          aria-label="Demo title"
-        />
-      </div>
+    <div class="grid gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))] lg:grid-cols-[repeat(4,minmax(0,1fr))]">
+      {#each beats as beat, idx (beat.id)}
+        <div
+          class={cn(
+            "flex flex-col gap-2 rounded-[var(--radius-panel)] border p-3.5 transition-[background-color,border-color] duration-110",
+            activeBeat === idx
+              ? "border-accent bg-surface shadow-[var(--shadow-panel)]"
+              : "border-rule bg-surface/70 hover:border-rule-strong",
+          )}
+        >
+          <div class="flex items-center justify-between gap-1">
+            <button
+              type="button"
+              onclick={() => (activeBeat = idx)}
+              class="cursor-pointer font-code text-[11px] font-medium text-accent-ink tabular-nums"
+            >
+              #{idx + 1} {beat.time}
+            </button>
+            <div class="flex items-center gap-0.5">
+              <button
+                type="button"
+                onclick={() => moveBeat(idx, -1)}
+                disabled={idx === 0}
+                aria-label="Move beat earlier"
+                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-raised hover:text-ink disabled:opacity-30"
+              >
+                <ArrowUp class="h-3 w-3" strokeWidth={1.85} />
+              </button>
+              <button
+                type="button"
+                onclick={() => moveBeat(idx, 1)}
+                disabled={idx === beats.length - 1}
+                aria-label="Move beat later"
+                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-raised hover:text-ink disabled:opacity-30"
+              >
+                <ArrowDown class="h-3 w-3" strokeWidth={1.85} />
+              </button>
+              <button
+                type="button"
+                onclick={() => removeBeat(idx)}
+                disabled={beats.length <= 1}
+                aria-label="Remove beat"
+                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-danger-soft hover:text-danger disabled:opacity-30"
+              >
+                <Trash2 class="h-3 w-3" strokeWidth={1.85} />
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            <Input
+              surface="sunken"
+              bind:value={beat.time}
+              aria-label={`Beat ${idx + 1} timestamp`}
+              class="h-7 px-2 font-code text-[11px]"
+            />
+            <Input
+              surface="sunken"
+              bind:value={beat.label}
+              aria-label={`Beat ${idx + 1} label`}
+              class="h-7 px-2 text-xs"
+            />
+          </div>
+          <textarea
+            rows={2}
+            bind:value={beat.copy}
+            onfocus={() => (activeBeat = idx)}
+            aria-label={`Beat ${idx + 1} script`}
+            class="w-full rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 py-1.5 text-xs leading-relaxed text-ink-2 placeholder:text-muted/75"
+          ></textarea>
+        </div>
+      {/each}
+    </div>
+
+    <form onsubmit={(e) => void handleStoryboard(e)} class="flex flex-wrap items-center gap-3 pt-1">
       <Input
         type="text"
         surface="surface"
-        bind:value={hook}
-        placeholder="Opening 5s hook"
-        aria-label="Opening hook"
+        bind:value={project}
+        placeholder="project slug"
+        aria-label="Project slug"
+        class="w-40 font-code text-xs"
       />
-      <Textarea
-        rows={3}
+      <Input
+        type="text"
         surface="surface"
-        bind:value={stepsText}
-        placeholder="One demo beat per line..."
-        aria-label="Demo steps"
-        class="font-code text-xs"
+        bind:value={title}
+        placeholder="Demo title"
+        aria-label="Demo title"
+        class="min-w-[220px] flex-1"
       />
-      <div class="flex flex-wrap items-center gap-3 pt-1">
-        <Button type="submit" variant="accent" loading={generating}>
-          {#if generating}
-            <Loader2 class="h-3.5 w-3.5 animate-spin" />
-          {:else}
-            <Clapperboard class="h-3.5 w-3.5" strokeWidth={1.75} />
-          {/if}
-          <span>{generating ? "Generating..." : "Generate Storyboard + .tape"}</span>
-        </Button>
-        {#if storyPaths}
-          <span class="font-code text-xs text-muted">
-            {storyPaths.storyboard_path}
-          </span>
+      <Button type="submit" variant="accent" loading={generating}>
+        {#if generating}
+          <Loader2 class="h-3.5 w-3.5 animate-spin" />
+        {:else}
+          <Clapperboard class="h-3.5 w-3.5" strokeWidth={1.85} />
         {/if}
-      </div>
+        <span>{generating ? "Generating..." : "Generate Storyboard + .tape"}</span>
+      </Button>
     </form>
   </section>
 
@@ -316,7 +387,7 @@
         {#if triggering}
           <Loader2 class="h-3.5 w-3.5 animate-spin" />
         {:else}
-          <Play class="h-3.5 w-3.5" strokeWidth={1.75} />
+          <Play class="h-3.5 w-3.5" strokeWidth={1.85} />
         {/if}
         <span>{triggering ? "Triggering..." : "Trigger Hook"}</span>
       </Button>
