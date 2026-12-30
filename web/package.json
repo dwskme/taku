@@ -1,15 +1,15 @@
 {
   "name": "taku-web",
-  "version": "0.1.0",
+  "version": "0.7.0-beta",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "bunx --bun vite",
     "build": "bunx --bun vite build",
     "preview": "bunx --bun vite preview",
-    "typecheck": "bunx tsc --noEmit",
-    "check": "bunx biome check .",
-    "format": "bunx biome format --write .",
+    "typecheck": "bunx svelte-check --tsconfig ./tsconfig.json",
+    "check": "bunx biome check src/lib",
+    "format": "bunx biome format --write src/lib",
     "test": "bun test"
   },
   "dependencies": {
@@ -20,17 +20,22 @@
     "@fontsource-variable/geist": "^5.2.5",
     "@fontsource-variable/newsreader": "^5.2.5",
     "@fontsource/ibm-plex-mono": "^5.2.5",
-    "@kobalte/core": "^2.2.0",
-    "@solidjs/web": "^2.0.6",
+    "@number-flow/svelte": "^0.4.2",
+    "bits-ui": "^2.24.4",
+    "clsx": "^2.1.1",
     "codemirror": "^6.0.1",
-    "solid-js": "^2.0.0"
+    "lucide-svelte": "^1.0.1",
+    "svelte": "^5.63.1",
+    "svelte-sonner": "^1.2.3",
+    "tailwind-merge": "^3.3.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
-    "@solidjs/vite-plugin": "^3.0.1",
+    "@sveltejs/vite-plugin-svelte": "^5.1.1",
     "@tailwindcss/vite": "^4.1.4",
+    "svelte-check": "^4.1.6",
     "tailwindcss": "^4.1.4",
     "typescript": "^5.8.3",
-    "vite": "^8.4.6"
+    "vite": "^6.4.6"
   }
 }
