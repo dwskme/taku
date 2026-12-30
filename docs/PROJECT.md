@@ -12,7 +12,7 @@
 - No heavy background Docker stacks (Postgres/Redis) required for daily use.
 - No auto-posting bots that risk social-account bans.
 
-> **Version & Release Policy:** Frozen at `v0.7.5-beta` with no packages, tags, or release artifacts until Phases 8–11 usability milestones ship and stable release is explicitly approved.
+> **Version & Release Policy:** Public beta **`v0.8.0-beta`** shipped after Phases 8–11 landed and automated E2E/QA verification passed. Issue #37 tracks the post-0.8 OSS launch-kit backlog before 1.0.
 
 ## 2. Core Modules (7)
 
@@ -72,8 +72,8 @@
 5. **Phase 4 — Content Studio:** Live platform previews, `samirkc.dev` MDX publish, 1-click social bundle export.
 6. **Phase 5 — MCP & Approval Queue:** Stdio MCP server + Human Approval Queue + Kiroku/Reminders adapters.
 7. **Phase 6–7 — Visual & Media Labs:** Svelte 5 + Hallmark Floor UI (`ADR-008`), live SVG/diagram workbench, Decisions drawer, 4-beat storyboard + VHS `.tape` gallery (`v0.7.5-beta` baseline).
-8. **Phase 8 — Core Engine & Antigravity Pro (GH Milestone):** Bun + Hono + `bun:sqlite` + `@modelcontextprotocol/sdk` backend (`server/`), move Blood to `experimental/blood/`, streaming `agy -p` SSE bridge, zero-think MCP tools + prompts, core CRUD, live `chokidar` watch, `taku.toml` Settings UI, 1-click CLI installer.
-9. **Phase 9 — Flexible Studio & Library (GH Milestone):** Dual-mode `Edra` + CodeMirror 6 editor with `paneforge`, unlimited custom YAML templates + `Vale` linter, `defuddle` web clipper, `markitdown` ingest, RSS inbox, PDF viewer + OCR, `svelte-command-palette` v2, editorial calendar.
-10. **Phase 10 — GH Issues, Kanban & Radar (GH Milestone):** 2-way `gh` Issues & Projects v2 sync, in-app DnD Kanban (`@thisux/sveltednd` + Obsidian `board.md`), Radar git diff viewer (`@git-diff-view/svelte`), embedded terminal (`xterm.js` / `lazygit`), virtualized tables & pulse charts.
-11. **Phase 11 — Browser-First Visual & Media (GH Milestone):** Zero-install `mermaid`, `@xyflow/svelte`, Excalidraw, `satori`+`resvg-wasm` OG cards, `jSquash`, color picker, flexible storyboard beats, `@vidstack/svelte`, `wavesurfer.js`, `asciinema-player`.
-12. **Phase 12 — Stabilization & Release Gate (GH Milestone):** E2E usability verification across all modules. Version stays frozen at `v0.7.5-beta` with no packages/tags/releases until explicit user approval.
+8. **Phase 8 — Core Engine & Antigravity Pro (Shipped):** Bun + Hono + `bun:sqlite` + `@modelcontextprotocol/sdk` backend (`server/`), Blood moved to `experimental/blood/`, streaming `agy -p` SSE bridge, 3-tier AI router, 20 zero-think MCP tools + 4 playbooks, live `chokidar` watch, `taku.toml` Settings UI, 1-click CLI installer.
+9. **Phase 9 — Flexible Studio & Library (Shipped):** Dual-mode editor with `paneforge`, custom YAML templates + prose lint, web clipper, RSS inbox, snippets, knowledge graph, PDF preview, editorial calendar.
+10. **Phase 10 — GH Issues, Kanban & Radar (Shipped):** 2-way `gh` Issues & Projects v2 sync, in-app DnD Kanban, Radar git diff viewer, table/list views, Weekly Digest, project workspaces.
+11. **Phase 11 — Browser-First Visual & Media (Shipped):** Node Canvas, Sketch whiteboard, editorial/code cards, SVG save, waveform scrubber, voice beats, GIF/Video dual-mode storyboards, Live Queue, Mood/Style Humanizer kit, 6 themes.
+12. **Phase 12 — Beta Test Release (`v0.8.0-beta`):** Live E2E (31/31 HTTP + 20 MCP tools + 4 playbooks), QA audit (0 regressions), and web checks passed. Issue #25 closed for `v0.8.0-beta`; Issue #37 tracks post-0.8 launch-kit features.

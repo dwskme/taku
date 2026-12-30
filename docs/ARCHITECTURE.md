@@ -9,7 +9,7 @@ samirkc-studio/ (OSS Engine — "Taku")       ~/StudioVault/ (Private Obsidian V
 │   ├── Edra + CodeMirror 6 + paneforge     ├── projects/, daily/, library/, decisions/
 │   ├── Browser-first WASM visual/media     ├── boards/ (Markdown Kanban)
 │   └── Tailwind v4 (Hallmark Floor)        └── media/<slug>/
-├── server/ (Phase 8: Bun + Hono + SQLite)
+├── server/ (Live: Bun + Hono + SQLite)
 │   ├── HTTP API + SSE (127.0.0.1:4177)     External Read-Only / CLI Bridges
 │   ├── bun:sqlite (WAL + FTS5) index       ├── agy -p (Antigravity Pro, zero API key)
 │   ├── @modelcontextprotocol/sdk (stdio)   ├── gh CLI (Issues + Projects v2 Kanban)
@@ -19,7 +19,7 @@ samirkc-studio/ (OSS Engine — "Taku")       ~/StudioVault/ (Private Obsidian V
 └── shared/ (preview & lint utilities)      └── samirkc.dev/src/data/brand-kit.json
 ```
 
-*Per **ADR-009**, Phase 8 migrates the live backend to Bun + Hono + `bun:sqlite` + `@modelcontextprotocol/sdk` (`server/`). The existing Blood `v0.0.26` backend (`backend/`) is relocated to `experimental/blood/` for study/usability testing and excluded from live builds and stable releases.*
+*Per **ADR-009**, the live backend (`server/`) runs on Bun + Hono + `bun:sqlite` + `@modelcontextprotocol/sdk` (20 stdio MCP tools + 4 playbooks). The earlier Blood `v0.0.26` backend is relocated under `experimental/blood/` strictly for language study and usability experiments, excluded from live builds and releases.*
 
 ## 2. Vault YAML Frontmatter Schemas
 
@@ -90,7 +90,7 @@ CREATE TABLE job_runs (
 ## 5. Bidirectional Antigravity Pro & Zero-Think MCP Server
 
 - **Direction 1 (Taku UI → Antigravity):** `/api/ai/prompt` invokes `~/.local/bin/agy -p` (or `agy` on `PATH`) and streams Markdown tokens over SSE into `@humanspeak/svelte-markdown`. Uses the cached Google AI Pro login — zero `GEMINI_API_KEY`.
-- **Direction 2 (Antigravity IDE/App → Taku):** Stdio MCP server registered in `~/.gemini/config/mcp_config.json`. Phase 8 upgrades from hand-rolled JSON-RPC to **`@modelcontextprotocol/sdk`** with deterministic, single-shot "zero-think" action tools plus MCP Prompts/Playbooks:
+- **Direction 2 (Antigravity IDE/App → Taku):** Stdio MCP server registered in `~/.gemini/config/mcp_config.json`, built with **`@modelcontextprotocol/sdk`**, exposing **20** deterministic single-shot "zero-think" action tools plus **4** MCP Prompts/Playbooks:
   - **Vault & Library:** `vault_search`, `vault_read`, `vault_write`, `vault_delete`, `clip_url` (`defuddle`)
   - **Daily OS & Radar:** `daily_brief`, `focus_manage`, `projects_scan`, `kiroku_status`
   - **Content & Visuals:** `content_manage`, `diagram_render`, `media_list`, `decision_create`, `content_publish_site`*
