@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import matter from "gray-matter";
-import { BadRequestError, NotFoundError, sanitizeSlug, validateSlug } from "./vault.ts";
+import { BadRequestError, isTemplateFilename, NotFoundError, sanitizeSlug, validateSlug } from "./vault.ts";
 
 export interface SnippetRecord {
 	slug: string;
@@ -20,7 +20,8 @@ export interface SnippetCreate {
 	kind?: "snippet" | "prompt";
 	language?: string;
 	tags?: string[];
-	body: string;
+	body?: string;
+	content?: string;
 }
 
 function parseTags(raw: unknown): string[] {
@@ -39,7 +40,14 @@ export function listSnippets(vaultPath: string): SnippetRecord[] {
 	if (!existsSync(dir)) return [];
 	const out: SnippetRecord[] = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.length <= 3) continue;
+		if (
+			!entry.isFile() ||
+			!entry.name.endsWith(".md") ||
+			entry.name.length <= 3 ||
+			isTemplateFilename(entry.name)
+		) {
+			continue;
+		}
 		const slug = entry.name.slice(0, -3);
 		try {
 			const raw = readFileSync(join(dir, entry.name), "utf8");
@@ -74,7 +82,7 @@ export function createSnippet(vaultPath: string, input: SnippetCreate): SnippetR
 		? input.tags.map((t) => String(t).trim()).filter(Boolean)
 		: [];
 	const updated = new Date().toISOString().slice(0, 10);
-	const body = (input.body ?? "").trim();
+	const body = (input.body ?? input.content ?? "").trim();
 
 	const dir = join(vaultPath, "snippets");
 	mkdirSync(dir, { recursive: true });

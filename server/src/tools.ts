@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { emitEvent } from "./events.ts";
 import { logEvent } from "./logger.ts";
+import { failQueueJob, finishQueueJob, startQueueJob } from "./queue.ts";
 import type { ToolStatus } from "./types.ts";
 
 export interface ToolSpec {
@@ -134,6 +135,11 @@ export async function handleToolInstall(
 	}
 
 	return streamSSE(c, async (stream) => {
+		const qJob = startQueueJob({
+			kind: "cli",
+			title: `Install ${spec.name}`,
+			detail: spec.installCmd,
+		});
 		await stream.writeSSE({
 			event: "start",
 			data: JSON.stringify({ tool: spec.name, cmd: spec.installCmd }),
@@ -190,6 +196,7 @@ export async function handleToolInstall(
 		emitEvent("tool.installed", { tool: spec.name, ok: exitCode === 0, installed: status.installed });
 
 		if (exitCode !== 0) {
+			failQueueJob(qJob.id, `exitCode=${exitCode}`);
 			if (vaultPath) {
 				logEvent(vaultPath, {
 					level: "error",
@@ -211,6 +218,7 @@ export async function handleToolInstall(
 			return;
 		}
 
+		finishQueueJob(qJob.id, status.installed ? status.path : "installed");
 		await stream.writeSSE({
 			event: "done",
 			data: JSON.stringify({

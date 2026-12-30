@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import matter from "gray-matter";
 import { countPendingApprovals, enqueueApproval, upsertRecord } from "./db.ts";
+import { finishQueueJob, startQueueJob } from "./queue.ts";
 import { probeAllTools } from "./tools.ts";
 import type {
 	DecisionCreate,
@@ -19,6 +20,7 @@ import type {
 import {
 	BadRequestError,
 	ensureVaultDirs,
+	isTemplateFilename,
 	NotFoundError,
 	reindexVault,
 	sanitizeSlug,
@@ -90,7 +92,14 @@ export function listDecisions(vaultPath: string): DecisionRecord[] {
 	if (!existsSync(dir)) return [];
 	const out: DecisionRecord[] = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.length <= 3) continue;
+		if (
+			!entry.isFile() ||
+			!entry.name.endsWith(".md") ||
+			entry.name.length <= 3 ||
+			isTemplateFilename(entry.name)
+		) {
+			continue;
+		}
 		const slug = entry.name.slice(0, -3);
 		try {
 			const raw = readFileSync(join(dir, entry.name), "utf8");
@@ -221,8 +230,22 @@ function runVisualCli(tool: string, srcAbs: string, outAbs: string): boolean {
 }
 
 export function renderVisual(vaultPath: string, req: VisualRenderRequest): VisualRenderResult {
+	const missing: string[] = [];
+	if (!req?.tool?.trim()) missing.push("tool");
+	if (!req?.project?.trim()) missing.push("project");
+	if (!req?.name?.trim()) missing.push("name");
+	if (typeof req?.source !== "string" || !req.source.trim()) missing.push("source");
+	if (missing.length > 0) {
+		throw new BadRequestError(`Missing required field(s) for visual render: ${missing.join(", ")}`);
+	}
 	validateSlug(req.project);
 	validateSlug(req.name);
+
+	const job = startQueueJob({
+		kind: "visual",
+		title: `Render ${req.tool}: ${req.name}`,
+		project: req.project,
+	});
 
 	const relDir = `media/${req.project}`;
 	const absDir = join(vaultPath, relDir);
@@ -232,6 +255,7 @@ export function renderVisual(vaultPath: string, req: VisualRenderRequest): Visua
 	if (req.tool === "svg") {
 		const outRel = `${relDir}/${req.name}.svg`;
 		writeFileSync(join(vaultPath, outRel), req.source, "utf8");
+		finishQueueJob(job.id, outRel);
 		return {
 			status: "rendered",
 			source_path: outRel,
@@ -247,6 +271,7 @@ export function renderVisual(vaultPath: string, req: VisualRenderRequest): Visua
 			const outRel = `${relDir}/${req.name}.png`;
 			const bytes = Buffer.from(base64Match[1], "base64");
 			writeFileSync(join(vaultPath, outRel), bytes);
+			finishQueueJob(job.id, outRel);
 			return {
 				status: "rendered",
 				source_path: outRel,
@@ -256,6 +281,7 @@ export function renderVisual(vaultPath: string, req: VisualRenderRequest): Visua
 		}
 		const outRel = `${relDir}/${req.name}.svg`;
 		writeFileSync(join(vaultPath, outRel), trimmed, "utf8");
+		finishQueueJob(job.id, outRel);
 		return {
 			status: "rendered",
 			source_path: outRel,
@@ -274,6 +300,7 @@ export function renderVisual(vaultPath: string, req: VisualRenderRequest): Visua
 	const outAbs = join(vaultPath, outRel);
 
 	if (!Bun.which(req.tool)) {
+		finishQueueJob(job.id, `saved source only (${req.tool} not installed)`);
 		return {
 			status: "saved_source_only",
 			source_path: srcRel,
@@ -283,6 +310,7 @@ export function renderVisual(vaultPath: string, req: VisualRenderRequest): Visua
 	}
 
 	if (runVisualCli(req.tool, srcAbs, outAbs) && existsSync(outAbs)) {
+		finishQueueJob(job.id, outRel);
 		return {
 			status: "rendered",
 			source_path: srcRel,
@@ -291,6 +319,7 @@ export function renderVisual(vaultPath: string, req: VisualRenderRequest): Visua
 		};
 	}
 
+	finishQueueJob(job.id, `saved source only (${req.tool} failed)`);
 	return {
 		status: "saved_source_only",
 		source_path: srcRel,
@@ -300,40 +329,88 @@ export function renderVisual(vaultPath: string, req: VisualRenderRequest): Visua
 }
 
 export function generateStoryboard(vaultPath: string, req: StoryboardRequest): StoryboardResult {
-	validateSlug(req.project);
-	const relDir = `media/${req.project}`;
+	const missing: string[] = [];
+	if (!req?.project?.trim()) missing.push("project");
+	if (!req?.title?.trim()) missing.push("title");
+	if (missing.length > 0) {
+		throw new BadRequestError(`Missing required field(s) for storyboard: ${missing.join(", ")}`);
+	}
+	validateSlug(req.project.trim());
+
+	const project = req.project.trim();
+	const title = req.title.trim();
+	const mode = req.mode === "gif" ? "gif" : "video";
+	const job = startQueueJob({
+		kind: "media",
+		title: `Storyboard (${mode.toUpperCase()}): ${title}`,
+		project,
+	});
+
+	const relDir = `media/${project}`;
 	const absDir = join(vaultPath, relDir);
 	mkdirSync(absDir, { recursive: true });
 
 	const hook = req.hook?.trim() || "Local-first workflow in under 60 seconds.";
-	const steps = req.demo_steps ?? [];
+	const customBeats = Array.isArray(req.beats)
+		? req.beats.filter((b) => b && typeof b.copy === "string" && b.copy.trim())
+		: [];
+	const steps = Array.isArray(req.demo_steps)
+		? req.demo_steps.map((s) => String(s).trim()).filter(Boolean)
+		: [];
 
-	let sb = `# ${req.title} — 60s Demo Storyboard\n\n`;
-	sb += `- **Project:** \`${req.project}\`\n`;
-	sb += "- **Target Runtime:** 45–60s (16:9, 1280x720)\n\n";
-	sb += `## 0:00–0:08 · Hook\n${hook}\n\n`;
-	sb += "## 0:08–0:48 · Live Demo Beats\n";
-	if (steps.length === 0) {
-		sb += "1. Show project overview and core command.\n";
-	} else {
+	let sb = `# ${title} — ${mode === "gif" ? "Silent GIF Loop" : "Narrated Demo Video"} Storyboard\n\n`;
+	sb += `- **Project:** \`${project}\`\n`;
+	sb += `- **Mode:** ${mode === "gif" ? "Silent GIF Loop (README / social autoplay, no audio)" : "Narrated Video MP4 (voiceover + burned captions)"}\n`;
+	sb += `- **Target Runtime:** ${mode === "gif" ? "15–30s loop (1280x720, 15fps)" : "45–60s (16:9, 1280x720, 30fps)"}\n\n`;
+	sb += `## Hook\n${hook}\n\n`;
+	sb += "## Storyboard Beats\n";
+
+	if (customBeats.length > 0) {
+		customBeats.forEach((beat, idx) => {
+			const header = [beat.time?.trim(), beat.label?.trim()].filter(Boolean).join(" · ") || `Beat ${idx + 1}`;
+			sb += `### ${idx + 1}. ${header}\n${beat.copy.trim()}\n`;
+			if (beat.cmd?.trim()) {
+				sb += `\`${beat.cmd.trim()}\`\n`;
+			}
+			sb += "\n";
+		});
+	} else if (steps.length > 0) {
 		steps.forEach((step, idx) => {
 			sb += `${idx + 1}. ${step}\n`;
 		});
+		sb += "\n";
+	} else {
+		sb += "1. Show project overview and core command.\n\n";
 	}
-	sb += "\n## 0:48–1:00 · Call to Action\nLink repo, docs, and next milestone.\n";
 
-	let tape = "# Auto-generated by Taku Offline Media Lab\n";
-	tape += "Output demo.mp4\n";
+	if (mode === "video") {
+		sb += "## Audio & Captions\n- Record voiceover via macOS Dictation / Kokoro-82M / chatterbox-mlx.\n- Burn captions with Parakeet-MLX + FFmpeg.\n\n";
+	}
+
+	sb += "## Call to Action\nLink repo, docs, and next milestone.\n";
+
+	const outputFile = mode === "gif" ? "demo.gif" : "demo.mp4";
+	let tape = `# Auto-generated by Taku Offline Media Lab (${mode})\n`;
+	tape += `Output ${outputFile}\n`;
 	tape += "Set FontSize 16\n";
 	tape += "Set Width 1280\n";
 	tape += "Set Height 720\n";
 	tape += "Set Padding 24\n";
+	if (mode === "gif") {
+		tape += "Set Framerate 15\n";
+	}
 	tape += "Sleep 500ms\n";
-	if (steps.length === 0) {
-		tape += `Type "echo '${req.title}'"\nEnter\nSleep 1s\n`;
+
+	const tapeCmds =
+		customBeats.length > 0
+			? customBeats.map((b) => b.cmd?.trim() || b.copy.trim())
+			: steps;
+
+	if (tapeCmds.length === 0) {
+		tape += `Type "echo '${title.replace(/"/g, '\\"')}'"\nEnter\nSleep 1s\n`;
 	} else {
-		for (const step of steps) {
-			const escaped = step.replace(/"/g, '\\"').replace(/\n/g, " ");
+		for (const cmd of tapeCmds) {
+			const escaped = cmd.replace(/"/g, '\\"').replace(/\n/g, " ");
 			tape += `Type "${escaped}"\nEnter\nSleep 1500ms\n`;
 		}
 	}
@@ -344,6 +421,7 @@ export function generateStoryboard(vaultPath: string, req: StoryboardRequest): S
 	writeFileSync(join(vaultPath, sbRel), sb, "utf8");
 	writeFileSync(join(vaultPath, tapeRel), tape, "utf8");
 
+	finishQueueJob(job.id, `${sbRel} (${mode})`);
 	return {
 		storyboard_path: sbRel,
 		tape_path: tapeRel,

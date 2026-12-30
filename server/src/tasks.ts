@@ -44,6 +44,7 @@ function readAllTasks(vaultPath: string): TaskRecord[] {
 					? item.tags.map((t) => String(t).trim()).filter(Boolean)
 					: [],
 				priority: normalizePriority(typeof item.priority === "string" ? item.priority : undefined),
+				due: typeof item.due === "string" ? item.due : "",
 				notes: typeof item.notes === "string" ? item.notes : "",
 				created: typeof item.created === "string" ? item.created : "",
 				updated: typeof item.updated === "string" ? item.updated : "",
@@ -73,8 +74,9 @@ function writeAllTasks(vaultPath: string, tasks: TaskRecord[]): void {
 		for (const t of group) {
 			const mark = t.status === "done" ? "x" : " ";
 			const proj = t.project ? ` \`@${t.project}\`` : "";
+			const due = t.due ? ` (due ${t.due})` : "";
 			const tags = t.tags.length > 0 ? ` ${t.tags.map((tag) => `#${tag}`).join(" ")}` : "";
-			mdLines.push(`- [${mark}] ${t.title}${proj}${tags}`);
+			mdLines.push(`- [${mark}] ${t.title}${proj}${due}${tags}`);
 		}
 		mdLines.push("");
 	}
@@ -119,6 +121,7 @@ export function createTask(vaultPath: string, input: TaskCreate): TaskRecord {
 		project: input.project?.trim() ?? "",
 		tags: Array.isArray(input.tags) ? input.tags.map((t) => String(t).trim()).filter(Boolean) : [],
 		priority: normalizePriority(input.priority),
+		due: input.due?.trim() ?? "",
 		notes: input.notes?.trim() ?? "",
 		created: now,
 		updated: now,
@@ -144,6 +147,7 @@ export function updateTask(vaultPath: string, id: string, patch: TaskUpdate): Ta
 			? patch.tags.map((t) => String(t).trim()).filter(Boolean)
 			: prev.tags,
 		priority: patch.priority !== undefined ? normalizePriority(patch.priority) : prev.priority,
+		due: patch.due !== undefined ? patch.due.trim() : (prev.due ?? ""),
 		notes: patch.notes !== undefined ? patch.notes : prev.notes,
 		updated: new Date().toISOString(),
 	};

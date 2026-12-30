@@ -40,21 +40,23 @@ export function createOrUpdateProject(
 	slugOverride: string,
 	draft: ProjectUpsert,
 ): ProjectRecord {
-	if (!draft?.title?.trim()) {
+	const existing = slugOverride?.trim() ? getProject(vaultPath, slugOverride.trim()) : null;
+	const resolvedTitle = draft?.title?.trim() || existing?.title || "";
+	if (!resolvedTitle) {
 		throw new BadRequestError("Project title is required");
 	}
-	const slug = slugOverride?.trim() || draft.slug?.trim() || sanitizeSlug(draft.title);
+	const slug = slugOverride?.trim() || draft.slug?.trim() || sanitizeSlug(resolvedTitle);
 	validateSlug(slug);
 
-	const existing = getProject(vaultPath, slug);
 	const record: ProjectRecord = {
 		slug,
-		title: draft.title.trim(),
+		title: resolvedTitle,
 		status: draft.status?.trim() || existing?.status || "active",
 		updated: draft.updated?.trim() || new Date().toISOString().slice(0, 10),
 		summary: draft.summary !== undefined ? draft.summary : (existing?.summary ?? ""),
 		repo_path: draft.repo_path !== undefined ? draft.repo_path : (existing?.repo_path ?? ""),
 		repo_url: draft.repo_url !== undefined ? draft.repo_url : (existing?.repo_url ?? ""),
+		demo_url: draft.demo_url !== undefined ? draft.demo_url : (existing?.demo_url ?? ""),
 		tech: Array.isArray(draft.tech) ? draft.tech : (existing?.tech ?? []),
 		latest_tag: draft.latest_tag !== undefined ? draft.latest_tag : (existing?.latest_tag ?? ""),
 		body: draft.body !== undefined ? draft.body : (existing?.body ?? ""),
@@ -187,6 +189,9 @@ export function getProjectGitDiff(vaultPath: string, slug: string): ProjectGitDi
 	let diffRes = runGitCmd(absDir, ["diff"]);
 	if (!diffRes.out) {
 		diffRes = runGitCmd(absDir, ["diff", "HEAD~1..HEAD"]);
+	}
+	if (!diffRes.out) {
+		diffRes = runGitCmd(absDir, ["show", "--stat", "-p", "HEAD"]);
 	}
 
 	const commits = logRes.out

@@ -31,6 +31,10 @@ export class NotFoundError extends Error {
 	status = 404;
 }
 
+export function isTemplateFilename(name: string): boolean {
+	return name.startsWith("_");
+}
+
 export function validateSlug(slug: string): void {
 	if (!slug || !/^[A-Za-z0-9_-]+$/.test(slug)) {
 		throw new BadRequestError(`Invalid slug: ${slug}`);
@@ -130,6 +134,7 @@ export function renderProjectMarkdown(p: ProjectRecord): string {
 	if (p.summary) data.summary = p.summary;
 	if (p.repo_path) data.repo_path = p.repo_path;
 	if (p.repo_url) data.repo_url = p.repo_url;
+	if (p.demo_url) data.demo_url = p.demo_url;
 	if (p.tech.length > 0) data.tech = p.tech.join(", ");
 	if (p.latest_tag) data.latest_tag = p.latest_tag;
 	if (p.pinned) data.pinned = true;
@@ -157,6 +162,7 @@ export function projectFromMarkdown(slug: string, raw: string): ProjectRecord {
 		summary: toStr(fm.summary, ""),
 		repo_path: toStr(fm.repo_path, ""),
 		repo_url: toStr(fm.repo_url, ""),
+		demo_url: toStr(fm.demo_url, ""),
 		tech: parseTechList(fm.tech),
 		latest_tag: toStr(fm.latest_tag, ""),
 		body: parsed.content.trim(),
@@ -194,7 +200,7 @@ export function listProjects(vaultPath: string): ProjectRecord[] {
 	if (!existsSync(dir)) return [];
 	const out: ProjectRecord[] = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.length <= 3) continue;
+		if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.length <= 3 || isTemplateFilename(entry.name)) continue;
 		const slug = entry.name.slice(0, -3);
 		try {
 			const raw = readFileSync(join(dir, entry.name), "utf8");
@@ -280,14 +286,15 @@ export function buildContentRecord(slugOverride: string, draft: ContentUpsert): 
 	const slug = rawSlug.includes("--") ? rawSlug.slice(rawSlug.indexOf("--") + 2) : rawSlug;
 	validateSlug(slug);
 	const status = draft.status?.trim() || "draft";
+	const today = new Date().toISOString().slice(0, 10);
 	return {
 		id: `${draft.platform}--${slug}`,
 		slug,
 		title: draft.title,
 		platform: draft.platform,
 		status,
-		created: draft.created ?? "",
-		updated: draft.updated ?? "",
+		created: draft.created?.trim() || today,
+		updated: draft.updated?.trim() || today,
 		project: draft.project ?? "",
 		body: draft.body ?? "",
 		path: `content/${draft.platform}/${slug}.md`,
@@ -320,7 +327,14 @@ export function listContent(
 		if (platformFilter && platform !== platformFilter) continue;
 		const dir = join(contentRoot, platform);
 		for (const entry of readdirSync(dir, { withFileTypes: true })) {
-			if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.length <= 3) continue;
+			if (
+				!entry.isFile() ||
+				!entry.name.endsWith(".md") ||
+				entry.name.length <= 3 ||
+				isTemplateFilename(entry.name)
+			) {
+				continue;
+			}
 			const slug = entry.name.slice(0, -3);
 			try {
 				const raw = readFileSync(join(dir, entry.name), "utf8");
@@ -436,7 +450,7 @@ export function listLibraryNotes(vaultPath: string): LibraryNote[] {
 	if (!existsSync(dir)) return [];
 	const out: LibraryNote[] = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.length <= 3) continue;
+		if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.length <= 3 || isTemplateFilename(entry.name)) continue;
 		const slug = entry.name.slice(0, -3);
 		try {
 			const raw = readFileSync(join(dir, entry.name), "utf8");
@@ -491,7 +505,12 @@ function collectMarkdownDir(
 		if (entry.isDirectory()) {
 			const nextPlatform = platformHint || entry.name;
 			collectMarkdownDir(vaultPath, childRel, kind, nextPlatform, out);
-		} else if (entry.isFile() && entry.name.endsWith(".md") && entry.name.length > 3) {
+		} else if (
+			entry.isFile() &&
+			entry.name.endsWith(".md") &&
+			entry.name.length > 3 &&
+			!isTemplateFilename(entry.name)
+		) {
 			const slug = entry.name.slice(0, -3);
 			try {
 				const raw = readFileSync(join(vaultPath, childRel), "utf8");

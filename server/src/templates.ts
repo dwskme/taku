@@ -116,6 +116,13 @@ const AI_CLICHE_PATTERNS: Array<{ label: string; re: RegExp }> = [
 	{ label: "elevate your", re: /\belevate your\b/i },
 	{ label: "ever-evolving", re: /\bever[- ]evolving\b/i },
 	{ label: "dive deep", re: /\bdive deep\b/i },
+	{ label: "moreover", re: /\bmoreover\b/i },
+	{ label: "furthermore", re: /\bfurthermore\b/i },
+	{ label: "paramount", re: /\bparamount\b/i },
+	{ label: "holistic", re: /\bholistic\b/i },
+	{ label: "synergy", re: /\bsynerg(?:y|ies|ize)\b/i },
+	{ label: "pivotal", re: /\bpivotal\b/i },
+	{ label: "navigate the complexities", re: /\bnavigate the complexities\b/i },
 ];
 
 export function listTemplates(vaultPath: string): ContentTemplate[] {
@@ -202,8 +209,21 @@ export function deleteTemplate(vaultPath: string, slug: string): { ok: true; del
 	return { ok: true, deleted: slug };
 }
 
-export function lintContentProse(body: string, title = ""): ProseLintResult {
-	const combined = `${title}\n${body}`.trim();
+function stripMarkdownSyntaxForLint(raw: string): string {
+	return raw
+		.replace(/```[\s\S]*?```/g, " ")
+		.replace(/`[^`]+`/g, " ")
+		.replace(/!\[[^\]]*\]\([^)]+\)/g, " ")
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+		.replace(/<[^>]+>/g, " ")
+		.split(/\r?\n/)
+		.filter((line) => !line.trim().startsWith("|"))
+		.join("\n");
+}
+
+export function lintContentProse(body: string, title = "", platform = ""): ProseLintResult {
+	const cleanedBody = stripMarkdownSyntaxForLint(body);
+	const combined = `${title}\n${cleanedBody}`.trim();
 	const words = combined ? combined.split(/\s+/).filter(Boolean).length : 0;
 	const reading_minutes = words > 0 ? Math.max(1, Math.ceil(words / 220)) : 0;
 
@@ -220,11 +240,12 @@ export function lintContentProse(body: string, title = ""): ProseLintResult {
 		}
 	}
 	if (ai_cliches.length > 0) {
-		warnings.push(`AI-slop phrasing detected (${ai_cliches.join(", ")}) — rewrite in plain active voice.`);
+		warnings.push(
+			`AI-slop phrasing detected (${ai_cliches.join(", ")}) — rewrite in plain active voice.`,
+		);
 	}
 
-	const sentences = body
-		.replace(/```[\s\S]*?```/g, "")
+	const sentences = cleanedBody
 		.split(/[.!?]+/)
 		.map((s) => s.trim())
 		.filter(Boolean);
@@ -233,9 +254,32 @@ export function lintContentProse(body: string, title = ""): ProseLintResult {
 		warnings.push(`${longSentences.length} sentence(s) exceed 38 words — split for readability.`);
 	}
 
-	const exclamations = (body.match(/!/g) ?? []).length;
+	const exclamations = (cleanedBody.match(/!/g) ?? []).length;
 	if (exclamations >= 4) {
 		warnings.push(`High exclamation count (${exclamations}) — dial back hype.`);
+	}
+
+	const normalizedPlatform = platform.trim().toLowerCase();
+	if (normalizedPlatform === "linkedin" && body.trim()) {
+		const firstFold = body.trim().split(/\n\s*\n/)[0] ?? "";
+		if (firstFold.length > 210) {
+			warnings.push(
+				`LinkedIn opening paragraph is ${firstFold.length} chars (recommended <= 210 before "see more" fold).`,
+			);
+		}
+		if (body.length > 3000) {
+			warnings.push(`LinkedIn post exceeds 3,000-character limit (${body.length} chars).`);
+		}
+	} else if (normalizedPlatform === "x" && body.trim()) {
+		const tweets = body
+			.trim()
+			.split(/\n\s*\n/)
+			.map((t) => t.trim())
+			.filter(Boolean);
+		const overLimit = tweets.filter((t) => t.length > 280);
+		if (overLimit.length > 0) {
+			warnings.push(`${overLimit.length} X post(s) exceed the 280-character limit.`);
+		}
 	}
 
 	let vale_used = false;
