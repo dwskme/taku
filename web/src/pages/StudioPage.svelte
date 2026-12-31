@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SvelteMarkdown from "@humanspeak/svelte-markdown";
   import NumberFlow from "@number-flow/svelte";
   import { Tabs } from "bits-ui";
   import {
@@ -81,7 +82,15 @@
   let slashOpen = $state(false);
 
   let moodThought = $state("");
-  let moodCreateTasks = $state(true);
+  let moodCreateTasks = $state(false);
+  let pendingHumanizerDraft = $state<{
+    title: string;
+    platform: string;
+    markdown: string;
+    body: string;
+    mood: string;
+    taskCount: number;
+  } | null>(null);
   let generatingMood = $state<GenerateKitMood | null>(null);
 
   let platform = $state<string>("linkedin");
@@ -188,19 +197,20 @@
     });
     generatingMood = null;
     if (res.ok) {
-      app.activeDraftId = undefined;
       const safeTitle = (res.data.title || "Untitled draft").replace(/"/g, '\\"');
-      app.studioDraft =
+      const nextMarkdown =
         res.data.markdown ||
         `---\ntitle: "${safeTitle}"\nplatform: "${res.data.platform || platform || "linkedin"}"\nstatus: "draft"\nproject: "${res.data.project || draftProject || app.activeProject || ""}"\n---\n\n${res.data.body}`;
-      platform = res.data.platform || platform;
+      pendingHumanizerDraft = {
+        title: res.data.title || "Untitled draft",
+        platform: res.data.platform || platform,
+        markdown: nextMarkdown,
+        body: res.data.body,
+        mood,
+        taskCount: res.data.created_tasks?.length ?? 0,
+      };
       moodThought = "";
-      const taskCount = res.data.created_tasks?.length ?? 0;
-      toast.success(
-        taskCount > 0
-          ? `Generated ${mood} draft + ${taskCount} board tasks`
-          : `Generated ${mood} draft`,
-      );
+      toast.success("Humanizer preview ready — apply or discard");
       return;
     }
     if (res.offline) toast.info("Backend offline");
@@ -578,6 +588,40 @@
         <span>+ tasks</span>
       </label>
     </div>
+
+    {#if pendingHumanizerDraft}
+      <div class="mt-2.5 space-y-2 rounded-[var(--radius-panel)] border border-accent/40 bg-surface p-3.5 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <Badge variant="accent">Humanizer preview ({pendingHumanizerDraft.mood})</Badge>
+            <span class="font-medium text-ink">{pendingHumanizerDraft.title}</span>
+            {#if pendingHumanizerDraft.taskCount > 0}
+              <Badge variant="muted">+{pendingHumanizerDraft.taskCount} tasks</Badge>
+            {/if}
+          </div>
+          <div class="flex items-center gap-1.5">
+            <Button
+              variant="accent"
+              size="sm"
+              onclick={() => {
+                if (!pendingHumanizerDraft) return;
+                app.activeDraftId = undefined;
+                app.studioDraft = pendingHumanizerDraft.markdown;
+                platform = pendingHumanizerDraft.platform;
+                pendingHumanizerDraft = null;
+                toast.success("Applied Humanizer draft");
+              }}
+            >
+              Apply to editor
+            </Button>
+            <Button variant="ghost" size="sm" onclick={() => (pendingHumanizerDraft = null)}>
+              Discard
+            </Button>
+          </div>
+        </div>
+        <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded-[var(--radius-control)] bg-sunken p-2.5 font-code text-[11px] text-ink-2">{pendingHumanizerDraft.body}</pre>
+      </div>
+    {/if}
 
     <div class="mt-3 flex items-center gap-1 lg:hidden">
       {#each [
@@ -1124,9 +1168,9 @@
                     <Badge variant="muted">{platform}</Badge>
                   </div>
                   <h2 class="font-editorial text-2xl font-medium text-ink">{draftTitle}</h2>
-                  <p class="whitespace-pre-wrap text-sm leading-relaxed text-ink-2">
-                    {cleanBody}
-                  </p>
+                  <div class="taku-markdown space-y-3 text-sm leading-relaxed text-ink-2">
+                    <SvelteMarkdown source={cleanBody} />
+                  </div>
                 </article>
               </Tabs.Content>
             </div>

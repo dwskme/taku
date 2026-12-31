@@ -187,6 +187,9 @@ export async function generateMoodKit(
 	const mood: KitMood = req.mood && VALID_MOODS.has(req.mood) ? req.mood : "ship-log";
 	const projectSlug = req.project?.trim() ?? "";
 	const projectRec = projectSlug ? getProject(config.vaultPath, projectSlug) : null;
+	// Scope project context strictly: only inject summary when the caller explicitly tagged this project.
+	const scopedProjectTitle = projectSlug ? projectRec?.title || projectSlug : "";
+	const scopedProjectSummary = projectSlug ? projectRec?.summary || "" : "";
 	const defaultPlatform = mood === "show-hn" ? "reddit" : mood === "technical" ? "blog" : "linkedin";
 	const platform = req.platform?.trim() ? sanitizeSlug(req.platform) : defaultPlatform;
 
@@ -197,12 +200,7 @@ export async function generateMoodKit(
 		detail: thought.slice(0, 60),
 	});
 
-	const built = buildHumanizedDraft(
-		thought,
-		mood,
-		projectRec?.title || projectSlug,
-		projectRec?.summary || "",
-	);
+	const built = buildHumanizedDraft(thought, mood, scopedProjectTitle, scopedProjectSummary);
 
 	let body = built.body;
 	let usedAi = false;

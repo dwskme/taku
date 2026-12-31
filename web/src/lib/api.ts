@@ -415,6 +415,9 @@ export interface VisualRenderResult {
   source_path: string;
   output_path: string;
   note: string;
+  stderr?: string;
+  exit_code?: number;
+  error_line?: number;
 }
 
 export interface StoryboardBeatInput {

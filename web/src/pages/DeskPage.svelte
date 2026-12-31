@@ -63,7 +63,7 @@
   const TIER_HINTS: Record<AiTier, string> = {
     auto: "Auto: runs local instant commands at 0 Pro quota, falls back to Pro",
     instant: "Instant: <5ms deterministic local actions (0 Pro quota)",
-    local: "Local: streams from local Ollama (0 Pro quota)",
+    local: "Ollama: streams from local Ollama (0 Pro quota)",
     pro: "Pro: Antigravity CLI with full MCP tool access",
   };
 
@@ -71,7 +71,7 @@
     { id: "ship-log", label: "Ship Log" },
     { id: "story", label: "Story" },
     { id: "technical", label: "Deep Tech" },
-    { id: "calm", label: "Calm" },
+    { id: "calm", label: "Calm Minimal" },
   ];
 
   let generatingMood = $state<GenerateKitMood | null>(null);
@@ -84,7 +84,7 @@
       project: app.activeProject || undefined,
       mood,
       platform: "linkedin",
-      create_tasks: true,
+      create_tasks: false,
     });
     generatingMood = null;
     if (res.ok) {

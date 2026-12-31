@@ -65,12 +65,17 @@
   let offline = $state(false);
   let activeTab = $state("overview");
 
-  function cleanReadme(raw: string): string {
+  function cleanReadme(raw: string, repoUrl = ""): string {
     if (!raw) return "";
+    const baseRepo = repoUrl ? repoUrl.replace(/\.git$/, "").replace(/\/$/, "") : "";
     return raw
       .replace(/<img\s+[^>]*src=["'](?!https?:\/\/)[^"']*["'][^>]*\/?>/gi, "")
       .replace(/<p[^>]*align=["']center["'][^>]*>\s*<\/p>/gi, "")
       .replace(/^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/gim, "> **$1:**")
+      .replace(/\[([^\]]+)\]\((?!https?:\/\/|#|mailto:)([^)]+)\)/g, (_m, label: string, rel: string) => {
+        const cleanRel = rel.replace(/^\.\//, "");
+        return baseRepo ? `[${label}](${baseRepo}/blob/HEAD/${cleanRel})` : `\`${label}\``;
+      })
       .trim();
   }
 
@@ -372,7 +377,7 @@
         <div class="rounded-[var(--radius-panel)] border border-rule bg-surface p-6 shadow-[var(--shadow-panel)]">
           {#if workspace.readme_markdown}
             <div class="taku-markdown space-y-3 text-sm leading-relaxed text-ink-2">
-              <SvelteMarkdown source={cleanReadme(workspace.readme_markdown)} />
+              <SvelteMarkdown source={cleanReadme(workspace.readme_markdown, workspace.project.repo_url)} />
             </div>
           {:else}
             <p class="text-sm text-muted">
@@ -663,10 +668,10 @@
             {#each workspace.decisions as d (d.slug)}
               <li class="flex flex-wrap items-baseline justify-between gap-3 py-4">
                 <div class="space-y-1">
-                  <div class="flex items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
                     <span class="font-editorial text-lg font-medium text-ink">{d.title}</span>
                     {#if d.chosen}
-                      <Badge variant="accent">{d.chosen}</Badge>
+                      <Badge variant="accent" class="whitespace-normal break-words">{d.chosen}</Badge>
                     {/if}
                   </div>
                   {#if d.body}
