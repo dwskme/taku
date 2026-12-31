@@ -17,6 +17,8 @@
   import Button from "../components/ui/Button.svelte";
   import Input from "../components/ui/Input.svelte";
   import {
+    type McpPlaybookDescriptor,
+    type McpToolDescriptor,
     type PluginCatalogEntry,
     type PluginDescriptor,
     type ProfileConfig,
@@ -24,6 +26,7 @@
     type ToolStatus,
     createPlugin,
     deletePlugin,
+    fetchMcpCatalog,
     fetchPlugins,
     fetchSettings,
     fetchToolsStatus,
@@ -142,8 +145,36 @@
 
   let plugins = $state<PluginDescriptor[]>([]);
   let catalog = $state<PluginCatalogEntry[]>([]);
+  let mcpTools = $state<McpToolDescriptor[]>([]);
+  let mcpPlaybooks = $state<McpPlaybookDescriptor[]>([]);
+  let mcpFilter = $state("");
+  let copiedToolName = $state<string | null>(null);
   let mcpConfigSnippet = $state(MCP_CONFIG_SNIPPET);
   let copiedMcp = $state(false);
+
+  const filteredMcpTools = $derived.by(() => {
+    const q = mcpFilter.trim().toLowerCase();
+    if (!q) return mcpTools;
+    return mcpTools.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.category.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q),
+    );
+  });
+
+  async function copyToolExample(tool: McpToolDescriptor) {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(tool.example_args, null, 2));
+      copiedToolName = tool.name;
+      toast.success(`Copied ${tool.name} example payload`);
+      setTimeout(() => {
+        if (copiedToolName === tool.name) copiedToolName = null;
+      }, 1500);
+    } catch {
+      toast.error("Clipboard unavailable");
+    }
+  }
 
   let newPluginName = $state("");
   let newPluginDesc = $state("");
@@ -151,10 +182,11 @@
   let addingPlugin = $state(false);
 
   async function loadAll() {
-    const [settingsRes, toolsRes, pluginsRes] = await Promise.all([
+    const [settingsRes, toolsRes, pluginsRes, mcpRes] = await Promise.all([
       fetchSettings(),
       fetchToolsStatus(),
       fetchPlugins(),
+      fetchMcpCatalog(),
     ]);
 
     offline = !settingsRes.ok && settingsRes.offline;
@@ -173,6 +205,10 @@
       if (pluginsRes.data.mcp_config_snippet) {
         mcpConfigSnippet = JSON.stringify(pluginsRes.data.mcp_config_snippet, null, 2);
       }
+    }
+    if (mcpRes.ok) {
+      mcpTools = mcpRes.data.tools;
+      mcpPlaybooks = mcpRes.data.playbooks;
     }
   }
 
@@ -757,5 +793,68 @@
     {/if}
 
     <pre class="overflow-x-auto rounded-[var(--radius-panel)] border border-rule bg-sunken p-4 font-code text-xs leading-relaxed text-ink-2">{mcpConfigSnippet}</pre>
+
+    {#if mcpTools.length > 0 || mcpPlaybooks.length > 0}
+      <div class="space-y-4 border-t border-rule pt-6">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-0.5">
+            <h3 class="text-xs font-medium text-ink">MCP Tools & Playbooks Inspector</h3>
+            <p class="font-code text-[11px] text-muted tabular-nums">
+              {mcpTools.length} tools and {mcpPlaybooks.length} playbooks registered in stdio MCP
+            </p>
+          </div>
+          <Input
+            type="search"
+            surface="surface"
+            bind:value={mcpFilter}
+            placeholder="Filter tools..."
+            aria-label="Filter MCP tools"
+            class="h-8 w-52 text-xs"
+          />
+        </div>
+
+        {#if mcpPlaybooks.length > 0}
+          <div class="grid gap-2.5 sm:grid-cols-2">
+            {#each mcpPlaybooks as pb (pb.name)}
+              <div class="space-y-1 rounded-[var(--radius-control)] border border-rule bg-surface p-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-code text-xs font-medium text-ink">{pb.name}</span>
+                  <Badge variant="accent">playbook</Badge>
+                </div>
+                <p class="text-xs text-muted">{pb.description}</p>
+                {#if pb.args.length > 0}
+                  <div class="font-code text-[10px] text-muted">
+                    args: {pb.args.join(", ")}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+
+        <ul class="divide-y divide-rule border-t border-b border-rule">
+          {#each filteredMcpTools as tool (tool.name)}
+            <li class="flex flex-wrap items-center justify-between gap-3 px-1.5 py-2.5 text-xs hover:bg-surface/60">
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-code font-medium text-ink">{tool.name}</span>
+                  <Badge variant="muted">{tool.category}</Badge>
+                </div>
+                <p class="text-xs text-muted">{tool.description}</p>
+              </div>
+              <Button variant="ghost" size="sm" onclick={() => void copyToolExample(tool)}>
+                {#if copiedToolName === tool.name}
+                  <Check class="h-3.5 w-3.5 text-ok" strokeWidth={1.85} />
+                  <span>Copied</span>
+                {:else}
+                  <Copy class="h-3.5 w-3.5" strokeWidth={1.85} />
+                  <span>Copy JSON</span>
+                {/if}
+              </Button>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
   </section>
 </div>

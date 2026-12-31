@@ -14,17 +14,18 @@
 
 > **Version & Release Policy:** Public beta **`v0.8.0-beta`** shipped after Phases 8–11 landed and automated E2E/QA verification passed. Issue #37 tracks the post-0.8 OSS launch-kit backlog before 1.0.
 
-## 2. Core Modules (7)
+## 2. Rooms (8)
 
-| # | Module | Purpose |
-| :--- | :--- | :--- |
-| 01 | **Desk (Studio Dashboard)** | Daily focus (max 3), quick capture, recent docs, background jobs, pending approvals, Kiroku unwind strip. |
-| 02 | **Project Radar** | Shallow local scan of `~/Development/*` (README, manifest, recent commits, tags), GitHub Issues + 2-way Kanban board sync, git diff viewer, and quick terminal drawer. Zero heavy repo context inside Taku. |
-| 03 | **Content Studio** | Dual-mode editor (`Tsuzat/Edra` + raw CodeMirror 6 toggle) in `paneforge` split panes; unlimited custom YAML templates/channels; live previews; `Vale` prose lint; 1-click bundle & publish. |
-| 04 | **Knowledge Library** | Browse/edit/delete Markdown notes, `kepano/defuddle` web clipper, `markitdown` ingest, `@embedpdf/viewer-svelte` PDF reader, `tesseract.js` OCR, RSS inbox, FTS5 + `qmd` search. |
-| 05 | **Visual Lab** | Browser-first `mermaid`, `@xyflow/svelte` canvas, Excalidraw whiteboard, `satori`+`resvg-wasm` OG cards, `jSquash` compression, plus optional `D2`/`Typst`/`Takumi`/`Freeze` CLIs. |
-| 06 | **Automation & MCP** | Official `@modelcontextprotocol/sdk` stdio server, bidirectional `agy -p` SSE bridge (Pro plan, zero API key), Fast Autopilot (local/GH immediate; Approval Queue strictly for `samirkc.dev` publishes), `chokidar` live vault watcher, optional Dagu/n8n webhooks. |
-| 07 | **Offline Media Lab** | Flexible drag-reorder storyboard beats, `@vidstack/svelte` player, `wavesurfer.js` audio scrubber, `asciinema-player` terminal casts, plus optional `Cap`/`VHS`/`Parakeet-MLX`/`Kokoro-82M`/`FFmpeg` pipeline. |
+| # | Room | Route | Purpose |
+| :--- | :--- | :--- | :--- |
+| 01 | **Desk** | `/` | Daily focus, quick capture, autopilot prompt bar, pending approvals, Kiroku unwind strip. |
+| 02 | **Project Radar** | `/radar` | Shallow local scan of `~/Development/*` (README, manifest, commits, tags), Git Diff viewer, table/list views, Weekly Digest drawer. |
+| 03 | **Kanban Board** | `/board` | Local Markdown Kanban (`boards/tasks.md`) + 2-way `gh` Issues & Projects sync. |
+| 04 | **Content Studio** | `/studio` | CodeMirror 6 editor in `paneforge` split panes, custom YAML templates, live previews, prose lint, editorial calendar, Mood/Style Humanizer kit. |
+| 05 | **Knowledge Library** | `/library` | Browse/edit/delete Markdown notes, `defuddle` web clipper, RSS inbox, snippets, knowledge graph, PDF preview, FTS5 search. |
+| 06 | **Visual Lab** | `/visual` | Custom SVG node canvas, bare `<canvas>` sketch pad, inline SVG editorial/code cards, ADRs, optional `d2` CLI render. |
+| 07 | **Offline Media Lab** | `/media` | Waveform canvas, voice beats, GIF/Video storyboards, VHS `.tape` generation, vault media gallery, automation webhooks. |
+| 08 | **Settings & Plugins** | `/settings` | 6-theme switcher, `taku.toml` editor, 1-click CLI installer, plugin catalog, 20-tool / 4-playbook MCP Inspector. |
 
 ## 3. Hub Adapters (Read-Only External Bridges)
 
@@ -33,18 +34,24 @@
 - **Apple Reminders:** macOS `osascript` bridge for due-today tasks (gracefully disabled if denied).
 - **Kept:** optional read-only bridge to avoid duplicating saved-link archives.
 
-## 4. Browser-First OSS Stack & Optional CLI Toolbelt (~0 MB Idle)
+## 4. Capability Status Matrix (`v0.8.0-beta`) & Optional CLI Toolbelt
 
-### Browser-Native / Plug-and-Play (Zero Extra Installs)
-| Job | Package | Why |
-| :--- | :--- | :--- |
-| Dual-mode Editor & Panes | **`Tsuzat/Edra`**, **`CodeMirror 6`**, **`paneforge`** | Notion-like `/` blocks + raw Markdown toggle + resizable split panes. |
-| Streaming AI & Diffs | **`@humanspeak/svelte-markdown`**, **`@humanspeak/svelte-diff`** | Smooth `agy -p` SSE streaming + optional inline edit diffs. |
-| Kanban & DnD | **`@thisux/sveltednd`** | Native Svelte 5 Kanban board & reorderable storyboard beats. |
-| Diagrams & Whiteboards | **`mermaid`**, **`@xyflow/svelte`**, **`@excalidraw/excalidraw`** | Live diagrams, infinite moodboard canvas, sketch whiteboard. |
-| OG Cards & Media | **`satori` + `@resvg/resvg-wasm`**, **`jSquash`**, **`@vidstack/svelte`**, **`wavesurfer.js`**, **`asciinema-player`** | Zero-Chromium social cards, WASM image compression, video/audio/cast players. |
-| Clipping, PDF & OCR | **`kepano/defuddle`**, **`@embedpdf/viewer-svelte`**, **`tesseract.js`** | Clean web-to-MD clipping, private PDF viewer, local screenshot OCR. |
-| Navigation & Tables | **`svelte-command-palette` v2**, **`@svar/calendar`**, **`@tanstack/svelte-table`**, **`layerchart`**, **`runed`** | Fuzzy `⌘K`, editorial calendar, fast tables, calm charts, hotkeys. |
+> Honest status legend: **Shipped** (live in `v0.8.0-beta`), **Custom Lite** (lightweight built-in substitute), **CLI-only** (optional external binary), **Planned** (tracked on GitHub issues).
+
+| Capability / Package | Status | Reality in `v0.8.0-beta` |
+| :--- | :---: | :--- |
+| `CodeMirror 6` + `paneforge` | **Shipped** | Raw Markdown editor + resizable split panes in Studio. |
+| `@humanspeak/svelte-markdown` | **Shipped** | Streaming AI responses and README rendering. |
+| `kepano/defuddle` web clipper | **Shipped** | Live URL-to-Markdown clipping into `library/`. |
+| `Tsuzat/Edra` WYSIWYG mode | **Planned** | Not installed; Studio uses CodeMirror 6 + toolbar. |
+| `mermaid` live preview | **Planned** | Tracked in `#58`. |
+| `@xyflow/svelte` node canvas | **Custom Lite** | Sequential SVG node layout (`#58`). |
+| `@excalidraw/excalidraw` | **Custom Lite** | Bare `<canvas>` pen/eraser whiteboard (`#58`). |
+| `satori` + `@resvg/resvg-wasm` | **Custom Lite** | Inline SVG social/code cards; PNG export via `takumi`/`resvg` planned (`#57`). |
+| `jSquash` WASM compression | **Planned** | Tracked in `#57`. |
+| `wavesurfer.js` / `@vidstack/svelte` / `asciinema-player` | **Custom Lite / Planned** | Static waveform canvas & `.tape` export; players tracked in `#59`. |
+| `markitdown` / `tesseract.js` | **Planned** | Tracked in `#60`. |
+| `tobi/qmd` hybrid search | **CLI-only** | Installable via toolbelt; UI toggle planned (`#60`). |
 
 ### Optional Native CLIs (1-Click Installer in Settings / `bun run setup:tools`)
 

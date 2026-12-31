@@ -6,8 +6,8 @@
 samirkc-studio/ (OSS Engine — "Taku")       ~/StudioVault/ (Private Obsidian Vault)
 ├── web/ (Svelte 5 + Bun + Vite 6)          ├── content/<channel>/<slug>.md
 │   ├── bits-ui v2, svelte-sonner, lucide   ├── templates/ (custom YAML channels)
-│   ├── Edra + CodeMirror 6 + paneforge     ├── projects/, daily/, library/, decisions/
-│   ├── Browser-first WASM visual/media     ├── boards/ (Markdown Kanban)
+│   ├── CodeMirror 6 + paneforge            ├── projects/, daily/, library/, decisions/
+│   ├── Lightweight SVG/canvas labs         ├── boards/ (Markdown Kanban)
 │   └── Tailwind v4 (Hallmark Floor)        └── media/<slug>/
 ├── server/ (Live: Bun + Hono + SQLite)
 │   ├── HTTP API + SSE (127.0.0.1:4177)     External Read-Only / CLI Bridges
@@ -15,8 +15,7 @@ samirkc-studio/ (OSS Engine — "Taku")       ~/StudioVault/ (Private Obsidian V
 │   ├── @modelcontextprotocol/sdk (stdio)   ├── gh CLI (Issues + Projects v2 Kanban)
 │   ├── chokidar watch + CLI installer      ├── ~/.kiroku/library.db
 │   └── Approval Queue (site publish only)  ├── Apple Reminders (osascript)
-├── experimental/blood/ (Study lane only)   ├── ~/Development/* (shallow git only)
-└── shared/ (preview & lint utilities)      └── samirkc.dev/src/data/brand-kit.json
+└── experimental/blood/ (Study lane only)   └── ~/Development/* (shallow git only)
 ```
 
 *Per **ADR-009**, the live backend (`server/`) runs on Bun + Hono + `bun:sqlite` + `@modelcontextprotocol/sdk` (20 stdio MCP tools + 4 playbooks). The earlier Blood `v0.0.26` backend is relocated under `experimental/blood/` strictly for language study and usability experiments, excluded from live builds and releases.*
@@ -90,11 +89,11 @@ CREATE TABLE job_runs (
 ## 5. Bidirectional Antigravity Pro & Zero-Think MCP Server
 
 - **Direction 1 (Taku UI → Antigravity):** `/api/ai/prompt` invokes `~/.local/bin/agy -p` (or `agy` on `PATH`) and streams Markdown tokens over SSE into `@humanspeak/svelte-markdown`. Uses the cached Google AI Pro login — zero `GEMINI_API_KEY`.
-- **Direction 2 (Antigravity IDE/App → Taku):** Stdio MCP server registered in `~/.gemini/config/mcp_config.json`, built with **`@modelcontextprotocol/sdk`**, exposing **20** deterministic single-shot "zero-think" action tools plus **4** MCP Prompts/Playbooks:
-  - **Vault & Library:** `vault_search`, `vault_read`, `vault_write`, `vault_delete`, `clip_url` (`defuddle`)
-  - **Daily OS & Radar:** `daily_brief`, `focus_manage`, `projects_scan`, `kiroku_status`
-  - **Content & Visuals:** `content_manage`, `diagram_render`, `media_list`, `decision_create`, `content_publish_site`*
-  - **Project Tracking:** `gh_issue_manage` (list/create/triage/move Kanban cards via `gh`)
+- **Direction 2 (Antigravity IDE/App → Taku):** Stdio MCP server registered in `~/.gemini/config/mcp_config.json`, built with **`@modelcontextprotocol/sdk`**, exposing **20** deterministic single-shot action tools plus **4** MCP Prompts/Playbooks (`daily_plan`, `draft_launch_post`, `capture_decision`, `weekly_radar_review`):
+  - **Vault & Library:** `vault_search`, `vault_read`, `vault_write`, `vault_delete`, `clip_url`
+  - **Daily OS & Radar:** `daily_brief`, `focus_manage`, `projects_scan`, `kiroku_status`, `weekly_digest`
+  - **Content, Visual & Media:** `content_list`, `content_create`, `content_delete`, `content_publish_site`*, `decision_create`, `media_list`
+  - **Project Tracking:** `task_manage`, `gh_repo_view`, `gh_repo_edit`, `gh_issue_manage`
 
 *\*Fast Autopilot policy (ADR-009): local vault, Library, Kanban, GitHub Issue, and diagram/media actions execute immediately. ONLY `content_publish_site` (publishing to `samirkc.dev`) enqueues into `pending_approvals` and waits for human approval.*
 

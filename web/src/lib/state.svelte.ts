@@ -209,6 +209,10 @@ class AppStore {
   sidebarCollapsed = $state<boolean>(readInitialSidebarCollapsed());
   mobileNavOpen = $state(false);
 
+  sseStatus = $state<"connecting" | "connected" | "reconnecting" | "offline">("connecting");
+  lastSyncAt = $state<string | null>(null);
+  reindexing = $state(false);
+
   isDark = $derived(this.theme !== "swiss" && this.theme !== "industrial");
   pendingApprovals = $derived(this.approvals.filter((a) => a.status === "pending"));
   pendingCount = $derived(
