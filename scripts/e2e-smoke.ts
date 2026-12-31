@@ -435,11 +435,25 @@ async function runHttpSmoke(vaultDir: string) {
 			warn_count: number;
 		};
 		assert(logsRes.entries.length >= 1 && logsRes.warn_count >= 1, "filtered logs captured warn/error");
+		const logAllRes = (await (await fetch(`${baseUrl}/api/logs`)).json()) as {
+			error_count: number;
+		};
+		const logErrRes = (await (await fetch(`${baseUrl}/api/logs?level=error`)).json()) as {
+			error_count: number;
+		};
+		assert(logAllRes.error_count === logErrRes.error_count, "error_count matches across filters");
+		const logInfoRes = (await (await fetch(`${baseUrl}/api/logs?level=info`)).json()) as {
+			entries: Array<{ level: string; source: string }>;
+		};
+		assert(
+			logInfoRes.entries.some((e) => e.level === "info" && e.source === "studio"),
+			"studio save emits info log",
+		);
 		const clearedLogs = (await (await fetch(`${baseUrl}/api/logs`, { method: "DELETE" })).json()) as {
 			ok: boolean;
 		};
 		assert(clearedLogs.ok === true, "clear logs");
-		check("GET/DELETE /api/logs structured JSONL filtering");
+		check("GET/DELETE /api/logs structured JSONL filtering + info logs + badge parity");
 
 		// 25. GET/POST/DELETE /api/templates + POST /api/content/lint
 		const templates = (await (await fetch(`${baseUrl}/api/templates`)).json()) as {

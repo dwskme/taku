@@ -86,13 +86,17 @@
   });
 
   $effect(() => {
+    void app.pathname;
+    void fetchLogs({ limit: 1 }).then((res) => {
+      if (res.ok) app.errorLogCount = res.data.error_count;
+    });
+  });
+
+  $effect(() => {
     void app.refreshHealth();
     void app.refreshApprovals();
     void app.refreshProjectsList();
     void app.refreshQueue();
-    void fetchLogs({ level: "error", limit: 1 }).then((res) => {
-      if (res.ok) app.errorLogCount = res.data.error_count;
-    });
 
     if (typeof EventSource === "undefined") return;
     const es = new EventSource("/api/events");
@@ -102,7 +106,7 @@
       void app.refreshProjectsList();
     };
     const onLog = () => {
-      void fetchLogs({ level: "error", limit: 1 }).then((res) => {
+      void fetchLogs({ limit: 1 }).then((res) => {
         if (res.ok) app.errorLogCount = res.data.error_count;
       });
     };

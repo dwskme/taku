@@ -271,6 +271,12 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const rec = buildContentRecord("", draft);
 		writeContent(config.vaultPath, rec);
 		upsertRecord(db, contentToVaultRecord(rec));
+		logEvent(config.vaultPath, {
+			level: "info",
+			source: "studio",
+			task: "save",
+			msg: `Saved content draft "${rec.title}" (${rec.platform})`,
+		});
 		emitEvent("vault.changed", { event: "upsert", path: rec.path });
 		return c.json(rec);
 	});
@@ -284,6 +290,12 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const rec = buildContentRecord(id, draft);
 		writeContent(config.vaultPath, rec);
 		upsertRecord(db, contentToVaultRecord(rec));
+		logEvent(config.vaultPath, {
+			level: "info",
+			source: "studio",
+			task: "save",
+			msg: `Updated content draft "${rec.title}" (${rec.platform})`,
+		});
 		emitEvent("vault.changed", { event: "upsert", path: rec.path });
 		return c.json(rec);
 	});
@@ -440,6 +452,12 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		};
 		const relPath = writeLibraryNote(config.vaultPath, note);
 		upsertRecord(db, libraryNoteToVaultRecord(note));
+		logEvent(config.vaultPath, {
+			level: "info",
+			source: "library",
+			task: "save",
+			msg: `Saved library note "${note.title}"`,
+		});
 		emitEvent("vault.changed", { event: "upsert", path: relPath });
 		return c.json(note);
 	});

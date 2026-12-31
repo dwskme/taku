@@ -92,6 +92,19 @@
 
   let copied = $state(false);
   let saving = $state(false);
+  let savedSnapshot = $state(app.studioDraft);
+  const isDirty = $derived(app.studioDraft !== savedSnapshot);
+
+  $effect(() => {
+    if (typeof window === "undefined") return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!isDirty) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  });
   let deleting = $state(false);
   let queueing = $state(false);
   let liExpanded = $state(false);
@@ -250,8 +263,12 @@
   }
 
   async function handleSave(): Promise<ContentRecord | null> {
+    if (!draftTitle.trim()) {
+      toast.error("Draft title is required");
+      return null;
+    }
     saving = true;
-    const title = draftTitle.trim() || "Untitled draft";
+    const title = draftTitle.trim();
     const fmPlatform = String(parsed.frontmatter.platform ?? platform).trim() || "linkedin";
     const slug = slugifyTitle(String(parsed.frontmatter.slug ?? title));
 
@@ -268,6 +285,7 @@
 
     if (res.ok) {
       app.activeDraftId = res.data.id;
+      savedSnapshot = app.studioDraft;
       toast.success(`Saved ${res.data.path || `${res.data.platform}/${res.data.slug}.md`}`);
       await loadDrafts(filter);
       return res.data;
@@ -435,6 +453,9 @@
         </button>
       </div>
       <span class="hidden truncate font-code text-xs text-muted xl:inline">{activeObsidianPath}</span>
+      {#if isDirty}
+        <Badge variant="warn">Unsaved</Badge>
+      {/if}
     </div>
 
     <div class="flex flex-wrap items-center gap-1.5">
