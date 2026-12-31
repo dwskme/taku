@@ -84,23 +84,31 @@
     },
   ];
 
-  let repos = $state<RadarRepo[]>(STARTER_REPOS);
+  let repos = $state<RadarRepo[]>([]);
+  let loadingRepos = $state(true);
   let filterQuery = $state("");
   let viewMode = $state<"list" | "table">("list");
   let sortKey = $state<"name" | "tag" | "stack">("name");
   let sortAsc = $state(true);
   let scanning = $state(false);
-  let statusLine = $state("Starter list loaded. Run a scan to index configured dev roots.");
+  let statusLine = $state("Loading project cards...");
 
   // Weekly Ship Digest drawer
   let digestOpen = $state(false);
   let digestLoading = $state(false);
+  let digestDays = $state<7 | 14 | 30>(7);
+  let digestShowAll = $state(false);
   let digest = $state<WeeklyDigestResponse | null>(null);
 
-  async function openWeeklyDigest() {
+  async function openWeeklyDigest(opts?: { days?: 7 | 14 | 30; showAll?: boolean }) {
+    if (opts?.days) digestDays = opts.days;
+    if (opts?.showAll !== undefined) digestShowAll = opts.showAll;
     digestOpen = true;
     digestLoading = true;
-    const res = await fetchWeeklyDigest();
+    const res = await fetchWeeklyDigest({
+      days: digestDays,
+      show_all: digestShowAll,
+    });
     digestLoading = false;
     if (res.ok) {
       digest = res.data;
@@ -260,6 +268,7 @@
     let active = true;
     void fetchProjects().then((res) => {
       if (!active) return;
+      loadingRepos = false;
       if (res.ok && res.data.length > 0) {
         repos = res.data
           .filter((p) => p.slug !== "_template")
@@ -274,7 +283,11 @@
           }));
         statusLine = "Loaded indexed project cards from StudioVault.";
       } else if (!res.ok && res.offline) {
+        repos = STARTER_REPOS;
         statusLine = "Backend offline. Showing starter repositories.";
+      } else {
+        repos = [];
+        statusLine = "No indexed projects yet. Run a scan or add a project.";
       }
     });
     return () => {
@@ -536,7 +549,19 @@
     <p class="text-xs text-muted">{statusLine}</p>
   </div>
 
-  {#if filteredRepos.length === 0}
+  {#if loadingRepos}
+    <div class="divide-y divide-rule border-t border-b border-rule" aria-busy="true">
+      {#each [1, 2, 3] as n (n)}
+        <div class="flex animate-pulse items-center justify-between gap-4 py-5">
+          <div class="space-y-2">
+            <div class="h-5 w-44 rounded bg-raised"></div>
+            <div class="h-3.5 w-72 rounded bg-raised/70"></div>
+          </div>
+          <div class="h-7 w-24 rounded bg-raised"></div>
+        </div>
+      {/each}
+    </div>
+  {:else if filteredRepos.length === 0}
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-b border-rule py-6">
       <p class="text-sm text-muted">
         No repositories match "{filterQuery}".
@@ -736,10 +761,34 @@
           <p class="text-sm text-muted">Start taku-backend to generate your weekly shipping digest.</p>
         {:else}
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-4">
-            <span class="font-code text-xs text-muted tabular-nums">
-              {digest.week_start} to {digest.week_end}
-            </span>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5 font-code text-[11px]">
+                {#each [7, 14, 30] as const as d (d)}
+                  <button
+                    type="button"
+                    onclick={() => void openWeeklyDigest({ days: d })}
+                    class={digestDays === d
+                      ? "cursor-pointer rounded-[4px] bg-surface px-2 py-0.5 font-medium text-ink shadow-[var(--shadow-control)]"
+                      : "cursor-pointer rounded-[4px] px-2 py-0.5 text-muted hover:text-ink"}
+                  >
+                    {d}d
+                  </button>
+                {/each}
+              </div>
+              <span class="font-code text-xs text-muted tabular-nums">
+                {digest.week_start} to {digest.week_end}
+              </span>
+            </div>
             <div class="flex items-center gap-2">
+              {#if (digest.truncated_commits ?? 0) > 0 || digestShowAll}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onclick={() => void openWeeklyDigest({ showAll: !digestShowAll })}
+                >
+                  <span>{digestShowAll ? "Compact" : `Show all (${digest.recent_commits.length})`}</span>
+                </Button>
+              {/if}
               <Button
                 variant="default"
                 size="sm"

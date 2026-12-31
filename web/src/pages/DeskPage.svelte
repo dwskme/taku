@@ -27,11 +27,13 @@
   import {
     type AiTier,
     type AiToolEvent,
+    type ContentRecord,
     type DailyBrief,
     type FocusItem,
     type GenerateKitMood,
     type KirokuResponse,
     deleteFocusItem,
+    fetchContent,
     fetchDaily,
     fetchKiroku,
     generateKit,
@@ -161,10 +163,39 @@
 
   let daily = $state<DailyBrief | null>(null);
   let kiroku = $state<KirokuResponse | null>(null);
+  let recentDocs = $state<ContentRecord[]>([]);
+  let loadingDesk = $state(true);
   let offline = $state(false);
-  let focusItems = $state<FocusItem[]>(STARTER_FOCUS);
+  let focusItems = $state<FocusItem[]>([]);
   let newFocus = $state("");
   let seeding = $state(false);
+
+  const DESK_WIDGETS_KEY = "taku-desk-widgets";
+  interface DeskWidgets {
+    kiroku: boolean;
+    reminders: boolean;
+    recentDocs: boolean;
+  }
+  function readDeskWidgets(): DeskWidgets {
+    const base: DeskWidgets = { kiroku: true, reminders: true, recentDocs: true };
+    if (typeof window === "undefined") return base;
+    try {
+      const raw = window.localStorage.getItem(DESK_WIDGETS_KEY);
+      if (!raw) return base;
+      return { ...base, ...(JSON.parse(raw) as Partial<DeskWidgets>) };
+    } catch {
+      return base;
+    }
+  }
+  let widgets = $state<DeskWidgets>(readDeskWidgets());
+  function toggleWidget(key: keyof DeskWidgets) {
+    widgets = { ...widgets, [key]: !widgets[key] };
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(DESK_WIDGETS_KEY, JSON.stringify(widgets));
+      } catch {}
+    }
+  }
 
   let editingText = $state<string | null>(null);
   let editValue = $state("");
@@ -279,7 +310,12 @@
   }
 
   async function loadDesk() {
-    const [dailyRes, kirokuRes] = await Promise.all([fetchDaily(), fetchKiroku()]);
+    const [dailyRes, kirokuRes, contentRes] = await Promise.all([
+      fetchDaily(),
+      fetchKiroku(),
+      fetchContent(),
+    ]);
+    loadingDesk = false;
     offline = !dailyRes.ok && dailyRes.offline && !kirokuRes.ok && kirokuRes.offline;
 
     if (dailyRes.ok) {
@@ -288,9 +324,16 @@
         dailyRes.data.backlog_items && dailyRes.data.backlog_items.length > 0
           ? dailyRes.data.backlog_items
           : dailyRes.data.backlog.map((text) => ({ text, done: false }));
-      if (items.length > 0) focusItems = items;
+      focusItems = items;
+    } else if (offline) {
+      focusItems = STARTER_FOCUS;
     }
     if (kirokuRes.ok) kiroku = kirokuRes.data;
+    if (contentRes.ok) {
+      recentDocs = [...contentRes.data]
+        .sort((a, b) => (b.updated || "").localeCompare(a.updated || ""))
+        .slice(0, 5);
+    }
   }
 
   $effect(() => {
@@ -602,6 +645,14 @@
       {/if}
 
       <ul class="divide-y divide-rule border-t border-b border-rule">
+        {#if loadingDesk}
+          {#each [1, 2, 3] as n (n)}
+            <li class="flex animate-pulse items-center gap-3 px-1.5 py-3.5">
+              <div class="h-4 w-4 rounded bg-raised"></div>
+              <div class="h-4 w-2/3 rounded bg-raised"></div>
+            </li>
+          {/each}
+        {/if}
         {#each focusItems as item (item.text)}
           <li class="group flex items-center justify-between gap-2 px-1.5 py-3 transition-colors duration-100 hover:bg-surface/65">
             {#if editingText === item.text}
@@ -705,6 +756,16 @@
               <Mic class="h-3.5 w-3.5" strokeWidth={1.75} />
             {/if}
           </Button>
+        {:else}
+          <Button
+            variant="ghost"
+            size="md"
+            disabled
+            aria-label="Voice capture unavailable"
+            title="Voice dictation unavailable in this browser (use macOS Dictation in any text input)"
+          >
+            <MicOff class="h-3.5 w-3.5" strokeWidth={1.75} />
+          </Button>
         {/if}
         <Button type="submit" variant="default" size="md">
           <Plus class="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -714,10 +775,49 @@
     </section>
 
     <section class="space-y-8">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span class="font-code text-[11px] text-muted">Desk widgets</span>
+        <div class="flex flex-wrap items-center gap-1">
+          {#each [
+            { key: "kiroku" as const, label: "Kiroku" },
+            { key: "recentDocs" as const, label: "Recent Docs" },
+            { key: "reminders" as const, label: "Reminders" },
+          ] as w (w.key)}
+            <button
+              type="button"
+              onclick={() => toggleWidget(w.key)}
+              aria-pressed={widgets[w.key]}
+              class={widgets[w.key]
+                ? "cursor-pointer rounded-[4px] border border-rule-strong bg-surface px-2 py-0.5 text-[11px] font-medium text-ink"
+                : "cursor-pointer rounded-[4px] border border-rule px-2 py-0.5 text-[11px] text-muted hover:text-ink"}
+            >
+              {w.label}
+            </button>
+          {/each}
+          <button
+            type="button"
+            onclick={() => app.navigate("/radar")}
+            class="cursor-pointer rounded-[4px] border border-rule px-2 py-0.5 text-[11px] text-accent-ink hover:border-accent"
+          >
+            Weekly Digest
+          </button>
+        </div>
+      </div>
+
+      {#if widgets.kiroku}
       <div class="space-y-4">
         <div class="flex items-baseline justify-between gap-2">
           <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Unwind with Kiroku</h2>
-          <span class="font-code text-[11px] text-muted">library.db</span>
+          <div class="flex items-center gap-2.5">
+            <span class="font-code text-[11px] text-muted">library.db</span>
+            <button
+              type="button"
+              onclick={() => toggleWidget("kiroku")}
+              class="cursor-pointer font-code text-[11px] text-muted hover:text-ink"
+            >
+              Hide
+            </button>
+          </div>
         </div>
 
         {#if kiroku?.available && kiroku.items.length > 0}
@@ -751,8 +851,43 @@
           </div>
         {/if}
       </div>
+      {/if}
 
-      {#if reminders.length > 0}
+      {#if widgets.recentDocs}
+        <div class="space-y-3">
+          <div class="flex items-baseline justify-between gap-2">
+            <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Recent Docs</h2>
+            <button
+              type="button"
+              onclick={() => app.navigate("/studio")}
+              class="cursor-pointer text-xs text-accent-ink hover:underline"
+            >
+              Open Studio
+            </button>
+          </div>
+          {#if recentDocs.length > 0}
+            <ul class="divide-y divide-rule border-t border-b border-rule text-xs">
+              {#each recentDocs as doc (doc.id)}
+                <li class="flex items-center justify-between gap-2 px-1.5 py-2.5">
+                  <span class="truncate font-medium text-ink">{doc.title || doc.slug}</span>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <Badge variant="muted">{doc.platform}</Badge>
+                    {#if doc.updated}
+                      <span class="font-code text-[10px] text-muted tabular-nums">{doc.updated}</span>
+                    {/if}
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="border-t border-b border-rule py-3 text-xs text-muted">
+              No recent drafts yet.
+            </p>
+          {/if}
+        </div>
+      {/if}
+
+      {#if widgets.reminders && reminders.length > 0}
         <div class="space-y-3">
           <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Apple Reminders</h2>
           <ul class="divide-y divide-rule border-t border-b border-rule text-sm text-ink-2">

@@ -175,7 +175,11 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.get("/api/digest/weekly", (c) => {
-		return c.json(buildWeeklyDigest(config.vaultPath));
+		const days = c.req.query("days") ? Number(c.req.query("days")) : 7;
+		const project = c.req.query("project") ?? undefined;
+		const showAllParam = c.req.query("show_all") ?? "";
+		const showAll = showAllParam === "1" || showAllParam === "true";
+		return c.json(buildWeeklyDigest(config.vaultPath, { days, project, showAll }));
 	});
 
 	app.get("/api/projects/:slug", (c) => {

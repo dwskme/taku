@@ -213,31 +213,62 @@ export function getProjectGitDiff(vaultPath: string, slug: string): ProjectGitDi
 	};
 }
 
-export function buildWeeklyDigest(vaultPath: string): WeeklyDigest {
+export interface WeeklyDigestOptions {
+	days?: number;
+	project?: string;
+	showAll?: boolean;
+}
+
+export function buildWeeklyDigest(
+	vaultPath: string,
+	opts?: WeeklyDigestOptions,
+): WeeklyDigest & { days: number; truncated_commits: number } {
+	const rawDays = Number(opts?.days ?? 7);
+	const days = Number.isFinite(rawDays) ? Math.min(Math.max(Math.round(rawDays), 1), 90) : 7;
+	const projectFilter = opts?.project?.trim() || "";
+	const showAll = Boolean(opts?.showAll);
+
 	const now = new Date();
 	const weekEnd = now.toISOString().slice(0, 10);
-	const startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+	const startDate = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 	const weekStart = startDate.toISOString().slice(0, 10);
 
-	const doneTasks = listTasks(vaultPath, { status: "done" });
+	const doneTasks = listTasks(vaultPath, { status: "done" }).filter(
+		(t) => !projectFilter || t.project === projectFilter,
+	);
 	const recentPosts = listContent(vaultPath)
+		.filter((p) => !projectFilter || p.project === projectFilter)
 		.sort((a, b) => (b.updated || b.created || "").localeCompare(a.updated || a.created || ""))
 		.slice(0, 15);
 
 	const recentCommits: Array<{ project: string; commit: string }> = [];
-	const projects = listProjects(vaultPath);
+	const projects = listProjects(vaultPath).filter(
+		(p) => !projectFilter || p.slug === projectFilter,
+	);
 	for (const proj of projects) {
 		if (!proj.repo_path) continue;
 		const absDir = expandHome(proj.repo_path);
 		if (!existsSync(join(absDir, ".git"))) continue;
-		const res = runGitCmd(absDir, ["log", "--since=7 days ago", "-n", "5", "--oneline"]);
+		const res = runGitCmd(absDir, [
+			"log",
+			`--since=${days} days ago`,
+			"-n",
+			showAll ? "50" : "10",
+			"--oneline",
+		]);
 		if (!res.ok || !res.out) continue;
 		for (const line of res.out.split(/\r?\n/).filter(Boolean)) {
 			recentCommits.push({ project: proj.slug, commit: line.trim() });
 		}
 	}
 
-	const mdLines = [`# Weekly Ship Digest (${weekStart} to ${weekEnd})`, ""];
+	const visibleCommits = showAll ? recentCommits : recentCommits.slice(0, 15);
+	const truncatedCommits = Math.max(0, recentCommits.length - visibleCommits.length);
+
+	const mdLines = [
+		`# Weekly Ship Digest (${weekStart} to ${weekEnd}, ${days}d${projectFilter ? `, ${projectFilter}` : ""})`,
+		"",
+	];
 	mdLines.push(`## Completed Tasks (${doneTasks.length})`);
 	if (doneTasks.length === 0) {
 		mdLines.push("- No tasks marked done yet.");
@@ -256,16 +287,24 @@ export function buildWeeklyDigest(vaultPath: string): WeeklyDigest {
 	}
 	mdLines.push("", `## Recent Commits (${recentCommits.length})`);
 	if (recentCommits.length === 0) {
-		mdLines.push("- No commits recorded in local project repos over the last 7 days.");
+		mdLines.push(`- No commits recorded in local project repos over the last ${days} days.`);
 	} else {
-		for (const c of recentCommits.slice(0, 15)) {
+		for (const c of visibleCommits) {
 			mdLines.push(`- \`${c.project}\`: ${c.commit}`);
+		}
+		if (truncatedCommits > 0) {
+			mdLines.push(
+				"",
+				`_Showing ${visibleCommits.length} of ${recentCommits.length} commits. Toggle "Show all" to expand._`,
+			);
 		}
 	}
 
 	return {
 		week_start: weekStart,
 		week_end: weekEnd,
+		days,
+		truncated_commits: truncatedCommits,
 		done_tasks: doneTasks,
 		recent_posts: recentPosts,
 		recent_commits: recentCommits,
