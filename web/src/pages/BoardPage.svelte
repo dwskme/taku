@@ -60,7 +60,7 @@
   let dragOverCol = $state<TaskStatus | null>(null);
 
   // GitHub Board Sync
-  let syncRepo = $state("dwskme/taku");
+  let syncRepo = $state("");
   let syncingGh = $state(false);
 
   async function loadTasks() {

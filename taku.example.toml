@@ -1,4 +1,5 @@
 # Copy to taku.toml (gitignored) and adjust paths for your machine.
+# Tip: set TAKU_VAULT_DIR=/tmp/taku-sandbox to test against an isolated vault.
 
 [studio]
 name = "Taku"
@@ -6,11 +7,33 @@ host = "127.0.0.1"
 port = 4177
 vault_path = "~/StudioVault"
 index_db_path = "~/StudioVault/.taku/index.db"
+vaults = []
+
+[profile]
+id = "default"
+name = "Studio Author"
+headline = "Builder & Software Engineer"
+initials = "SA"
+handle = "@author"
+reddit_user = "u/author"
+subreddit = "r/SideProject"
+blog_domain = "example.dev"
+
+# Optional extra personas (selectable in Studio & Settings):
+# [[profiles]]
+# id = "oss"
+# name = "OSS Maintainer"
+# headline = "Open-source tools & local-first software"
+# initials = "OM"
+# handle = "@maintainer"
+# reddit_user = "u/maintainer"
+# subreddit = "r/selfhosted"
+# blog_domain = "oss.example.dev"
 
 [brand]
-# Dynamic SSoT for samirkc.dev exports (never duplicated here)
-brand_kit_path = "~/Development/web/samirkc.dev/src/data/brand-kit.json"
-site_root = "~/Development/web/samirkc.dev"
+# Optional external brand kit JSON and static site root for publishing
+brand_kit_path = ""
+site_root = ""
 
 [radar]
 # Shallow scan only: README, manifest, recent git log, latest tag
@@ -18,9 +41,10 @@ dev_roots = ["~/Development/apps", "~/Development/ai", "~/Development/web"]
 ignore_dirs = ["node_modules", "target", ".git", "dist"]
 
 [adapters]
-kiroku_enabled = true
+# Opt-in local integrations (enable only the bridges you use)
+kiroku_enabled = false
 kiroku_db_path = "~/.kiroku/library.db"
-apple_reminders_enabled = true
+apple_reminders_enabled = false
 kept_enabled = false
 kept_url = "http://127.0.0.1:8000"
 

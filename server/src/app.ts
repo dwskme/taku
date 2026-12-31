@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import type { Database } from "bun:sqlite";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -11,7 +12,7 @@ import {
 	fetchRssItems,
 	listRssFeeds,
 } from "./clipper.ts";
-import { loadSettings, saveSettings } from "./config.ts";
+import { loadSettings, resolveEffectiveProfile, saveSettings } from "./config.ts";
 import {
 	approveItem,
 	countPendingApprovals,
@@ -151,8 +152,20 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 			ok: true,
 			engine: "bun",
 			vault_path: config.vaultPath,
+			vault_name: basename(config.vaultPath),
+			sandbox: Boolean(process.env.TAKU_VAULT_DIR),
 			pending_approvals: countPendingApprovals(db),
 		});
+	});
+
+	app.get("/api/profile", (c) => {
+		const projectSlug = c.req.query("project") ?? "";
+		const personaId = c.req.query("persona") ?? "";
+		const { settings } = loadSettings(config.configPath);
+		const repoPath = projectSlug
+			? listProjects(config.vaultPath).find((p) => p.slug === projectSlug)?.repo_path
+			: undefined;
+		return c.json(resolveEffectiveProfile(settings, { personaId, repoPath }));
 	});
 
 	app.get("/api/projects", (c) => {

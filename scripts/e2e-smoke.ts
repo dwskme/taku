@@ -235,11 +235,29 @@ async function runHttpSmoke(vaultDir: string) {
 			await fetch(`${baseUrl}/api/settings`, {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ studio: { name: "Taku E2E" } }),
+				body: JSON.stringify({
+					studio: { name: "Taku E2E" },
+					profile: { name: "E2E Builder", blog_domain: "e2e.example.dev" },
+				}),
 			})
-		).json()) as { ok: boolean; settings: { studio: { name: string } } };
-		assert(putSettings.ok && putSettings.settings.studio.name === "Taku E2E", "put settings");
-		check("GET/PUT /api/settings (taku.toml)");
+		).json()) as { ok: boolean; settings: { studio: { name: string }; profile: { name: string } } };
+		assert(
+			putSettings.ok &&
+				putSettings.settings.studio.name === "Taku E2E" &&
+				putSettings.settings.profile.name === "E2E Builder",
+			"put settings",
+		);
+		const profRes = (await (await fetch(`${baseUrl}/api/profile`)).json()) as {
+			profile: { name: string; blog_domain: string };
+			personas: Array<{ id: string }>;
+		};
+		assert(
+			profRes.profile.name === "E2E Builder" &&
+				profRes.profile.blog_domain === "e2e.example.dev" &&
+				profRes.personas.length >= 1,
+			"get profile",
+		);
+		check("GET/PUT /api/settings + GET /api/profile (taku.toml)");
 
 		// 15. GET /api/events (SSE connected)
 		const ac = new AbortController();

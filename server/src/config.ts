@@ -2,7 +2,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import type { TakuConfig, TakuTomlSettings } from "./types.ts";
+import type {
+	ProfileConfig,
+	ProjectConfigOverride,
+	TakuConfig,
+	TakuTomlSettings,
+} from "./types.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../..");
 
@@ -15,6 +20,19 @@ export function expandHome(input: string): string {
 	return input;
 }
 
+export function defaultProfileConfig(): ProfileConfig {
+	return {
+		id: "default",
+		name: "Studio Author",
+		headline: "Builder & Software Engineer",
+		initials: "SA",
+		handle: "@author",
+		reddit_user: "u/author",
+		subreddit: "r/SideProject",
+		blog_domain: "example.dev",
+	};
+}
+
 export function defaultTomlSettings(): TakuTomlSettings {
 	return {
 		studio: {
@@ -23,19 +41,22 @@ export function defaultTomlSettings(): TakuTomlSettings {
 			port: 4177,
 			vault_path: "~/StudioVault",
 			index_db_path: "~/StudioVault/.taku/index.db",
+			vaults: [],
 		},
+		profile: defaultProfileConfig(),
+		profiles: [],
 		brand: {
-			brand_kit_path: "~/Development/web/samirkc.dev/src/data/brand-kit.json",
-			site_root: "~/Development/web/samirkc.dev",
+			brand_kit_path: "",
+			site_root: "",
 		},
 		radar: {
 			dev_roots: ["~/Development/apps", "~/Development/ai", "~/Development/web"],
 			ignore_dirs: ["node_modules", "target", ".git", "dist"],
 		},
 		adapters: {
-			kiroku_enabled: true,
+			kiroku_enabled: false,
 			kiroku_db_path: "~/.kiroku/library.db",
-			apple_reminders_enabled: true,
+			apple_reminders_enabled: false,
 			kept_enabled: false,
 			kept_url: "http://127.0.0.1:8000",
 		},
@@ -59,8 +80,26 @@ export function resolveConfigPath(): string {
 	return join(REPO_ROOT, "taku.toml");
 }
 
+function mergeProfile(base: ProfileConfig, raw: Record<string, unknown>): ProfileConfig {
+	return {
+		id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : base.id,
+		name: typeof raw.name === "string" ? raw.name : base.name,
+		headline: typeof raw.headline === "string" ? raw.headline : base.headline,
+		initials: typeof raw.initials === "string" ? raw.initials : base.initials,
+		handle: typeof raw.handle === "string" ? raw.handle : base.handle,
+		reddit_user: typeof raw.reddit_user === "string" ? raw.reddit_user : base.reddit_user,
+		subreddit: typeof raw.subreddit === "string" ? raw.subreddit : base.subreddit,
+		blog_domain: typeof raw.blog_domain === "string" ? raw.blog_domain : base.blog_domain,
+		site_root: typeof raw.site_root === "string" ? raw.site_root : base.site_root,
+		brand_kit_path:
+			typeof raw.brand_kit_path === "string" ? raw.brand_kit_path : base.brand_kit_path,
+	};
+}
+
 function mergeSettings(base: TakuTomlSettings, raw: Record<string, unknown>): TakuTomlSettings {
 	const studio = (raw.studio ?? {}) as Record<string, unknown>;
+	const profileRaw = (raw.profile ?? {}) as Record<string, unknown>;
+	const profilesRaw = Array.isArray(raw.profiles) ? raw.profiles : base.profiles;
 	const brand = (raw.brand ?? {}) as Record<string, unknown>;
 	const radar = (raw.radar ?? {}) as Record<string, unknown>;
 	const adapters = (raw.adapters ?? {}) as Record<string, unknown>;
@@ -70,6 +109,19 @@ function mergeSettings(base: TakuTomlSettings, raw: Record<string, unknown>): Ta
 	for (const [k, v] of Object.entries(tools)) {
 		if (typeof v === "string") stringRecord[k] = v;
 	}
+
+	const mergedProfile = mergeProfile(base.profile, profileRaw);
+	const mergedProfiles = profilesRaw
+		.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+		.map((item, idx) =>
+			mergeProfile(
+				{
+					...mergedProfile,
+					id: `persona-${idx + 1}`,
+				},
+				item,
+			),
+		);
 
 	return {
 		studio: {
@@ -81,7 +133,12 @@ function mergeSettings(base: TakuTomlSettings, raw: Record<string, unknown>): Ta
 				typeof studio.index_db_path === "string"
 					? studio.index_db_path
 					: base.studio.index_db_path,
+			vaults: Array.isArray(studio.vaults)
+				? studio.vaults.filter((x): x is string => typeof x === "string")
+				: (base.studio.vaults ?? []),
 		},
+		profile: mergedProfile,
+		profiles: mergedProfiles,
 		brand: {
 			brand_kit_path:
 				typeof brand.brand_kit_path === "string"
@@ -117,6 +174,77 @@ function mergeSettings(base: TakuTomlSettings, raw: Record<string, unknown>): Ta
 			kept_url: typeof adapters.kept_url === "string" ? adapters.kept_url : base.adapters.kept_url,
 		},
 		tools: stringRecord,
+	};
+}
+
+export function loadProjectConfig(repoPath: string): ProjectConfigOverride | null {
+	if (!repoPath) return null;
+	const projectTomlPath = join(expandHome(repoPath), "taku.project.toml");
+	if (!existsSync(projectTomlPath)) return null;
+	try {
+		const raw = parseToml(readFileSync(projectTomlPath, "utf8")) as Record<string, unknown>;
+		const profileRaw =
+			raw.profile && typeof raw.profile === "object"
+				? (raw.profile as Record<string, unknown>)
+				: undefined;
+		const override: ProjectConfigOverride = {};
+		if (typeof raw.persona === "string" && raw.persona.trim()) {
+			override.persona = raw.persona.trim();
+		}
+		if (typeof raw.site_root === "string") override.site_root = raw.site_root;
+		if (typeof raw.brand_kit_path === "string") override.brand_kit_path = raw.brand_kit_path;
+		if (profileRaw) {
+			const p: Partial<ProfileConfig> = {};
+			for (const key of [
+				"id",
+				"name",
+				"headline",
+				"initials",
+				"handle",
+				"reddit_user",
+				"subreddit",
+				"blog_domain",
+				"site_root",
+				"brand_kit_path",
+			] as const) {
+				if (typeof profileRaw[key] === "string") p[key] = profileRaw[key];
+			}
+			override.profile = p;
+		}
+		return override;
+	} catch {
+		return null;
+	}
+}
+
+export function resolveEffectiveProfile(
+	settings: TakuTomlSettings,
+	opts?: { personaId?: string; repoPath?: string },
+): { profile: ProfileConfig; personas: ProfileConfig[]; project_override: boolean } {
+	const base = settings.profile ?? defaultProfileConfig();
+	const allPersonas: ProfileConfig[] = [base, ...(settings.profiles ?? []).filter((p) => p.id !== base.id)];
+
+	const projectOverride = opts?.repoPath ? loadProjectConfig(opts.repoPath) : null;
+	const wantedPersonaId = opts?.personaId || projectOverride?.persona || "";
+	const matchedPersona = wantedPersonaId
+		? allPersonas.find((p) => p.id === wantedPersonaId)
+		: undefined;
+
+	let effective: ProfileConfig = { ...(matchedPersona ?? base) };
+	if (projectOverride?.profile) {
+		effective = { ...effective, ...projectOverride.profile };
+	}
+	if (projectOverride?.site_root !== undefined) {
+		effective.site_root = projectOverride.site_root;
+	}
+	if (projectOverride?.brand_kit_path !== undefined) {
+		effective.brand_kit_path = projectOverride.brand_kit_path;
+	}
+
+	return {
+		profile: effective,
+		personas: allPersonas,
+		project_override: Boolean(projectOverride),
 	};
 }
 
@@ -159,12 +287,11 @@ export function resolveConfig(): TakuConfig {
 	const configPath = resolveConfigPath();
 	const { settings } = loadSettings(configPath);
 
-	const vaultPath = expandHome(process.env.TAKU_VAULT_PATH || settings.studio.vault_path);
+	const envVault = process.env.TAKU_VAULT_DIR || process.env.TAKU_VAULT_PATH;
+	const vaultPath = expandHome(envVault || settings.studio.vault_path);
 	const dbPath = expandHome(
 		process.env.TAKU_DB_PATH ||
-			(process.env.TAKU_VAULT_PATH
-				? join(vaultPath, ".taku", "index.db")
-				: settings.studio.index_db_path),
+			(envVault ? join(vaultPath, ".taku", "index.db") : settings.studio.index_db_path),
 	);
 
 	const rawPort = process.env.TAKU_PORT ? Number(process.env.TAKU_PORT) : settings.studio.port;

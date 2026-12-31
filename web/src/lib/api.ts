@@ -2,7 +2,28 @@ export interface HealthData {
   ok: boolean;
   engine: string;
   vault_path: string;
+  vault_name?: string;
+  sandbox?: boolean;
   pending_approvals: number;
+}
+
+export interface ProfileConfig {
+  id: string;
+  name: string;
+  headline: string;
+  initials: string;
+  handle: string;
+  reddit_user: string;
+  subreddit: string;
+  blog_domain: string;
+  site_root?: string;
+  brand_kit_path?: string;
+}
+
+export interface ProfileResponse {
+  profile: ProfileConfig;
+  personas: ProfileConfig[];
+  project_override: boolean;
 }
 
 export interface ProjectLink {
@@ -457,7 +478,10 @@ export interface TakuTomlSettings {
     port: number;
     vault_path: string;
     index_db_path: string;
+    vaults?: string[];
   };
+  profile: ProfileConfig;
+  profiles: ProfileConfig[];
   brand: {
     brand_kit_path: string;
     site_root: string;
@@ -937,6 +961,21 @@ export function deleteLibraryNote(
   return requestJson<{ ok: boolean }>(
     `/library/${encodeURIComponent(slug)}`,
     { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function fetchProfile(
+  params?: { project?: string; persona?: string },
+  fetcher?: Fetcher,
+): Promise<ApiResult<ProfileResponse>> {
+  const qs = new URLSearchParams();
+  if (params?.project) qs.set("project", params.project);
+  if (params?.persona) qs.set("persona", params.persona);
+  const query = qs.toString();
+  return requestJson<ProfileResponse>(
+    `/profile${query ? `?${query}` : ""}`,
+    { method: "GET" },
     fetcher,
   );
 }

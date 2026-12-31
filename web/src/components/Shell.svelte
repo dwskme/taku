@@ -96,6 +96,7 @@
     void app.refreshHealth();
     void app.refreshApprovals();
     void app.refreshProjectsList();
+    void app.refreshProfile();
     void app.refreshQueue();
 
     if (typeof EventSource === "undefined") return;

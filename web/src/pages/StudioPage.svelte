@@ -968,7 +968,19 @@
                 {/each}
               </Tabs.List>
 
-              <div class="flex items-center gap-3 font-code text-[11px] text-muted tabular-nums">
+              <div class="flex flex-wrap items-center gap-3 font-code text-[11px] text-muted tabular-nums">
+                {#if app.personas.length > 1}
+                  <select
+                    value={app.activePersonaId || app.profile.id}
+                    onchange={(e) => app.setActivePersona(e.currentTarget.value)}
+                    aria-label="Author persona"
+                    class="h-6 cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 font-code text-[11px] text-ink"
+                  >
+                    {#each app.personas as persona (persona.id)}
+                      <option value={persona.id}>{persona.name}</option>
+                    {/each}
+                  </select>
+                {/if}
                 <span><NumberFlow value={liLint.chars} /> chars</span>
                 <span>{localWordCount}w</span>
                 <span>{localReadMins}m read</span>
@@ -1001,12 +1013,12 @@
                 <div class="space-y-4 rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
                   <div class="flex items-start gap-3">
                     <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft font-editorial text-sm font-medium text-accent-ink">
-                      SK
+                      {app.profile.initials || "SA"}
                     </div>
                     <div class="min-w-0 leading-tight">
-                      <div class="text-sm font-medium text-ink">Samir K C</div>
+                      <div class="text-sm font-medium text-ink">{app.profile.name}</div>
                       <div class="mt-0.5 truncate text-xs text-muted">
-                        Software and AI Systems Engineer
+                        {app.profile.headline}
                       </div>
                       <div class="mt-0.5 font-code text-[10px] text-muted">Just now</div>
                     </div>
@@ -1059,7 +1071,7 @@
                     <div class="flex gap-3">
                       <div class="flex flex-col items-center">
                         <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft font-editorial text-xs font-medium text-accent-ink">
-                          SK
+                          {app.profile.initials || "SA"}
                         </div>
                         {#if idx < xThread.length - 1}
                           <div class="my-1.5 w-px flex-1 bg-rule"></div>
@@ -1067,8 +1079,8 @@
                       </div>
                       <div class="min-w-0 flex-1 pb-4">
                         <div class="flex items-baseline gap-2 text-xs">
-                          <span class="font-medium text-ink">Samir K C</span>
-                          <span class="font-code text-muted">@dwskme</span>
+                          <span class="font-medium text-ink">{app.profile.name}</span>
+                          <span class="font-code text-muted">{app.profile.handle}</span>
                           <span class="ml-auto font-code text-[10px] text-muted tabular-nums">
                             {idx + 1}/{xThread.length}
                           </span>
@@ -1088,8 +1100,8 @@
               <Tabs.Content value="reddit" class="mx-auto max-w-[520px]">
                 <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-5 shadow-[var(--shadow-panel)]">
                   <div class="flex items-center gap-3 font-code text-[11px] text-muted">
-                    <span>r/SideProject</span>
-                    <span>u/dwskme</span>
+                    <span>{app.profile.subreddit}</span>
+                    <span>{app.profile.reddit_user}</span>
                   </div>
                   <h2 class="font-editorial text-xl font-medium text-ink">{draftTitle}</h2>
                   <p class="whitespace-pre-wrap text-sm leading-relaxed text-ink-2">
@@ -1106,7 +1118,7 @@
               <Tabs.Content value="blog" class="mx-auto max-w-[540px]">
                 <article class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-6 shadow-[var(--shadow-panel)]">
                   <div class="flex items-center justify-between font-code text-[11px] text-muted">
-                    <span>samirkc.dev</span>
+                    <span>{app.profile.blog_domain}</span>
                     <Badge variant="muted">{platform}</Badge>
                   </div>
                   <h2 class="font-editorial text-2xl font-medium text-ink">{draftTitle}</h2>

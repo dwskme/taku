@@ -2,7 +2,29 @@ export interface Health {
 	ok: boolean;
 	engine: string;
 	vault_path: string;
+	vault_name?: string;
+	sandbox?: boolean;
 	pending_approvals: number;
+}
+
+export interface ProfileConfig {
+	id: string;
+	name: string;
+	headline: string;
+	initials: string;
+	handle: string;
+	reddit_user: string;
+	subreddit: string;
+	blog_domain: string;
+	site_root?: string;
+	brand_kit_path?: string;
+}
+
+export interface ProjectConfigOverride {
+	persona?: string;
+	profile?: Partial<ProfileConfig>;
+	site_root?: string;
+	brand_kit_path?: string;
 }
 
 export interface ProjectLink {
@@ -340,7 +362,10 @@ export interface TakuTomlSettings {
 		port: number;
 		vault_path: string;
 		index_db_path: string;
+		vaults?: string[];
 	};
+	profile: ProfileConfig;
+	profiles: ProfileConfig[];
 	brand: {
 		brand_kit_path: string;
 		site_root: string;
