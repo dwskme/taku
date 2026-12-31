@@ -94,6 +94,7 @@ Write the concrete problem first, then the honest trade-off.`;
 
 const THEME_KEY = "taku-theme";
 const PROJECT_KEY = "taku-active-project";
+const SIDEBAR_COLLAPSED_KEY = "taku-sidebar-collapsed";
 const VALID_THEMES = new Set<string>(THEMES.map((t) => t.id));
 
 function readInitialPath(): string {
@@ -116,6 +117,11 @@ function readInitialTheme(): Theme {
 function readInitialProject(): string {
   if (typeof window === "undefined") return "";
   return window.localStorage.getItem(PROJECT_KEY) || "";
+}
+
+function readInitialSidebarCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
 }
 
 function applyThemeDom(next: Theme): void {
@@ -152,6 +158,9 @@ class AppStore {
   queueOpen = $state(false);
   queueItems = $state<QueueJob[]>([]);
 
+  sidebarCollapsed = $state<boolean>(readInitialSidebarCollapsed());
+  mobileNavOpen = $state(false);
+
   isDark = $derived(this.theme !== "swiss" && this.theme !== "industrial");
   pendingApprovals = $derived(this.approvals.filter((a) => a.status === "pending"));
   pendingCount = $derived(
@@ -175,6 +184,18 @@ class AppStore {
       window.history.pushState({}, "", to);
     }
     this.pathname = to;
+    this.mobileNavOpen = false;
+  }
+
+  setSidebarCollapsed(next: boolean): void {
+    this.sidebarCollapsed = next;
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+    }
+  }
+
+  toggleSidebar(): void {
+    this.setSidebarCollapsed(!this.sidebarCollapsed);
   }
 
   setTheme(next: Theme): void {
