@@ -4,9 +4,15 @@
   import {
     Activity,
     AlertTriangle,
+    ArrowDown,
+    ArrowUp,
     BookOpen,
+    ChevronDown,
+    ChevronRight,
     Compass,
     ExternalLink,
+    Eye,
+    EyeOff,
     Film,
     FolderGit2,
     Kanban,
@@ -18,6 +24,7 @@
     Radio,
     RefreshCw,
     Search,
+    Settings2,
     ShieldCheck,
     SlidersHorizontal,
     Sparkles,
@@ -29,6 +36,15 @@
   import { toast } from "svelte-sonner";
   import { fetchLogs, triggerVaultReindex } from "../lib/api";
   import { cn } from "../lib/cn";
+  import {
+    LOCKED_ROOMS,
+    type NavGroupId,
+    type NavPrefs,
+    loadNavPrefs,
+    reorderList,
+    saveNavPrefs,
+    toggleInList,
+  } from "../lib/nav-prefs";
   import { obsidianUrl } from "../lib/obsidian";
   import { THEMES, app } from "../lib/state.svelte";
   import ApprovalsDrawer from "./ui/ApprovalsDrawer.svelte";
@@ -46,14 +62,14 @@
   let { children }: Props = $props();
 
   const navItems = [
-    { to: "/", label: "Desk", icon: Compass },
-    { to: "/radar", label: "Radar", icon: Terminal },
-    { to: "/board", label: "Board", icon: Kanban },
-    { to: "/studio", label: "Studio", icon: PenLine },
-    { to: "/library", label: "Library", icon: BookOpen },
-    { to: "/visual", label: "Visual", icon: Layers },
-    { to: "/media", label: "Media", icon: Film },
-    { to: "/settings", label: "Settings", icon: SlidersHorizontal },
+    { to: "/", label: "Desk", icon: Compass, group: "workspace" as NavGroupId },
+    { to: "/radar", label: "Radar", icon: Terminal, group: "workspace" as NavGroupId },
+    { to: "/board", label: "Board", icon: Kanban, group: "workspace" as NavGroupId },
+    { to: "/studio", label: "Studio", icon: PenLine, group: "create" as NavGroupId },
+    { to: "/library", label: "Library", icon: BookOpen, group: "create" as NavGroupId },
+    { to: "/visual", label: "Visual", icon: Layers, group: "create" as NavGroupId },
+    { to: "/media", label: "Media", icon: Film, group: "create" as NavGroupId },
+    { to: "/settings", label: "Settings", icon: SlidersHorizontal, group: "system" as NavGroupId },
   ] as const;
 
   const activeTheme = $derived(THEMES.find((t) => t.id === app.theme) ?? THEMES[0]);
@@ -62,6 +78,49 @@
       ? (app.availableProjects.find((p) => p.slug === app.activeProject)?.title ?? app.activeProject)
       : "All Projects",
   );
+
+  const NAV_GROUPS: Array<{ id: NavGroupId; label: string }> = [
+    { id: "workspace", label: "Workspace" },
+    { id: "create", label: "Create" },
+    { id: "system", label: "System" },
+  ];
+
+  let navPrefs = $state<NavPrefs>(
+    loadNavPrefs(typeof window !== "undefined" ? window.localStorage : null),
+  );
+  let customizeNavOpen = $state(false);
+
+  function updateNavPrefs(next: NavPrefs) {
+    navPrefs = next;
+    if (typeof window !== "undefined") saveNavPrefs(next, window.localStorage);
+  }
+
+  function toggleGroup(id: NavGroupId) {
+    updateNavPrefs({ ...navPrefs, collapsedGroups: toggleInList(navPrefs.collapsedGroups, id) });
+  }
+
+  function toggleRoomHidden(to: string) {
+    if (LOCKED_ROOMS.has(to)) return;
+    updateNavPrefs({ ...navPrefs, hiddenRooms: toggleInList(navPrefs.hiddenRooms, to) });
+  }
+
+  function moveRoom(to: string, delta: -1 | 1) {
+    const idx = navPrefs.roomOrder.indexOf(to);
+    if (idx < 0) return;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= navPrefs.roomOrder.length) return;
+    updateNavPrefs({ ...navPrefs, roomOrder: reorderList(navPrefs.roomOrder, idx, nextIdx) });
+  }
+
+  function orderedGroupItems(groupId: NavGroupId) {
+    return navItems
+      .filter((item) => item.group === groupId && !navPrefs.hiddenRooms.includes(item.to))
+      .sort((a, b) => {
+        const ai = navPrefs.roomOrder.indexOf(a.to);
+        const bi = navPrefs.roomOrder.indexOf(b.to);
+        return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+      });
+  }
 
   const layoutMode = $derived.by<"editorial" | "index" | "workbench">(() => {
     if (
@@ -264,42 +323,142 @@
     </div>
   {/if}
 
-  <nav
-    class={cn("flex flex-1 flex-col gap-0.5", compact && !inDrawer && "w-full items-center")}
-    aria-label="Workspace navigation"
-  >
-    {#each navItems as item (item.to)}
-      <a
-        href={item.to}
-        onclick={(e) => handleNav(e, item.to)}
-        aria-current={isNavActive(item.to) ? "page" : undefined}
-        aria-label={compact && !inDrawer ? item.label : undefined}
-        title={compact && !inDrawer ? item.label : undefined}
-        class={cn(
-          "relative flex h-8.5 items-center rounded-[var(--radius-control)] text-[13px]",
-          "transition-[background-color,color] duration-110",
-          compact && !inDrawer ? "w-9 justify-center px-0" : "gap-2.5 px-2.5",
-          isNavActive(item.to)
-            ? "bg-raised font-medium text-ink"
-            : "font-normal text-muted hover:bg-raised/65 hover:text-ink",
-        )}
-      >
-        {#if isNavActive(item.to)}
-          <span
-            class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
-            aria-hidden="true"
-          ></span>
+  {#if compact && !inDrawer}
+    <nav class="flex w-full flex-1 flex-col items-center gap-0.5" aria-label="Workspace navigation">
+      {#each navItems.filter((i) => !navPrefs.hiddenRooms.includes(i.to)) as item (item.to)}
+        <a
+          href={item.to}
+          onclick={(e) => handleNav(e, item.to)}
+          aria-current={isNavActive(item.to) ? "page" : undefined}
+          aria-label={item.label}
+          title={item.label}
+          class={cn(
+            "relative flex h-8.5 w-9 items-center justify-center rounded-[var(--radius-control)] text-[13px]",
+            "transition-[background-color,color] duration-110",
+            isNavActive(item.to)
+              ? "bg-raised font-medium text-ink"
+              : "font-normal text-muted hover:bg-raised/65 hover:text-ink",
+          )}
+        >
+          {#if isNavActive(item.to)}
+            <span
+              class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
+              aria-hidden="true"
+            ></span>
+          {/if}
+          <item.icon
+            class={cn("h-4 w-4 shrink-0", isNavActive(item.to) ? "text-ink" : "text-muted")}
+            strokeWidth={app.pathname === item.to ? 2 : 1.85}
+          />
+        </a>
+      {/each}
+    </nav>
+  {:else}
+    <nav class="flex flex-1 flex-col gap-2 overflow-y-auto" aria-label="Workspace navigation">
+      {#each NAV_GROUPS as group (group.id)}
+        <div class="space-y-0.5">
+          <button
+            type="button"
+            onclick={() => toggleGroup(group.id)}
+            aria-expanded={!navPrefs.collapsedGroups.includes(group.id)}
+            class="flex w-full cursor-pointer items-center justify-between px-2 py-1 text-[11px] font-medium text-muted hover:text-ink"
+          >
+            <span>{group.label}</span>
+            {#if navPrefs.collapsedGroups.includes(group.id)}
+              <ChevronRight class="h-3 w-3 shrink-0" strokeWidth={1.85} />
+            {:else}
+              <ChevronDown class="h-3 w-3 shrink-0" strokeWidth={1.85} />
+            {/if}
+          </button>
+
+          {#if !navPrefs.collapsedGroups.includes(group.id)}
+            {#each orderedGroupItems(group.id) as item (item.to)}
+              <a
+                href={item.to}
+                onclick={(e) => handleNav(e, item.to)}
+                aria-current={isNavActive(item.to) ? "page" : undefined}
+                class={cn(
+                  "relative flex h-8.5 items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13px]",
+                  "transition-[background-color,color] duration-110",
+                  isNavActive(item.to)
+                    ? "bg-raised font-medium text-ink"
+                    : "font-normal text-muted hover:bg-raised/65 hover:text-ink",
+                )}
+              >
+                {#if isNavActive(item.to)}
+                  <span
+                    class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
+                    aria-hidden="true"
+                  ></span>
+                {/if}
+                <item.icon
+                  class={cn("h-4 w-4 shrink-0", isNavActive(item.to) ? "text-ink" : "text-muted")}
+                  strokeWidth={app.pathname === item.to ? 2 : 1.85}
+                />
+                <span>{item.label}</span>
+              </a>
+            {/each}
+          {/if}
+        </div>
+      {/each}
+
+      <div class="pt-1">
+        <button
+          type="button"
+          onclick={() => (customizeNavOpen = !customizeNavOpen)}
+          aria-expanded={customizeNavOpen}
+          class="flex w-full cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] px-2 py-1 text-[11px] text-muted hover:bg-raised/60 hover:text-ink"
+        >
+          <Settings2 class="h-3 w-3 shrink-0" strokeWidth={1.85} />
+          <span>Customize nav</span>
+        </button>
+
+        {#if customizeNavOpen}
+          <div class="mt-1 space-y-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-1.5">
+            {#each navItems as item (item.to)}
+              <div class="flex items-center justify-between gap-1 px-1 py-0.5 text-[11px]">
+                <span class={navPrefs.hiddenRooms.includes(item.to) ? "text-muted line-through" : "text-ink-2"}>
+                  {item.label}
+                </span>
+                <div class="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onclick={() => moveRoom(item.to, -1)}
+                    aria-label={`Move ${item.label} up`}
+                    class="cursor-pointer rounded p-0.5 text-muted hover:bg-raised hover:text-ink"
+                  >
+                    <ArrowUp class="h-3 w-3" strokeWidth={1.85} />
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => moveRoom(item.to, 1)}
+                    aria-label={`Move ${item.label} down`}
+                    class="cursor-pointer rounded p-0.5 text-muted hover:bg-raised hover:text-ink"
+                  >
+                    <ArrowDown class="h-3 w-3" strokeWidth={1.85} />
+                  </button>
+                  {#if !LOCKED_ROOMS.has(item.to)}
+                    <button
+                      type="button"
+                      onclick={() => toggleRoomHidden(item.to)}
+                      aria-label={navPrefs.hiddenRooms.includes(item.to) ? `Show ${item.label}` : `Hide ${item.label}`}
+                      class="cursor-pointer rounded p-0.5 text-muted hover:bg-raised hover:text-ink"
+                    >
+                      {#if navPrefs.hiddenRooms.includes(item.to)}
+                        <EyeOff class="h-3 w-3" strokeWidth={1.85} />
+                      {:else}
+                        <Eye class="h-3 w-3" strokeWidth={1.85} />
+                      {/if}
+                    </button>
+                  {/if}
+                </div>
+              </div>
+            {/each}
+          </div>
         {/if}
-        <item.icon
-          class={cn("h-4 w-4 shrink-0", isNavActive(item.to) ? "text-ink" : "text-muted")}
-          strokeWidth={app.pathname === item.to ? 2 : 1.85}
-        />
-        {#if !compact || inDrawer}
-          <span>{item.label}</span>
-        {/if}
-      </a>
-    {/each}
-  </nav>
+      </div>
+    </nav>
+  {/if}
 
   <Separator.Root class={cn("my-4 h-px bg-rule", compact && !inDrawer && "w-8")} />
 

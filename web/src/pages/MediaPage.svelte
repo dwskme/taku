@@ -95,8 +95,31 @@
   ]);
 
   let activeBeat = $state(0);
+  let draggingBeatIdx = $state<number | null>(null);
   let generating = $state(false);
   let storyPaths = $state<{ storyboard_path: string; tape_path: string } | null>(null);
+
+  function beatsStorageKey(): string {
+    return `taku-media-beats:${slugifyTitle(project || "default")}`;
+  }
+
+  function persistBeats() {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(beatsStorageKey(), JSON.stringify(beats));
+    } catch {}
+  }
+
+  $effect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(beatsStorageKey());
+      if (raw) {
+        const parsed = JSON.parse(raw) as StoryBeat[];
+        if (Array.isArray(parsed) && parsed.length > 0) beats = parsed;
+      }
+    } catch {}
+  });
 
   let assets = $state<MediaAsset[]>([]);
   let jobs = $state<JobRun[]>([]);
@@ -287,6 +310,19 @@
     copy.splice(target, 0, item);
     beats = copy;
     activeBeat = target;
+    persistBeats();
+  }
+
+  function dropBeat(fromIdx: number, toIdx: number) {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= beats.length || toIdx >= beats.length) {
+      return;
+    }
+    const copy = [...beats];
+    const [item] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, item);
+    beats = copy;
+    activeBeat = toIdx;
+    persistBeats();
   }
 
   async function handleStoryboard(e: SubmitEvent) {
@@ -404,6 +440,14 @@
     <div class="grid gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))] lg:grid-cols-[repeat(4,minmax(0,1fr))]">
       {#each beats as beat, idx (beat.id)}
         <div
+          role="listitem"
+          draggable="true"
+          ondragstart={() => (draggingBeatIdx = idx)}
+          ondragover={(e) => e.preventDefault()}
+          ondrop={() => {
+            if (draggingBeatIdx !== null) dropBeat(draggingBeatIdx, idx);
+            draggingBeatIdx = null;
+          }}
           class={cn(
             "flex flex-col gap-2 rounded-[var(--radius-panel)] border p-3.5 transition-[background-color,border-color] duration-110",
             activeBeat === idx

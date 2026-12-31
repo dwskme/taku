@@ -89,8 +89,42 @@
   let viewMode = $state<"list" | "table">("list");
   let sortKey = $state<"name" | "tag" | "stack">("name");
   let sortAsc = $state(true);
+  let folderFilter = $state<"all" | "pinned" | "active" | "archived">("all");
+  let radarOrder = $state<string[]>(readRadarOrder());
+  let draggingSlug = $state<string | null>(null);
   let scanning = $state(false);
   let statusLine = $state("Starter list loaded. Run a scan to index configured dev roots.");
+
+  function readRadarOrder(): string[] {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem("taku-radar-order");
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRadarOrder(next: string[]) {
+    radarOrder = next;
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem("taku-radar-order", JSON.stringify(next));
+      } catch {}
+    }
+  }
+
+  function reorderRepo(fromSlug: string, toSlug: string) {
+    if (!fromSlug || !toSlug || fromSlug === toSlug) return;
+    const base = filteredRepos.map((r) => r.slug);
+    const fromIdx = base.indexOf(fromSlug);
+    const toIdx = base.indexOf(toSlug);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const [moved] = base.splice(fromIdx, 1);
+    base.splice(toIdx, 0, moved);
+    saveRadarOrder(base);
+  }
 
   // Weekly Ship Digest drawer
   let digestOpen = $state(false);
@@ -181,15 +215,17 @@
   }
 
   async function handlePinProject(repo: RadarRepo) {
+    const nextPinned = !repo.pinned;
+    repos = repos.map((r) => (r.slug === repo.slug ? { ...r, pinned: nextPinned } : r));
     const res = await updateProject(repo.slug, {
       title: repoDisplayName(repo),
       summary: repo.summary,
-      pinned: true,
+      pinned: nextPinned,
     });
     if (res.ok) {
-      toast.success(`Pinned ${repoDisplayName(repo)}`);
+      toast.success(nextPinned ? `Pinned ${repoDisplayName(repo)}` : `Unpinned ${repoDisplayName(repo)}`);
     } else if (res.offline) {
-      toast.info("Backend offline");
+      toast.info("Updated locally (backend offline)");
     }
   }
 
@@ -219,15 +255,25 @@
 
   const filteredRepos = $derived.by(() => {
     const q = filterQuery.trim().toLowerCase();
-    const list = !q
-      ? [...repos]
-      : repos.filter((r) => {
-          const name = repoDisplayName(r).toLowerCase();
-          const summary = (r.summary ?? "").toLowerCase();
-          const stack = r.tech.join(" ").toLowerCase();
-          return name.includes(q) || summary.includes(q) || stack.includes(q);
-        });
+    const list = repos.filter((r) => {
+      if (folderFilter === "pinned" && !r.pinned) return false;
+      if (folderFilter === "active" && r.status === "archived") return false;
+      if (folderFilter === "archived" && r.status !== "archived") return false;
+      if (!q) return true;
+      const name = repoDisplayName(r).toLowerCase();
+      const summary = (r.summary ?? "").toLowerCase();
+      const stack = r.tech.join(" ").toLowerCase();
+      return name.includes(q) || summary.includes(q) || stack.includes(q);
+    });
     list.sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      const ai = radarOrder.indexOf(a.slug);
+      const bi = radarOrder.indexOf(b.slug);
+      if (ai >= 0 || bi >= 0) {
+        const orderDiff = (ai < 0 ? 9999 : ai) - (bi < 0 ? 9999 : bi);
+        if (orderDiff !== 0) return orderDiff;
+      }
       const av =
         sortKey === "name"
           ? repoDisplayName(a).toLowerCase()
@@ -271,6 +317,8 @@
             latest_tag: p.latest_tag,
             latest_commit: p.updated ? `updated ${p.updated}` : "",
             repo_path: p.repo_path,
+            pinned: Boolean(p.pinned),
+            status: p.status || "active",
           }));
         statusLine = "Loaded indexed project cards from StudioVault.";
       } else if (!res.ok && res.offline) {
@@ -509,6 +557,19 @@
         />
       </div>
       <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
+        {#each ["all", "pinned", "active", "archived"] as const as folder (folder)}
+          <button
+            type="button"
+            onclick={() => (folderFilter = folder)}
+            class={folderFilter === folder
+              ? "cursor-pointer rounded-[4px] bg-surface px-2 py-1 text-xs font-medium capitalize text-ink shadow-[var(--shadow-control)]"
+              : "cursor-pointer rounded-[4px] px-2 py-1 text-xs capitalize text-muted hover:text-ink"}
+          >
+            {folder}
+          </button>
+        {/each}
+      </div>
+      <div class="inline-flex gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken p-0.5">
         <button
           type="button"
           onclick={() => (viewMode = "list")}
@@ -622,6 +683,14 @@
     <div class="divide-y divide-rule border-t border-b border-rule">
       {#each filteredRepos as repo (repo.slug)}
         <div
+          role="listitem"
+          draggable="true"
+          ondragstart={() => (draggingSlug = repo.slug)}
+          ondragover={(e) => e.preventDefault()}
+          ondrop={() => {
+            if (draggingSlug) reorderRepo(draggingSlug, repo.slug);
+            draggingSlug = null;
+          }}
           class="grid gap-4 px-2 py-4 transition-colors duration-100 hover:bg-surface/70 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
         >
           <div class="min-w-0 space-y-1.5">
@@ -633,6 +702,9 @@
               >
                 {repoDisplayName(repo)}
               </button>
+              {#if repo.pinned}
+                <Badge variant="accent">pinned</Badge>
+              {/if}
               {#each repo.tech.slice(0, 4) as tag (tag)}
                 <Badge variant="muted">{tag}</Badge>
               {/each}

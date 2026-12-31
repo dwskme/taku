@@ -267,6 +267,8 @@ export interface RadarRepo {
   recent_commits?: string[];
   commits?: string[];
   latest_commit?: string;
+  pinned?: boolean;
+  status?: string;
   latest_tag?: string;
 }
 
