@@ -30,6 +30,8 @@
     type VisualRenderResult,
     type VisualTool,
     createDecision,
+    deleteDecision,
+    deleteMediaFile,
     fetchDecisions,
     fetchMedia,
     fetchToolsStatus,
@@ -206,6 +208,38 @@ engine -> vault: Read / Write + FTS5`;
   let cardSub = $state("Plain Markdown vault, SQLite FTS5 index, and 20 deterministic MCP tools.");
   let cardFooter = $state("Taku v0.8.0-beta");
   let cardRatio = $state<"wide" | "square">("wide");
+  let confirmDeleteDecisionSlug = $state<string | null>(null);
+  let confirmDeleteVisualPath = $state<string | null>(null);
+
+  async function confirmRemoveDecision(slug: string) {
+    const res = await deleteDecision(slug);
+    confirmDeleteDecisionSlug = null;
+    if (res.ok) {
+      decisions = decisions.filter((d) => d.slug !== slug);
+      toast.success(`Deleted ADR ${slug}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Delete failed (${res.status})`);
+    }
+  }
+
+  async function confirmRemoveVisual(asset: MediaAsset) {
+    const res = await deleteMediaFile(asset.project, asset.filename);
+    confirmDeleteVisualPath = null;
+    if (res.ok) {
+      assets = assets.filter((a) => a.path !== asset.path);
+      if (previewLabel === `${asset.project}/${asset.filename}`) {
+        previewSrc = "";
+        previewLabel = "";
+      }
+      toast.success(`Deleted ${asset.project}/${asset.filename}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Delete failed (${res.status})`);
+    }
+  }
 
   // 2. Code Art Card state
   let codeFilename = $state("server/src/mcp.ts");
@@ -1132,6 +1166,28 @@ engine -> vault: Read / Write + FTS5`;
                   <ExternalLink class="h-3 w-3 shrink-0" strokeWidth={1.85} />
                   <span>Obsidian</span>
                 </a>
+                {#if confirmDeleteDecisionSlug === d.slug}
+                  <Button variant="danger" size="sm" onclick={() => void confirmRemoveDecision(d.slug)}>
+                    Confirm
+                  </Button>
+                  <button
+                    type="button"
+                    onclick={() => (confirmDeleteDecisionSlug = null)}
+                    class="cursor-pointer font-code text-[10px] text-muted hover:text-ink"
+                  >
+                    Cancel
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() => (confirmDeleteDecisionSlug = d.slug)}
+                    aria-label={`Delete decision ${d.title || d.slug}`}
+                    title="Delete decision"
+                    class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-danger-soft hover:text-danger"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+                  </button>
+                {/if}
               </div>
             </li>
           {/each}
@@ -1160,29 +1216,54 @@ engine -> vault: Read / Write + FTS5`;
       </div>
       <div class="flex gap-3 overflow-x-auto pb-1">
         {#each imageAssets as asset (asset.path)}
-          <button
-            type="button"
-            onclick={() => {
-              previewSrc = mediaFileUrl(asset.project, asset.filename);
-              previewLabel = `${asset.project}/${asset.filename}`;
-              labMode = "diagram";
-            }}
-            class={cn(
-              "flex h-24 w-40 shrink-0 cursor-pointer flex-col justify-between rounded-[var(--radius-panel)] border bg-surface p-2 text-left transition-[border-color,background-color] duration-110 hover:bg-raised",
-              previewLabel === `${asset.project}/${asset.filename}`
-                ? "border-accent shadow-[var(--shadow-control)]"
-                : "border-rule",
-            )}
-          >
-            <img
-              src={mediaFileUrl(asset.project, asset.filename)}
-              alt={asset.filename}
-              class="h-14 w-full object-contain"
-            />
-            <span class="truncate font-code text-[10px] text-muted">
-              {asset.project}/{asset.filename}
-            </span>
-          </button>
+          <div class="relative flex h-24 w-44 shrink-0 flex-col justify-between rounded-[var(--radius-panel)] border bg-surface p-2 transition-[border-color,background-color] duration-110 {previewLabel === `${asset.project}/${asset.filename}` ? 'border-accent shadow-[var(--shadow-control)]' : 'border-rule'}">
+            <button
+              type="button"
+              onclick={() => {
+                previewSrc = mediaFileUrl(asset.project, asset.filename);
+                previewLabel = `${asset.project}/${asset.filename}`;
+                labMode = "diagram";
+              }}
+              class="flex h-14 w-full cursor-pointer items-center justify-center"
+            >
+              <img
+                src={mediaFileUrl(asset.project, asset.filename)}
+                alt={`${asset.project}/${asset.filename}`}
+                class="h-14 w-full object-contain"
+              />
+            </button>
+            <div class="flex items-center justify-between gap-1">
+              <span class="min-w-0 flex-1 truncate font-code text-[10px] text-muted">
+                {asset.project}/{asset.filename}
+              </span>
+              {#if confirmDeleteVisualPath === asset.path}
+                <button
+                  type="button"
+                  onclick={() => void confirmRemoveVisual(asset)}
+                  class="cursor-pointer rounded-[3px] bg-danger px-1.5 py-0.5 font-code text-[10px] text-canvas"
+                >
+                  Yes
+                </button>
+                <button
+                  type="button"
+                  onclick={() => (confirmDeleteVisualPath = null)}
+                  class="cursor-pointer font-code text-[10px] text-muted"
+                >
+                  No
+                </button>
+              {:else}
+                <button
+                  type="button"
+                  onclick={() => (confirmDeleteVisualPath = asset.path)}
+                  aria-label={`Delete ${asset.project}/${asset.filename}`}
+                  title="Delete visual"
+                  class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-danger-soft hover:text-danger"
+                >
+                  <Trash2 class="h-3 w-3" strokeWidth={1.85} />
+                </button>
+              {/if}
+            </div>
+          </div>
         {/each}
       </div>
     </section>

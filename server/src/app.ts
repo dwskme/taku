@@ -37,6 +37,8 @@ import { buildVaultGraph } from "./graph.ts";
 import {
 	createDecision,
 	decisionToVaultRecord,
+	deleteDecision,
+	deleteMediaFile,
 	generateStoryboard,
 	listDecisions,
 	listMediaAssets,
@@ -636,6 +638,14 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		return c.json(rec);
 	});
 
+	app.delete("/api/decisions/:slug", (c) => {
+		const slug = c.req.param("slug");
+		const res = deleteDecision(config.vaultPath, slug);
+		deleteRecordByPath(db, res.path);
+		emitEvent("vault.changed", { event: "delete", path: res.path });
+		return c.json(res);
+	});
+
 	app.get("/api/media", (c) => {
 		return c.json(listMediaAssets(config.vaultPath));
 	});
@@ -648,6 +658,14 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 			status: 200,
 			headers: { "Content-Type": contentType },
 		});
+	});
+
+	app.delete("/api/media/file/:project/:filename", (c) => {
+		const project = c.req.param("project");
+		const filename = c.req.param("filename");
+		const res = deleteMediaFile(config.vaultPath, project, filename);
+		emitEvent("vault.changed", { event: "delete", path: res.path });
+		return c.json(res);
 	});
 
 	app.post("/api/visual/render", async (c) => {
