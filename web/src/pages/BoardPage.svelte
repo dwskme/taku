@@ -398,7 +398,13 @@
                   <div class="flex items-center gap-2">
                     <button
                       type="button"
-                      onclick={() => app.navigate(`/projects/${task.project}`)}
+                      onclick={() => {
+                        if (task.project) {
+                          app.bindTaskProject(task.project);
+                          toast.success(`Tab scoped to ${task.project}`);
+                        }
+                      }}
+                      title={task.project ? `Bind this tab to ${task.project}` : "Unscoped task"}
                       class="cursor-pointer font-code text-[11px] text-accent-ink hover:underline"
                     >
                       {task.project || "general"}

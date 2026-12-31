@@ -29,6 +29,7 @@
   import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
   import Input from "../components/ui/Input.svelte";
+  import ProjectPill from "../components/ui/ProjectPill.svelte";
   import {
     type ContentLintResult,
     type ContentPlatform,
@@ -552,6 +553,7 @@
     </div>
   {:else}
     <div class="mt-3 flex flex-wrap items-center gap-2 rounded-[var(--radius-panel)] border border-rule bg-surface px-3.5 py-2">
+      <ProjectPill />
       <Input
         surface="sunken"
         bind:value={moodThought}

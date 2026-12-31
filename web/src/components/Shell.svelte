@@ -254,6 +254,9 @@
         class="h-6 min-w-0 flex-1 cursor-pointer bg-transparent font-code text-xs text-ink"
       >
         <option value="">All Projects</option>
+        {#if app.activeProject && !app.availableProjects.some((p) => p.slug === app.activeProject)}
+          <option value={app.activeProject}>{app.activeProject}</option>
+        {/if}
         {#each app.availableProjects as p (p.slug)}
           <option value={p.slug}>{p.title}</option>
         {/each}

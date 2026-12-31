@@ -16,6 +16,8 @@ import {
   seedDemoWorkspace,
 } from "./api";
 
+import { buildProjectUrl, readTabProject, writeTabProject } from "./session";
+
 export interface DeskChatTurn {
   id: string;
   prompt: string;
@@ -50,6 +52,7 @@ export const DEFAULT_PROFILE: ProfileConfig = {
   subreddit: "r/SideProject",
   blog_domain: "example.dev",
 };
+
 export type Theme = "blood" | "midnight" | "swiss" | "industrial" | "forest" | "mocha";
 
 export interface ThemeMeta {
@@ -130,7 +133,6 @@ project: ""
 Write the concrete problem first, then the honest trade-off.`;
 
 const THEME_KEY = "taku-theme";
-const PROJECT_KEY = "taku-active-project";
 const SIDEBAR_COLLAPSED_KEY = "taku-sidebar-collapsed";
 const PERSONA_KEY = "taku-persona";
 const VALID_THEMES = new Set<string>(THEMES.map((t) => t.id));
@@ -154,7 +156,7 @@ function readInitialTheme(): Theme {
 
 function readInitialProject(): string {
   if (typeof window === "undefined") return "";
-  return window.localStorage.getItem(PROJECT_KEY) || "";
+  return readTabProject(window.location.search, window.sessionStorage);
 }
 
 function readInitialSidebarCollapsed(): boolean {
@@ -229,15 +231,26 @@ class AppStore {
     if (typeof window !== "undefined") {
       window.addEventListener("popstate", () => {
         this.pathname = readInitialPath();
+        this.activeProject = readTabProject(window.location.search, window.sessionStorage);
       });
     }
   }
 
   navigate(to: string): void {
-    if (typeof window !== "undefined" && window.location.pathname !== to) {
-      window.history.pushState({}, "", to);
+    if (typeof window !== "undefined") {
+      const [rawPath, rawSearch = ""] = to.split("?");
+      const nextUrl =
+        this.activeProject && !new URLSearchParams(rawSearch).has("project")
+          ? buildProjectUrl(rawPath, rawSearch, this.activeProject)
+          : to;
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.pushState({}, "", nextUrl);
+      }
+      this.pathname = rawPath || "/";
+      this.mobileNavOpen = false;
+      return;
     }
-    this.pathname = to;
+    this.pathname = to.split("?")[0] || "/";
     this.mobileNavOpen = false;
   }
 
@@ -269,8 +282,9 @@ class AppStore {
   setActiveProject(slug: string): void {
     this.activeProject = slug;
     if (typeof window !== "undefined") {
-      if (slug) window.localStorage.setItem(PROJECT_KEY, slug);
-      else window.localStorage.removeItem(PROJECT_KEY);
+      writeTabProject(slug, window.sessionStorage);
+      const nextUrl = buildProjectUrl(window.location.pathname, window.location.search, slug);
+      window.history.replaceState({}, "", nextUrl);
     }
     void this.refreshProfile(slug);
   }
@@ -294,6 +308,11 @@ class AppStore {
       this.personas = res.data.personas.length > 0 ? res.data.personas : [res.data.profile];
       this.profileProjectOverride = res.data.project_override;
     }
+  }
+
+  bindTaskProject(slug: string, navigateTo?: string): void {
+    this.setActiveProject(slug);
+    if (navigateTo) this.navigate(navigateTo);
   }
 
   openStudioWithRepo(repo: RadarRepo): void {
