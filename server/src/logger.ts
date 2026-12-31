@@ -123,5 +123,6 @@ export function clearLogs(vaultPath: string): { ok: true } {
 	const path = logFilePath(vaultPath);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, "", "utf8");
+	emitEvent("log.created", { level: "info", source: "logs", task: "clear", msg: "Cleared logs" });
 	return { ok: true };
 }

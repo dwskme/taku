@@ -168,6 +168,9 @@
 
   let editingText = $state<string | null>(null);
   let editValue = $state("");
+  let backlogOpen = $state(false);
+  const activeFocusItems = $derived(focusItems.slice(0, 3));
+  const backlogFocusItems = $derived(focusItems.slice(3));
 
   // Calm Focus Timer (silent Pomodoro tied to a focus item, zero streaks)
   let timerLabel = $state<string | null>(null);
@@ -327,13 +330,19 @@
     e.preventDefault();
     const text = newFocus.trim();
     if (!text) return;
+    const goesToBacklog = focusItems.length >= 3;
     newFocus = "";
     focusItems = [...focusItems, { text, done: false }];
     const res = await toggleOrAddFocus(text, false);
     if (res.ok) {
       daily = res.data;
       if (res.data.backlog_items) focusItems = res.data.backlog_items;
-      toast.success("Added to daily backlog");
+      if (goesToBacklog) {
+        backlogOpen = true;
+        toast.success("Added to daily backlog (Today's focus is at 3/3)");
+      } else {
+        toast.success("Added to Today's focus");
+      }
     } else if (res.offline) {
       toast.info("Added locally (backend offline)");
     } else {
@@ -537,7 +546,12 @@
   <div class="grid gap-12 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
     <section class="space-y-4">
       <div class="flex items-baseline justify-between gap-3">
-        <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Today's focus</h2>
+        <div class="flex items-baseline gap-2.5">
+          <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Today's focus</h2>
+          <span class="font-code text-[11px] text-muted tabular-nums">
+            {activeFocusItems.length}/3
+          </span>
+        </div>
         <a
           href={obsidianUrl("daily/backlog.md")}
           class="inline-flex items-center gap-1.5 text-xs text-accent-ink hover:underline"
@@ -602,7 +616,7 @@
       {/if}
 
       <ul class="divide-y divide-rule border-t border-b border-rule">
-        {#each focusItems as item (item.text)}
+        {#each activeFocusItems as item (item.text)}
           <li class="group flex items-center justify-between gap-2 px-1.5 py-3 transition-colors duration-100 hover:bg-surface/65">
             {#if editingText === item.text}
               <form
@@ -706,11 +720,51 @@
             {/if}
           </Button>
         {/if}
-        <Button type="submit" variant="default" size="md">
+        <Button type="submit" variant="default" size="md" disabled={!newFocus.trim()}>
           <Plus class="h-3.5 w-3.5" strokeWidth={1.75} />
           <span>Add</span>
         </Button>
       </form>
+
+      {#if backlogFocusItems.length > 0}
+        <div class="space-y-2 border-t border-rule pt-3">
+          <button
+            type="button"
+            onclick={() => (backlogOpen = !backlogOpen)}
+            aria-expanded={backlogOpen}
+            class="cursor-pointer font-code text-xs text-muted hover:text-ink"
+          >
+            {backlogOpen ? "Hide" : "Show"} daily backlog ({backlogFocusItems.length})
+          </button>
+          {#if backlogOpen}
+            <ul class="divide-y divide-rule border-t border-b border-rule">
+              {#each backlogFocusItems as item (item.text)}
+                <li class="flex items-center justify-between gap-2 px-1.5 py-2.5 text-sm">
+                  <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={item.done}
+                      onchange={() => void handleToggle(item)}
+                      class="h-4 w-4 accent-accent cursor-pointer"
+                    />
+                    <span class={item.done ? "truncate text-muted line-through" : "truncate text-ink-2"}>
+                      {item.text}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onclick={() => void handleDelete(item)}
+                    aria-label={`Delete ${item.text}`}
+                    class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-danger-soft hover:text-danger"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+      {/if}
     </section>
 
     <section class="space-y-8">

@@ -25,7 +25,11 @@
   import { scanRadar } from "../../lib/api";
   import { obsidianUrl } from "../../lib/obsidian";
   import { app } from "../../lib/state.svelte";
+  import Button from "./Button.svelte";
   import Kbd from "./Kbd.svelte";
+
+  let demoConfirmOpen = $state(false);
+  let seedingDemo = $state(false);
 
   $effect(() => {
     let chordTimer: ReturnType<typeof setTimeout> | null = null;
@@ -97,8 +101,11 @@
   }
 
   async function triggerSeedDemo() {
-    app.commandOpen = false;
+    if (seedingDemo) return;
+    seedingDemo = true;
     const res = await app.seedDemo();
+    seedingDemo = false;
+    demoConfirmOpen = false;
     if (res.ok) {
       toast.success(`Loaded demo workspace (${res.data.seeded} files seeded)`);
       app.navigate("/");
@@ -278,11 +285,22 @@
             </Command.Item>
             <Command.Item
               value="load demo workspace seed investor sample"
-              onSelect={() => void triggerSeedDemo()}
-              class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+              onSelect={() => {
+                app.commandOpen = false;
+                demoConfirmOpen = true;
+              }}
+              class="flex cursor-pointer items-center justify-between gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-warn transition-colors duration-100"
             >
-              <Sparkles class="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} />
-              <span>Load Demo Workspace</span>
+              <span class="inline-flex items-center gap-2.5">
+                <AlertTriangle class="h-4 w-4 shrink-0 text-warn" strokeWidth={1.65} />
+                <span class="flex flex-col leading-tight">
+                  <span>Load Demo Workspace</span>
+                  <span class="text-[11px] text-muted">
+                    Seeds sample projects, drafts & approvals into your vault
+                  </span>
+                </span>
+              </span>
+              <span class="font-code text-[10px] text-warn">confirm</span>
             </Command.Item>
             <Command.Item
               value="new draft create post"
@@ -402,6 +420,39 @@
           <span class="font-code text-[10px]">taku</span>
         </div>
       </Command.Root>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
+
+<Dialog.Root bind:open={demoConfirmOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
+    <Dialog.Content
+      class="taku-dialog-anim fixed left-1/2 top-[22%] z-50 w-[min(92vw,440px)] -translate-x-1/2 space-y-4 rounded-[var(--radius-overlay)] border border-rule-strong bg-overlay p-6 text-ink shadow-[var(--shadow-overlay)]"
+    >
+      <div class="space-y-1.5">
+        <Dialog.Title class="font-editorial text-xl font-medium text-ink">
+          Load Demo Workspace?
+        </Dialog.Title>
+        <Dialog.Description class="text-xs leading-relaxed text-muted">
+          This seeds sample projects, drafts, an architecture SVG, a storyboard, and a pending
+          approval into your active vault. Use <span class="font-code text-ink-2">TAKU_VAULT_DIR</span>
+          if you want an isolated sandbox.
+        </Dialog.Description>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <Button variant="ghost" size="sm" onclick={() => (demoConfirmOpen = false)}>
+          Cancel
+        </Button>
+        <Button
+          variant="danger"
+          size="sm"
+          loading={seedingDemo}
+          onclick={() => void triggerSeedDemo()}
+        >
+          {seedingDemo ? "Loading..." : "Confirm & Load Demo"}
+        </Button>
+      </div>
     </Dialog.Content>
   </Dialog.Portal>
 </Dialog.Root>
