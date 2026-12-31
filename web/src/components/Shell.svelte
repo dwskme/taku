@@ -1,6 +1,6 @@
 <script lang="ts">
   import NumberFlow from "@number-flow/svelte";
-  import { Separator } from "bits-ui";
+  import { Dialog, Separator } from "bits-ui";
   import {
     Activity,
     AlertTriangle,
@@ -11,12 +11,16 @@
     FolderGit2,
     Kanban,
     Layers,
+    Menu,
+    PanelLeftClose,
+    PanelLeftOpen,
     PenLine,
     Search,
     ShieldCheck,
     SlidersHorizontal,
     Sparkles,
     Terminal,
+    X,
   } from "lucide-svelte";
   import type { Snippet } from "svelte";
   import { Toaster } from "svelte-sonner";
@@ -48,6 +52,13 @@
     { to: "/media", label: "Media", icon: Film },
     { to: "/settings", label: "Settings", icon: SlidersHorizontal },
   ] as const;
+
+  const activeTheme = $derived(THEMES.find((t) => t.id === app.theme) ?? THEMES[0]);
+  const activeProjectLabel = $derived(
+    app.activeProject
+      ? (app.availableProjects.find((p) => p.slug === app.activeProject)?.title ?? app.activeProject)
+      : "All Projects",
+  );
 
   const layoutMode = $derived.by<"editorial" | "index" | "workbench">(() => {
     if (
@@ -103,22 +114,86 @@
     };
   });
 
+  function isNavActive(to: string): boolean {
+    return app.pathname === to || (to === "/radar" && app.pathname.startsWith("/projects/"));
+  }
+
   function handleNav(e: MouseEvent, to: string) {
     e.preventDefault();
     app.navigate(to);
   }
 </script>
 
-<div class="flex min-h-screen w-full bg-canvas text-ink">
-  <aside class="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col border-r border-rule bg-surface px-3.5 py-5">
-    <div class="mb-4 flex items-baseline gap-2 px-2">
-      <span class="font-editorial text-2xl font-medium tracking-[-0.025em] text-ink">Taku</span>
-      <span class="font-code text-xs text-muted">卓</span>
+{#snippet sidebarBody(compact: boolean, inDrawer: boolean)}
+  {#if compact && !inDrawer}
+    <div class="mb-4 flex w-full flex-col items-center gap-2">
+      <span class="font-code text-sm font-medium text-ink" title="Taku 卓">卓</span>
+      <button
+        type="button"
+        onclick={() => app.toggleSidebar()}
+        aria-expanded={!app.sidebarCollapsed}
+        aria-controls="taku-sidebar-nav"
+        aria-label="Expand sidebar"
+        title="Expand sidebar"
+        class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-[background-color,color] duration-110 hover:bg-raised hover:text-ink"
+      >
+        <PanelLeftOpen class="h-4 w-4 shrink-0" strokeWidth={1.85} />
+      </button>
     </div>
 
     <button
       type="button"
       onclick={() => (app.commandOpen = true)}
+      aria-label="Search or jump"
+      title="Search or jump (⌘K)"
+      class="mb-2.5 flex h-8.5 w-9 cursor-pointer items-center justify-center rounded-[var(--radius-control)] border border-rule bg-sunken text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink active:scale-[0.985]"
+    >
+      <Search class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+    </button>
+
+    <button
+      type="button"
+      onclick={() => app.setSidebarCollapsed(false)}
+      aria-label="Select active project"
+      title={`Project: ${activeProjectLabel}`}
+      class="mb-4 flex h-8.5 w-9 cursor-pointer items-center justify-center rounded-[var(--radius-control)] border border-rule bg-sunken text-accent transition-[background-color,border-color] duration-110 hover:border-rule-strong hover:bg-raised"
+    >
+      <FolderGit2 class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+    </button>
+  {:else}
+    <div class="mb-4 flex items-center justify-between gap-2 px-2">
+      <div class="flex items-baseline gap-2">
+        <span class="font-editorial text-2xl font-medium tracking-[-0.025em] text-ink">Taku</span>
+        <span class="font-code text-xs text-muted">卓</span>
+      </div>
+      {#if inDrawer}
+        <Dialog.Close
+          aria-label="Close navigation menu"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-[background-color,color] duration-110 hover:bg-raised hover:text-ink"
+        >
+          <X class="h-4 w-4 shrink-0" strokeWidth={1.85} />
+        </Dialog.Close>
+      {:else}
+        <button
+          type="button"
+          onclick={() => app.toggleSidebar()}
+          aria-expanded={!app.sidebarCollapsed}
+          aria-controls="taku-sidebar-nav"
+          aria-label="Collapse sidebar"
+          title="Collapse sidebar"
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-[background-color,color] duration-110 hover:bg-raised hover:text-ink"
+        >
+          <PanelLeftClose class="h-4 w-4 shrink-0" strokeWidth={1.85} />
+        </button>
+      {/if}
+    </div>
+
+    <button
+      type="button"
+      onclick={() => {
+        if (inDrawer) app.mobileNavOpen = false;
+        app.commandOpen = true;
+      }}
       class="mb-2.5 flex h-8.5 w-full cursor-pointer items-center justify-between rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 text-[13px] text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink active:scale-[0.985]"
     >
       <span class="inline-flex items-center gap-2">
@@ -142,52 +217,87 @@
         {/each}
       </select>
     </div>
+  {/if}
 
-    <nav class="flex flex-1 flex-col gap-0.5" aria-label="Workspace navigation">
-      {#each navItems as item (item.to)}
-        <a
-          href={item.to}
-          onclick={(e) => handleNav(e, item.to)}
-          aria-current={app.pathname === item.to ||
-          (item.to === "/radar" && app.pathname.startsWith("/projects/"))
-            ? "page"
-            : undefined}
-          class={cn(
-            "relative flex h-8.5 items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13px]",
-            "transition-[background-color,color] duration-110",
-            app.pathname === item.to ||
-              (item.to === "/radar" && app.pathname.startsWith("/projects/"))
-              ? "bg-raised font-medium text-ink"
-              : "font-normal text-muted hover:bg-raised/65 hover:text-ink",
-          )}
-        >
-          {#if app.pathname === item.to || (item.to === "/radar" && app.pathname.startsWith("/projects/"))}
-            <span
-              class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
-              aria-hidden="true"
-            ></span>
-          {/if}
-          <item.icon
-            class={cn(
-              "h-4 w-4 shrink-0",
-              app.pathname === item.to ||
-                (item.to === "/radar" && app.pathname.startsWith("/projects/"))
-                ? "text-ink"
-                : "text-muted",
-            )}
-            strokeWidth={app.pathname === item.to ? 2 : 1.85}
-          />
+  <nav
+    class={cn("flex flex-1 flex-col gap-0.5", compact && !inDrawer && "w-full items-center")}
+    aria-label="Workspace navigation"
+  >
+    {#each navItems as item (item.to)}
+      <a
+        href={item.to}
+        onclick={(e) => handleNav(e, item.to)}
+        aria-current={isNavActive(item.to) ? "page" : undefined}
+        aria-label={compact && !inDrawer ? item.label : undefined}
+        title={compact && !inDrawer ? item.label : undefined}
+        class={cn(
+          "relative flex h-8.5 items-center rounded-[var(--radius-control)] text-[13px]",
+          "transition-[background-color,color] duration-110",
+          compact && !inDrawer ? "w-9 justify-center px-0" : "gap-2.5 px-2.5",
+          isNavActive(item.to)
+            ? "bg-raised font-medium text-ink"
+            : "font-normal text-muted hover:bg-raised/65 hover:text-ink",
+        )}
+      >
+        {#if isNavActive(item.to)}
+          <span
+            class="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
+            aria-hidden="true"
+          ></span>
+        {/if}
+        <item.icon
+          class={cn("h-4 w-4 shrink-0", isNavActive(item.to) ? "text-ink" : "text-muted")}
+          strokeWidth={app.pathname === item.to ? 2 : 1.85}
+        />
+        {#if !compact || inDrawer}
           <span>{item.label}</span>
-        </a>
-      {/each}
-    </nav>
+        {/if}
+      </a>
+    {/each}
+  </nav>
 
-    <Separator.Root class="my-4 h-px bg-rule" />
+  <Separator.Root class={cn("my-4 h-px bg-rule", compact && !inDrawer && "w-8")} />
 
-    <div class="flex flex-col gap-2.5">
+  {#if compact && !inDrawer}
+    <div class="flex flex-col items-center gap-2.5">
       <button
         type="button"
         onclick={() => (app.approvalsOpen = true)}
+        aria-label="Approvals"
+        title={`Approvals (${app.pendingCount})`}
+        class="relative flex h-8.5 w-9 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted transition-[background-color,color] duration-110 hover:bg-raised hover:text-ink active:scale-[0.985]"
+      >
+        <ShieldCheck
+          class={cn("h-4 w-4 shrink-0", app.pendingCount > 0 ? "text-accent" : "text-muted")}
+          strokeWidth={1.85}
+        />
+        {#if app.pendingCount > 0}
+          <span
+            class="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 font-code text-[10px] font-medium leading-none text-accent-on tabular-nums"
+          >
+            {app.pendingCount}
+          </span>
+        {/if}
+      </button>
+
+      <button
+        type="button"
+        onclick={() => app.toggleTheme()}
+        aria-label="Cycle color theme"
+        title={`Theme: ${activeTheme.label} (click to cycle)`}
+        class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-rule-strong bg-sunken transition-[transform,border-color] duration-110 hover:scale-105 hover:border-accent active:scale-95"
+      >
+        <span class={cn("h-4 w-4 rounded-full", activeTheme.swatchClass)} aria-hidden="true"></span>
+      </button>
+    </div>
+  {:else}
+    <div class="flex flex-col gap-2.5">
+      <button
+        type="button"
+        onclick={() => {
+          if (inDrawer) app.mobileNavOpen = false;
+          app.approvalsOpen = true;
+        }}
         class="flex h-8.5 w-full cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 text-[13px] text-muted transition-[background-color,color] duration-110 hover:bg-raised hover:text-ink active:scale-[0.985]"
       >
         <span class="inline-flex items-center gap-2">
@@ -227,27 +337,63 @@
       </div>
 
       <div class="flex items-center justify-between px-2 pt-0.5 font-code text-[11px] text-muted">
-        <span>{THEMES.find((t) => t.id === app.theme)?.label ?? "Blood"}</span>
+        <span>{activeTheme.label}</span>
         <span class="tabular-nums">v0.8.0-beta</span>
       </div>
     </div>
+  {/if}
+{/snippet}
+
+<div class="flex min-h-screen w-full bg-canvas text-ink">
+  <aside
+    id="taku-sidebar-nav"
+    class={cn(
+      "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-rule bg-surface py-5 transition-[width] duration-150 min-[961px]:flex",
+      app.sidebarCollapsed ? "w-[64px] items-center px-2" : "w-[232px] px-3.5",
+    )}
+  >
+    {@render sidebarBody(app.sidebarCollapsed, false)}
   </aside>
 
+  <Dialog.Root bind:open={app.mobileNavOpen}>
+    <Dialog.Portal>
+      <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
+      <Dialog.Content
+        id="taku-mobile-drawer"
+        class="taku-drawer-left-anim fixed inset-y-0 left-0 z-50 flex w-[min(84vw,264px)] flex-col border-r border-rule-strong bg-surface px-3.5 py-5 text-ink shadow-[var(--shadow-overlay)]"
+      >
+        <Dialog.Title class="sr-only">Workspace navigation</Dialog.Title>
+        {@render sidebarBody(false, true)}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
+
   <div class="flex min-w-0 flex-1 flex-col">
-    <header class="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-rule bg-canvas px-4 sm:px-8">
-      <div class="flex min-w-0 items-center gap-3 text-xs">
-        <span class="max-w-[120px] truncate font-code text-muted sm:max-w-none">~/StudioVault</span>
+    <header class="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-rule bg-canvas px-3 sm:px-6 lg:px-8">
+      <div class="flex min-w-0 flex-1 items-center gap-2 text-xs sm:gap-3">
+        <button
+          type="button"
+          onclick={() => (app.mobileNavOpen = true)}
+          aria-expanded={app.mobileNavOpen}
+          aria-controls="taku-mobile-drawer"
+          aria-label="Open navigation menu"
+          class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-control)] border border-rule bg-surface text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink min-[961px]:hidden"
+        >
+          <Menu class="h-4 w-4 shrink-0" strokeWidth={1.85} />
+        </button>
+
+        <span class="min-w-0 max-w-[110px] truncate font-code text-muted sm:max-w-none">~/StudioVault</span>
         <a
           href={obsidianUrl()}
+          aria-label="Open StudioVault in Obsidian"
           class="inline-flex shrink-0 items-center gap-1.5 text-accent-ink transition-opacity duration-110 hover:underline"
         >
           <ExternalLink class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
           <span class="hidden sm:inline">Open in Obsidian</span>
-          <span class="sm:hidden">Obsidian</span>
         </a>
       </div>
 
-      <div class="flex shrink-0 items-center gap-2 text-xs">
+      <div class="flex shrink-0 items-center gap-1.5 text-xs sm:gap-2">
         <button
           type="button"
           onclick={() => (app.queueOpen = true)}
@@ -290,11 +436,11 @@
         </button>
 
         {#if app.healthStatus === "online" && app.health}
-          <span class="hidden font-code text-ink-2 lg:inline">{app.health.engine} engine</span>
+          <span class="hidden whitespace-nowrap font-code text-ink-2 lg:inline">{app.health.engine} engine</span>
         {:else if app.healthStatus === "offline"}
           <Badge variant="warn">Offline</Badge>
         {:else}
-          <span class="hidden font-code text-muted lg:inline">connecting...</span>
+          <span class="hidden whitespace-nowrap font-code text-muted lg:inline">connecting...</span>
         {/if}
       </div>
     </header>

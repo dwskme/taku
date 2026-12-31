@@ -430,6 +430,17 @@ select:focus-visible {
   }
 }
 
+@keyframes taku-drawer-left-in {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 .taku-overlay-anim {
   animation: taku-fade-in 150ms var(--ease-out);
 }
@@ -440,6 +451,10 @@ select:focus-visible {
 
 .taku-sheet-anim {
   animation: taku-sheet-in 150ms var(--ease-out);
+}
+
+.taku-drawer-left-anim {
+  animation: taku-drawer-left-in 150ms var(--ease-out);
 }
 
 /* Paneforge resizer hairline + hover/drag grip */

@@ -493,8 +493,8 @@
   </header>
 
   <div class="flex flex-wrap items-center justify-between gap-4">
-    <div class="flex flex-wrap items-center gap-2">
-      <div class="relative w-64">
+    <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <div class="relative w-full sm:w-64">
         <Search
           class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
           strokeWidth={1.75}
@@ -622,14 +622,14 @@
     <div class="divide-y divide-rule border-t border-b border-rule">
       {#each filteredRepos as repo (repo.slug)}
         <div
-          class="grid gap-4 px-2 py-4 transition-colors duration-100 hover:bg-surface/70 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+          class="grid gap-4 px-2 py-4 transition-colors duration-100 hover:bg-surface/70 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
         >
           <div class="min-w-0 space-y-1.5">
             <div class="flex flex-wrap items-baseline gap-2.5">
               <button
                 type="button"
                 onclick={() => app.navigate(`/projects/${repo.slug}`)}
-                class="cursor-pointer text-left font-editorial text-xl font-medium leading-[1.28] tracking-[-0.01em] text-ink hover:text-accent-ink"
+                class="cursor-pointer break-words text-left font-editorial text-xl font-medium leading-[1.28] tracking-[-0.01em] text-ink hover:text-accent-ink"
               >
                 {repoDisplayName(repo)}
               </button>
@@ -654,7 +654,7 @@
             {/if}
           </div>
 
-          <div class="flex flex-wrap shrink-0 items-center gap-1.5">
+          <div class="flex flex-wrap items-center gap-1.5 lg:shrink-0">
             <Button
               variant="default"
               size="sm"
