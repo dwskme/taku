@@ -3,6 +3,7 @@
   import { yaml } from "@codemirror/lang-yaml";
   import { EditorState } from "@codemirror/state";
   import { EditorView } from "@codemirror/view";
+  import { untrack } from "svelte";
 
   interface Props {
     value: string;
@@ -17,7 +18,7 @@
   $effect(() => {
     if (!hostEl) return;
     const state = EditorState.create({
-      doc: value,
+      doc: untrack(() => value),
       extensions: [
         markdown(),
         yaml(),

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SvelteMarkdown from "@humanspeak/svelte-markdown";
   import { Dialog, Tabs } from "bits-ui";
   import {
     BarChart3,
@@ -1072,6 +1073,28 @@ engine -> vault: Read / Write + FTS5`;
                 </a>
               {/if}
             </div>
+
+            {#if renderResult?.stderr}
+              <div class="space-y-1.5 rounded-[var(--radius-control)] border border-danger/40 bg-danger-soft p-3 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-code font-medium text-danger">
+                    {tool} failed (exit {renderResult.exit_code ?? 1}{renderResult.error_line ? `, line ${renderResult.error_line}` : ""})
+                  </span>
+                  <button
+                    type="button"
+                    onclick={async () => {
+                      if (!renderResult?.stderr) return;
+                      await navigator.clipboard.writeText(renderResult.stderr);
+                      toast.success("Copied compiler error");
+                    }}
+                    class="cursor-pointer font-code text-[11px] text-ink underline"
+                  >
+                    Copy error
+                  </button>
+                </div>
+                <pre class="overflow-x-auto whitespace-pre-wrap font-code text-[11px] text-danger">{renderResult.stderr}</pre>
+              </div>
+            {/if}
           </form>
         </Pane>
 
@@ -1113,11 +1136,13 @@ engine -> vault: Read / Write + FTS5`;
                 <div class="flex flex-wrap items-baseline gap-2.5">
                   <h3 class="font-editorial text-lg font-medium text-ink">{d.title || d.slug}</h3>
                   {#if d.chosen}
-                    <Badge variant="accent" class="max-w-[200px] truncate">{d.chosen}</Badge>
+                    <Badge variant="accent" class="whitespace-normal break-words">{d.chosen}</Badge>
                   {/if}
                 </div>
                 {#if d.body}
-                  <p class="max-w-[68ch] text-sm leading-relaxed text-ink-2">{d.body}</p>
+                  <div class="taku-markdown max-w-[68ch] space-y-2 text-sm leading-relaxed text-ink-2">
+                    <SvelteMarkdown source={d.body} />
+                  </div>
                 {/if}
               </div>
               <div class="flex shrink-0 items-center gap-3 font-code text-[11px] text-muted">

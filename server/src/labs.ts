@@ -208,7 +208,22 @@ function visualExts(tool: string): [string, string] {
 	throw new BadRequestError(`Unsupported visual tool: ${tool}`);
 }
 
-function runVisualCli(tool: string, srcAbs: string, outAbs: string): boolean {
+interface VisualCliResult {
+	ok: boolean;
+	exit_code: number;
+	stderr: string;
+	error_line?: number;
+}
+
+function extractErrorLine(stderr: string): number | undefined {
+	const colonMatch = stderr.match(/:(\d+):\d+/);
+	if (colonMatch) return Number(colonMatch[1]);
+	const lineMatch = stderr.match(/line\s+(\d+)/i);
+	if (lineMatch) return Number(lineMatch[1]);
+	return undefined;
+}
+
+function runVisualCli(tool: string, srcAbs: string, outAbs: string): VisualCliResult {
 	const args =
 		tool === "d2"
 			? [srcAbs, outAbs]
@@ -223,9 +238,20 @@ function runVisualCli(tool: string, srcAbs: string, outAbs: string): boolean {
 			stderr: "pipe",
 			timeout: 10_000,
 		});
-		return proc.exitCode === 0;
-	} catch {
-		return false;
+		const stderr = new TextDecoder().decode(proc.stderr).trim();
+		const exitCode = proc.exitCode ?? 1;
+		return {
+			ok: exitCode === 0,
+			exit_code: exitCode,
+			stderr,
+			...(stderr ? { error_line: extractErrorLine(stderr) } : {}),
+		};
+	} catch (err) {
+		return {
+			ok: false,
+			exit_code: 1,
+			stderr: err instanceof Error ? err.message : String(err),
+		};
 	}
 }
 
@@ -309,22 +335,27 @@ export function renderVisual(vaultPath: string, req: VisualRenderRequest): Visua
 		};
 	}
 
-	if (runVisualCli(req.tool, srcAbs, outAbs) && existsSync(outAbs)) {
+	const cli = runVisualCli(req.tool, srcAbs, outAbs);
+	if (cli.ok && existsSync(outAbs)) {
 		finishQueueJob(job.id, outRel);
 		return {
 			status: "rendered",
 			source_path: srcRel,
 			output_path: outRel,
 			note: `Rendered via ${req.tool}`,
+			exit_code: 0,
 		};
 	}
 
-	finishQueueJob(job.id, `saved source only (${req.tool} failed)`);
+	finishQueueJob(job.id, `saved source only (${req.tool} failed, exit ${cli.exit_code})`);
 	return {
 		status: "saved_source_only",
 		source_path: srcRel,
 		output_path: "",
-		note: `${req.tool} render failed; saved source only`,
+		note: `${req.tool} render failed (exit ${cli.exit_code}); saved source only`,
+		exit_code: cli.exit_code,
+		stderr: cli.stderr || `${req.tool} exited with code ${cli.exit_code}`,
+		...(cli.error_line ? { error_line: cli.error_line } : {}),
 	};
 }
 
