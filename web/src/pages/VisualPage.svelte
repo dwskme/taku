@@ -201,7 +201,7 @@ engine -> vault: Read / Write + FTS5`;
   }
 
   // 1. Editorial / Social Card Studio state
-  let cardKicker = $state("samirkc.dev");
+  let cardKicker = $state(app.profile.blog_domain || "taku.local");
   let cardHeadline = $state("Local-first personal studio with zero lock-in.");
   let cardSub = $state("Plain Markdown vault, SQLite FTS5 index, and 20 deterministic MCP tools.");
   let cardFooter = $state("Taku v0.8.0-beta");

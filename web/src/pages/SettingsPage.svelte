@@ -19,6 +19,7 @@
   import {
     type PluginCatalogEntry,
     type PluginDescriptor,
+    type ProfileConfig,
     type TakuTomlSettings,
     type ToolStatus,
     createPlugin,
@@ -32,7 +33,7 @@
     togglePlugin,
   } from "../lib/api";
   import { cn } from "../lib/cn";
-  import { THEMES, app } from "../lib/state.svelte";
+  import { DEFAULT_PROFILE, THEMES, app } from "../lib/state.svelte";
 
   const INSTALLABLE_TOOLS = [
     "d2",
@@ -55,24 +56,64 @@
       port: 4177,
       vault_path: "~/StudioVault",
       index_db_path: "~/StudioVault/.taku/index.db",
+      vaults: [],
     },
+    profile: { ...DEFAULT_PROFILE },
+    profiles: [],
     brand: {
-      brand_kit_path: "~/Development/web/samirkc.dev/src/data/brand-kit.json",
-      site_root: "~/Development/web/samirkc.dev",
+      brand_kit_path: "",
+      site_root: "",
     },
     radar: {
       dev_roots: ["~/Development/apps", "~/Development/ai", "~/Development/web"],
       ignore_dirs: ["node_modules", "target", ".git", "dist"],
     },
     adapters: {
-      kiroku_enabled: true,
+      kiroku_enabled: false,
       kiroku_db_path: "~/.kiroku/library.db",
-      apple_reminders_enabled: true,
+      apple_reminders_enabled: false,
       kept_enabled: false,
       kept_url: "http://127.0.0.1:8000",
     },
     tools: {},
   };
+
+  let newPersonaName = $state("");
+  let newPersonaHandle = $state("");
+  let newPersonaDomain = $state("");
+
+  function addPersona() {
+    const name = newPersonaName.trim();
+    if (!name) return;
+    const id = slugifyTitle(name);
+    const initials = name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? "")
+      .join("") || "P";
+    const next: ProfileConfig = {
+      id,
+      name,
+      headline: settings.profile.headline,
+      initials,
+      handle: newPersonaHandle.trim() || `@${id}`,
+      reddit_user: `u/${id}`,
+      subreddit: settings.profile.subreddit || "r/SideProject",
+      blog_domain: newPersonaDomain.trim() || settings.profile.blog_domain,
+    };
+    settings.profiles = [...settings.profiles.filter((p) => p.id !== id), next];
+    newPersonaName = "";
+    newPersonaHandle = "";
+    newPersonaDomain = "";
+    toast.success(`Added persona ${name} (save taku.toml to persist)`);
+  }
+
+  function removePersona(id: string) {
+    settings.profiles = settings.profiles.filter((p) => p.id !== id);
+    if (app.activePersonaId === id) {
+      app.setActivePersona("");
+    }
+  }
 
   const MCP_CONFIG_SNIPPET = JSON.stringify(
     {
@@ -88,6 +129,7 @@
   );
 
   let configPath = $state("taku.toml");
+  const configDisplayName = $derived(configPath.split("/").pop() || "taku.toml");
   let settings = $state<TakuTomlSettings>(structuredClone(DEFAULT_SETTINGS));
   let devRootsText = $state(DEFAULT_SETTINGS.radar.dev_roots.join(", "));
   let ignoreDirsText = $state(DEFAULT_SETTINGS.radar.ignore_dirs.join(", "));
@@ -177,6 +219,7 @@
 
     if (res.ok) {
       settings = res.data.settings;
+      await app.refreshProfile();
       toast.success("Saved taku.toml");
       return;
     }
@@ -301,7 +344,8 @@
         Settings & Plugins
       </h1>
       <p class="text-sm text-muted">
-        Choose a studio theme, edit <span class="font-code text-ink-2">{configPath}</span>, install
+        Choose a studio theme, edit
+        <span class="font-code text-ink-2" title={configPath}>{configDisplayName}</span>, install
         native CLI tools, and manage plugins and MCP bridges.
       </p>
     </div>
@@ -417,31 +461,113 @@
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-6 border-t border-rule pt-4 text-xs text-ink-2">
-        <label class="inline-flex cursor-pointer items-center gap-2">
-          <input
-            type="checkbox"
-            bind:checked={settings.adapters.kiroku_enabled}
-            class="h-4 w-4 accent-accent cursor-pointer"
-          />
-          <span>Kiroku watchlist</span>
-        </label>
-        <label class="inline-flex cursor-pointer items-center gap-2">
-          <input
-            type="checkbox"
-            bind:checked={settings.adapters.apple_reminders_enabled}
-            class="h-4 w-4 accent-accent cursor-pointer"
-          />
-          <span>Apple Reminders</span>
-        </label>
-        <label class="inline-flex cursor-pointer items-center gap-2">
-          <input
-            type="checkbox"
-            bind:checked={settings.adapters.kept_enabled}
-            class="h-4 w-4 accent-accent cursor-pointer"
-          />
-          <span>Kept archive bridge</span>
-        </label>
+      <div class="space-y-4 border-t border-rule pt-5">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 class="text-xs font-medium text-ink">Identity & personas ([profile])</h3>
+          <span class="font-code text-[11px] text-muted">
+            Used in Studio previews & exports
+          </span>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div class="space-y-1.5">
+            <label for="prof-name" class="text-xs font-medium text-ink-2">Display name</label>
+            <Input id="prof-name" surface="surface" bind:value={settings.profile.name} class="text-xs" />
+          </div>
+          <div class="space-y-1.5">
+            <label for="prof-initials" class="text-xs font-medium text-ink-2">Initials</label>
+            <Input id="prof-initials" surface="surface" bind:value={settings.profile.initials} class="font-code text-xs" />
+          </div>
+          <div class="space-y-1.5">
+            <label for="prof-headline" class="text-xs font-medium text-ink-2">Headline</label>
+            <Input id="prof-headline" surface="surface" bind:value={settings.profile.headline} class="text-xs" />
+          </div>
+          <div class="space-y-1.5">
+            <label for="prof-handle" class="text-xs font-medium text-ink-2">Social handle</label>
+            <Input id="prof-handle" surface="surface" bind:value={settings.profile.handle} class="font-code text-xs" />
+          </div>
+          <div class="space-y-1.5">
+            <label for="prof-reddit" class="text-xs font-medium text-ink-2">Reddit user</label>
+            <Input id="prof-reddit" surface="surface" bind:value={settings.profile.reddit_user} class="font-code text-xs" />
+          </div>
+          <div class="space-y-1.5">
+            <label for="prof-domain" class="text-xs font-medium text-ink-2">Blog domain</label>
+            <Input id="prof-domain" surface="surface" bind:value={settings.profile.blog_domain} class="font-code text-xs" />
+          </div>
+        </div>
+
+        <div class="space-y-2.5 pt-2">
+          <div class="text-xs font-medium text-ink-2">Additional personas</div>
+          {#if settings.profiles.length > 0}
+            <ul class="divide-y divide-rule border-t border-b border-rule">
+              {#each settings.profiles as p (p.id)}
+                <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+                  <div class="flex min-w-0 items-center gap-2.5">
+                    <span class="font-medium text-ink">{p.name}</span>
+                    <span class="font-code text-muted">{p.handle}</span>
+                    <span class="font-code text-muted">{p.blog_domain}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <Button
+                      variant={app.activePersonaId === p.id ? "accent" : "ghost"}
+                      size="sm"
+                      onclick={() => app.setActivePersona(p.id)}
+                    >
+                      {app.activePersonaId === p.id ? "Active" : "Use"}
+                    </Button>
+                    <button
+                      type="button"
+                      onclick={() => removePersona(p.id)}
+                      aria-label={`Remove persona ${p.name}`}
+                      class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-danger-soft hover:text-danger"
+                    >
+                      <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+                    </button>
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <div class="flex flex-wrap items-center gap-2">
+            <Input surface="surface" bind:value={newPersonaName} placeholder="Persona name" class="h-8 w-44 text-xs" />
+            <Input surface="surface" bind:value={newPersonaHandle} placeholder="@handle" class="h-8 w-32 font-code text-xs" />
+            <Input surface="surface" bind:value={newPersonaDomain} placeholder="domain.dev" class="h-8 w-40 font-code text-xs" />
+            <Button variant="default" size="sm" onclick={addPersona}>
+              <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Add persona</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div class="space-y-2.5 border-t border-rule pt-4 text-xs text-ink-2">
+        <div class="font-medium text-ink">Optional local bridges</div>
+        <div class="flex flex-wrap items-center gap-6">
+          <label class="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              bind:checked={settings.adapters.kiroku_enabled}
+              class="h-4 w-4 accent-accent cursor-pointer"
+            />
+            <span>Kiroku watchlist</span>
+          </label>
+          <label class="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              bind:checked={settings.adapters.apple_reminders_enabled}
+              class="h-4 w-4 accent-accent cursor-pointer"
+            />
+            <span>Apple Reminders</span>
+          </label>
+          <label class="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              bind:checked={settings.adapters.kept_enabled}
+              class="h-4 w-4 accent-accent cursor-pointer"
+            />
+            <span>Kept archive bridge</span>
+          </label>
+        </div>
       </div>
 
       <div>

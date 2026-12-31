@@ -87,7 +87,7 @@
       id: "beat-4",
       time: "0:45–0:60",
       label: "CTA",
-      copy: "Clone dwskme/taku locally — zero cloud lock-in.",
+      copy: "Clone locally — zero cloud lock-in.",
     },
   ]);
 

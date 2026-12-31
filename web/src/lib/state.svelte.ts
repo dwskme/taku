@@ -3,15 +3,28 @@ import {
   type ApprovalItem,
   type DemoSeedResult,
   type HealthData,
+  type ProfileConfig,
   type QueueJob,
   type RadarRepo,
   buildProjectDraft,
   fetchApprovals,
   fetchHealth,
+  fetchProfile,
   fetchProjects,
   fetchQueue,
   seedDemoWorkspace,
 } from "./api";
+
+export const DEFAULT_PROFILE: ProfileConfig = {
+  id: "default",
+  name: "Studio Author",
+  headline: "Builder & Software Engineer",
+  initials: "SA",
+  handle: "@author",
+  reddit_user: "u/author",
+  subreddit: "r/SideProject",
+  blog_domain: "example.dev",
+};
 
 export type Theme = "blood" | "midnight" | "swiss" | "industrial" | "forest" | "mocha";
 
@@ -94,6 +107,7 @@ Write the concrete problem first, then the honest trade-off.`;
 
 const THEME_KEY = "taku-theme";
 const PROJECT_KEY = "taku-active-project";
+const PERSONA_KEY = "taku-persona";
 const VALID_THEMES = new Set<string>(THEMES.map((t) => t.id));
 
 function readInitialPath(): string {
@@ -118,6 +132,11 @@ function readInitialProject(): string {
   return window.localStorage.getItem(PROJECT_KEY) || "";
 }
 
+function readInitialPersona(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(PERSONA_KEY) || "";
+}
+
 function applyThemeDom(next: Theme): void {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("data-theme", next);
@@ -131,6 +150,11 @@ class AppStore {
 
   activeProject = $state<string>(readInitialProject());
   availableProjects = $state<Array<{ slug: string; title: string }>>([]);
+
+  activePersonaId = $state<string>(readInitialPersona());
+  profile = $state<ProfileConfig>({ ...DEFAULT_PROFILE });
+  personas = $state<ProfileConfig[]>([{ ...DEFAULT_PROFILE }]);
+  profileProjectOverride = $state(false);
 
   studioDraft = $state(SAMPLE_DRAFT);
   activeDraftId = $state<string | undefined>(undefined);
@@ -196,6 +220,28 @@ class AppStore {
     if (typeof window !== "undefined") {
       if (slug) window.localStorage.setItem(PROJECT_KEY, slug);
       else window.localStorage.removeItem(PROJECT_KEY);
+    }
+    void this.refreshProfile(slug);
+  }
+
+  setActivePersona(id: string): void {
+    this.activePersonaId = id;
+    if (typeof window !== "undefined") {
+      if (id) window.localStorage.setItem(PERSONA_KEY, id);
+      else window.localStorage.removeItem(PERSONA_KEY);
+    }
+    void this.refreshProfile(this.activeProject);
+  }
+
+  async refreshProfile(projectSlug?: string): Promise<void> {
+    const res = await fetchProfile({
+      project: projectSlug ?? (this.activeProject || undefined),
+      persona: this.activePersonaId || undefined,
+    });
+    if (res.ok) {
+      this.profile = res.data.profile;
+      this.personas = res.data.personas.length > 0 ? res.data.personas : [res.data.profile];
+      this.profileProjectOverride = res.data.project_override;
     }
   }
 
