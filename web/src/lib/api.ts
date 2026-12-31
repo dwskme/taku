@@ -187,6 +187,8 @@ export interface ProjectGitDiffResponse {
 export interface WeeklyDigestResponse {
   week_start: string;
   week_end: string;
+  days?: number;
+  truncated_commits?: number;
   done_tasks: TaskRecord[];
   recent_posts: ContentRecord[];
   recent_commits: Array<{ project?: string; commit?: string } | string>;
@@ -1552,8 +1554,20 @@ export function fetchProjectGitDiff(
   );
 }
 
-export function fetchWeeklyDigest(fetcher?: Fetcher): Promise<ApiResult<WeeklyDigestResponse>> {
-  return requestJson<WeeklyDigestResponse>("/digest/weekly", { method: "GET" }, fetcher);
+export function fetchWeeklyDigest(
+  opts?: { days?: number; project?: string; show_all?: boolean },
+  fetcher?: Fetcher,
+): Promise<ApiResult<WeeklyDigestResponse>> {
+  const qs = new URLSearchParams();
+  if (opts?.days) qs.set("days", String(opts.days));
+  if (opts?.project) qs.set("project", opts.project);
+  if (opts?.show_all) qs.set("show_all", "true");
+  const query = qs.toString();
+  return requestJson<WeeklyDigestResponse>(
+    `/digest/weekly${query ? `?${query}` : ""}`,
+    { method: "GET" },
+    fetcher,
+  );
 }
 
 export function syncGitHubBoard(
