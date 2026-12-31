@@ -23,6 +23,7 @@
   import { app } from "../../lib/state.svelte";
   import Badge from "./Badge.svelte";
   import Button from "./Button.svelte";
+  import ProjectPill from "./ProjectPill.svelte";
   import Textarea from "./Textarea.svelte";
 
   const TIERS: ReadonlyArray<{ id: AiTier; label: string; hint: string }> = [
@@ -155,6 +156,7 @@
           <Dialog.Title class="font-editorial text-xl font-medium tracking-[-0.01em] text-ink">
             Ask Taku AI
           </Dialog.Title>
+          <ProjectPill />
           {#if activeTierLabel}
             <Badge variant="accent">{activeTierLabel}</Badge>
           {/if}

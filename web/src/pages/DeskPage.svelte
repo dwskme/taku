@@ -24,6 +24,7 @@
   import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
   import Input from "../components/ui/Input.svelte";
+  import ProjectPill from "../components/ui/ProjectPill.svelte";
   import {
     type AiTier,
     type AiToolEvent,
@@ -477,6 +478,7 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-1.5 border-t border-rule pt-2.5 text-xs">
+      <ProjectPill />
       <span class="font-code text-[11px] text-muted">Mood to draft + tasks:</span>
       {#each MOODS as m (m.id)}
         <button
