@@ -46,6 +46,7 @@ import {
 	seedDemoWorkspace,
 } from "./labs.ts";
 import { clearLogs, logEvent, readLogs } from "./logger.ts";
+import { MCP_PLAYBOOKS, MCP_TOOLS } from "./mcp-catalog.ts";
 import { type GenerateKitRequest, generateMoodKit } from "./kit.ts";
 import { createVaultPlugin, deleteVaultPlugin, listPlugins, togglePlugin } from "./plugins.ts";
 import {
@@ -96,6 +97,7 @@ import {
 	listProjects,
 	NotFoundError,
 	projectToVaultRecord,
+	reindexVault,
 	validateSlug,
 	writeContent,
 	writeLibraryNote,
@@ -679,6 +681,24 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const res = seedDemoWorkspace(config.vaultPath, db);
 		emitEvent("vault.changed", { event: "seed", seeded: res.seeded });
 		return c.json(res);
+	});
+
+	app.get("/api/mcp/catalog", (c) => {
+		return c.json({
+			tools: MCP_TOOLS,
+			playbooks: MCP_PLAYBOOKS,
+			counts: {
+				tools: MCP_TOOLS.length,
+				playbooks: MCP_PLAYBOOKS.length,
+			},
+		});
+	});
+
+	app.post("/api/reindex", (c) => {
+		const indexed = reindexVault(db, config.vaultPath);
+		const ts = new Date().toISOString();
+		emitEvent("vault.changed", { event: "reindex", indexed, ts });
+		return c.json({ ok: true, indexed, ts });
 	});
 
 	app.get("/api/search", (c) => {

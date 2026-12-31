@@ -297,11 +297,11 @@ Every interactive control must explicitly handle all 8 states using `transform`,
 
 ### 0. Shell (`Shell.svelte`)
 - **Structure:** Fixed `232px` left rail (`bg-surface border-r border-rule`) + fluid right column (`bg-canvas`).
-- **Sidebar Top:** Quiet `Newsreader` wordmark `Taku` paired with `卓` on the baseline (no version badge clutter at the top—move `v0.7.5-beta` subtly into the bottom utility footer or tooltip).
+- **Sidebar Top:** Quiet `Newsreader` wordmark `Taku` paired with `卓` on the baseline (no version badge clutter at the top—move `v0.8.0-beta` subtly into the bottom utility footer or tooltip).
 - **Command Trigger:** Full-width recessed button (`bg-sunken border border-rule`) with leading `Search` icon, "Search or jump..." in `text-muted`, and right-aligned `<Kbd>⌘K</Kbd>`.
-- **Navigation Rail:** 6 rooms (`Desk`, `Radar`, `Studio`, `Library`, `Visual`, `Media`) with `16px` `lucide-svelte` icons (`strokeWidth={1.65}`), `h-8.5` row height, and a crisp `2px` left `bg-accent` indicator bar on the active room.
-- **Sidebar Footer:** `Approvals` button with live `NumberFlow` count pill (switches to `accent` badge automatically when `pendingCount > 0`), and a compact segmented Alabaster / Obsidian theme switcher (`Sun` / `Moon` toggle) so both modes feel intentional and one click away.
-- **Top Bar (`48px`):** Minimal architectural breadcrumb/status bar: left side shows `~/StudioVault` path + quiet `Open in Obsidian` action (leading `ExternalLink` icon, no glued arrow); right side shows truthful engine status (`Blood engine · 127.0.0.1:4177` separated by `gap-3`, or `Offline preview` badge in `warn` soft tint — zero decorative status dots).
+- **Navigation Rail:** 8 rooms (`Desk`, `Radar`, `Board`, `Studio`, `Library`, `Visual`, `Media`, `Settings`) with `16px` `lucide-svelte` icons (`strokeWidth={1.85}`), `h-8.5` row height, and a crisp `2px` left `bg-accent` indicator bar on the active room.
+- **Sidebar Footer:** `Approvals` button with live `NumberFlow` count pill (switches to `accent` badge automatically when `pendingCount > 0`), and a 6-theme switcher (`Blood`, `Midnight`, `Swiss`, `Industrial`, `Forest`, `Mocha`).
+- **Top Bar (`48px`):** Minimal architectural breadcrumb/status bar: left side shows `~/StudioVault` path + quiet `Open in Obsidian` action (leading `ExternalLink` icon, no glued arrow); right side shows live engine/SSE status (`bun live` + manual reindex button, or `Offline` badge in `warn` soft tint — zero decorative pulsing dots).
 
 ### 1. Desk (`DeskPage.svelte`) — *Editorial Mode (`max-w-[1080px]`)*
 - **Signature Moment:** A calm, unhurried opening masthead with today's date aligned to the baseline of the `Newsreader` `36px` headline—no redundant "Desk" eyebrow above it—and an asymmetric **7 / 5 column grid** (`lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] gap-12`).

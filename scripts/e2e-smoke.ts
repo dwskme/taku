@@ -225,6 +225,17 @@ async function runHttpSmoke(vaultDir: string) {
 		assert(putSettings.ok && putSettings.settings.studio.name === "Taku E2E", "put settings");
 		check("GET/PUT /api/settings (taku.toml)");
 
+		// 14b. GET /api/mcp/catalog + POST /api/reindex
+		const catRes = (await (await fetch(`${baseUrl}/api/mcp/catalog`)).json()) as {
+			counts: { tools: number; playbooks: number };
+		};
+		assert(catRes.counts.tools === 20 && catRes.counts.playbooks === 4, "mcp catalog counts");
+		const reidxRes = (await (
+			await fetch(`${baseUrl}/api/reindex`, { method: "POST" })
+		).json()) as { ok: boolean; indexed: number };
+		assert(reidxRes.ok && typeof reidxRes.indexed === "number", "reindex ok");
+		check("GET /api/mcp/catalog (20/4) + POST /api/reindex");
+
 		// 15. GET /api/events (SSE connected)
 		const ac = new AbortController();
 		const sseRes = await fetch(`${baseUrl}/api/events`, { signal: ac.signal });

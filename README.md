@@ -19,15 +19,16 @@ Taku pulls those threads into one calm, local-first workbench:
 - **Backend (`server/`):** Bun + Hono + `bun:sqlite` (WAL + FTS5) + `@modelcontextprotocol/sdk` + `chokidar` live vault watcher.
 - **Bidirectional MCP:** 20 single-shot stdio MCP tools + 4 playbooks (`vault_search`, `vault_read`, `vault_write`, `clip_url`, `daily_brief`, `focus_manage`, `projects_scan`, `content_manage`, `gh_issue_manage`, and more).
 - **3-Tier AI Router & Streaming:** Tier 1 instant local tool routing + Tier 2/3 `agy -p` SSE streaming straight into the editor and side panels.
-- **Frontend (`web/`):** Svelte 5 (Runes) + Vite 6 + Tailwind CSS v4 + `bits-ui` v2 + `svelte-sonner` + `@number-flow/svelte` + `lucide-svelte` + CodeMirror 6 + `paneforge`. Hallmark Anti-AI-Slop Floor UI with **6 themes** (Blood, Alabaster, Obsidian, and editorial presets).
-- **All 7 Studio Modules:**
-  1. **Desk** — Max-3 daily focus, quick capture, Live Queue drawer, Weekly Digest, pending approvals, Kiroku unwind strip.
-  2. **Project Radar** — Shallow local scan of `~/Development/*` (sanitized READMEs, detected tech stacks, tags), Git Diff viewer, table/list views, 2-way Kanban DnD board + `gh` Issues/Projects sync.
-  3. **Content Studio** — Dual-mode editor inside resizable split panes, custom YAML templates, prose lint, editorial calendar, and Mood/Style Humanizer kit generator.
-  4. **Knowledge Library** — Markdown notes CRUD, web clipper, RSS inbox, snippets, knowledge graph view, PDF preview, and FTS5 search.
-  5. **Visual Lab** — Node Canvas, Sketch whiteboard, editorial/code card studio, SVG save, and optional native CLI toolbelt status strip.
-  6. **Automation & MCP** — 20-tool stdio MCP server, JSONL Logs drawer, Plugin catalog & lifecycle controls, and Dagu/n8n webhook runner.
-  7. **Offline Media Lab** — Audio waveform scrubber, voice beats, GIF/Video dual-mode storyboards, VHS `.tape` generator, and vault media gallery.
+- **Frontend (`web/`):** Svelte 5 (Runes) + Vite 6 + Tailwind CSS v4 + `bits-ui` v2 + `svelte-sonner` + `@number-flow/svelte` + `lucide-svelte` + CodeMirror 6 + `paneforge`. Hallmark Anti-AI-Slop Floor UI with **6 themes** (`Blood`, `Midnight`, `Swiss`, `Industrial`, `Forest`, `Mocha`).
+- **All 8 Rooms:**
+  1. **Desk (`/`)** — Daily focus, quick capture, Live Queue drawer, pending approvals, Kiroku unwind strip.
+  2. **Project Radar (`/radar`)** — Shallow local scan of `~/Development/*` (sanitized READMEs, detected tech stacks, tags), Git Diff viewer, table/list views, and **Weekly Digest** drawer.
+  3. **Board (`/board`)** — 2-way Kanban DnD board backed by `boards/tasks.md` + `gh` Issues/Projects sync.
+  4. **Content Studio (`/studio`)** — CodeMirror 6 editor inside resizable split panes, custom YAML templates, prose lint, editorial calendar, and Mood/Style Humanizer kit generator.
+  5. **Knowledge Library (`/library`)** — Markdown notes CRUD, `defuddle` web clipper, RSS inbox (stub/minimal), snippets, knowledge graph view, PDF preview, and FTS5 search.
+  6. **Visual Lab (`/visual`)** — Custom SVG node canvas, bare `<canvas>` sketch whiteboard, SVG editorial/code cards, optional `d2` CLI render, ADRs, and native CLI toolbelt status strip.
+  7. **Offline Media Lab (`/media`)** — Audio waveform canvas, voice beats, GIF/Video dual-mode storyboards, VHS `.tape` generator, vault media gallery, and **automation webhooks**.
+  8. **Settings & Plugins (`/settings`)** — 6-theme switcher, `taku.toml` editor, 1-click CLI installer, plugin catalog, and 20-tool / 4-playbook MCP Inspector.
 - **Experimental Study Lane (`experimental/blood/`):** The earlier Blood `v0.0.26` backend is preserved strictly for language study and excluded from live builds and releases.
 
 ## Quick Start
@@ -38,7 +39,11 @@ bun install
 bun install --cwd server
 bun install --cwd web
 
-# 2. Start API (127.0.0.1:4177) + Svelte 5 studio (http://localhost:5173)
+# 2. Optional: copy portable config template (auto-bootstraps with defaults otherwise)
+# cp taku.example.toml taku.toml
+# Optional sandbox vault: TAKU_VAULT_DIR=/tmp/taku-sandbox bun run studio
+
+# 3. Start API (127.0.0.1:4177) + Svelte 5 studio (http://localhost:5173)
 bun run studio
 ```
 

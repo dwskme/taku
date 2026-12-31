@@ -894,6 +894,39 @@ export function deleteLibraryNote(
   );
 }
 
+export interface McpToolDescriptor {
+  name: string;
+  category: string;
+  description: string;
+  example_args: Record<string, unknown>;
+}
+
+export interface McpPlaybookDescriptor {
+  name: string;
+  description: string;
+  args: string[];
+}
+
+export interface McpCatalogResponse {
+  tools: McpToolDescriptor[];
+  playbooks: McpPlaybookDescriptor[];
+  counts: { tools: number; playbooks: number };
+}
+
+export interface ReindexResponse {
+  ok: boolean;
+  indexed: number;
+  ts: string;
+}
+
+export function fetchMcpCatalog(fetcher?: Fetcher): Promise<ApiResult<McpCatalogResponse>> {
+  return requestJson<McpCatalogResponse>("/mcp/catalog", { method: "GET" }, fetcher);
+}
+
+export function triggerVaultReindex(fetcher?: Fetcher): Promise<ApiResult<ReindexResponse>> {
+  return requestJson<ReindexResponse>("/reindex", { method: "POST" }, fetcher);
+}
+
 export function fetchSettings(fetcher?: Fetcher): Promise<ApiResult<SettingsResponse>> {
   return requestJson<SettingsResponse>("/settings", { method: "GET" }, fetcher);
 }

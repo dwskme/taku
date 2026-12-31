@@ -12,6 +12,8 @@
     Kanban,
     Layers,
     PenLine,
+    Radio,
+    RefreshCw,
     Search,
     ShieldCheck,
     SlidersHorizontal,
@@ -20,7 +22,8 @@
   } from "lucide-svelte";
   import type { Snippet } from "svelte";
   import { Toaster } from "svelte-sonner";
-  import { fetchLogs } from "../lib/api";
+  import { toast } from "svelte-sonner";
+  import { fetchLogs, triggerVaultReindex } from "../lib/api";
   import { cn } from "../lib/cn";
   import { obsidianUrl } from "../lib/obsidian";
   import { THEMES, app } from "../lib/state.svelte";
@@ -83,18 +86,36 @@
       if (res.ok) app.errorLogCount = res.data.error_count;
     });
 
-    if (typeof EventSource === "undefined") return;
+    if (typeof EventSource === "undefined") {
+      app.sseStatus = "offline";
+      return;
+    }
     const es = new EventSource("/api/events");
-    const onQueue = () => void app.refreshQueue();
+    const markLive = () => {
+      app.sseStatus = "connected";
+      app.lastSyncAt = new Date().toLocaleTimeString();
+    };
+    const onQueue = () => {
+      markLive();
+      void app.refreshQueue();
+    };
     const onVault = () => {
+      markLive();
       app.deskVersion += 1;
       void app.refreshProjectsList();
     };
     const onLog = () => {
+      markLive();
       void fetchLogs({ level: "error", limit: 1 }).then((res) => {
         if (res.ok) app.errorLogCount = res.data.error_count;
       });
     };
+    es.onopen = markLive;
+    es.onerror = () => {
+      app.sseStatus = app.healthStatus === "offline" ? "offline" : "reconnecting";
+    };
+    es.addEventListener("connected", markLive);
+    es.addEventListener("ping", markLive);
     es.addEventListener("queue.updated", onQueue);
     es.addEventListener("vault.changed", onVault);
     es.addEventListener("log.created", onLog);
@@ -102,6 +123,23 @@
       es.close();
     };
   });
+
+  async function handleManualReindex() {
+    if (app.reindexing) return;
+    app.reindexing = true;
+    const res = await triggerVaultReindex();
+    app.reindexing = false;
+    if (res.ok) {
+      app.lastSyncAt = new Date().toLocaleTimeString();
+      app.deskVersion += 1;
+      void app.refreshProjectsList();
+      toast.success(`Reindexed ${res.data.indexed} vault records`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Reindex failed (${res.status})`);
+    }
+  }
 
   function handleNav(e: MouseEvent, to: string) {
     e.preventDefault();
@@ -290,7 +328,41 @@
         </button>
 
         {#if app.healthStatus === "online" && app.health}
-          <span class="hidden font-code text-ink-2 lg:inline">{app.health.engine} engine</span>
+          <div class="hidden items-center gap-1 lg:inline-flex">
+            <span
+              class="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] border border-rule bg-surface px-2 font-code text-[11px] text-ink-2"
+              title={app.lastSyncAt ? `SSE ${app.sseStatus} (last sync ${app.lastSyncAt})` : `SSE ${app.sseStatus}`}
+            >
+              <Radio
+                class={cn(
+                  "h-3.5 w-3.5 shrink-0",
+                  app.sseStatus === "connected"
+                    ? "text-ok"
+                    : app.sseStatus === "offline"
+                      ? "text-danger"
+                      : "text-warn",
+                )}
+                strokeWidth={1.85}
+              />
+              <span>{app.health.engine}</span>
+              <span class="text-muted">
+                {app.sseStatus === "connected" ? "live" : app.sseStatus}
+              </span>
+            </span>
+            <button
+              type="button"
+              onclick={() => void handleManualReindex()}
+              disabled={app.reindexing}
+              aria-label="Reindex vault"
+              title={app.lastSyncAt ? `Reindex vault (last sync ${app.lastSyncAt})` : "Reindex vault"}
+              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] border border-rule bg-surface text-muted transition-[background-color,border-color,color] duration-110 hover:border-rule-strong hover:text-ink disabled:opacity-50"
+            >
+              <RefreshCw
+                class={cn("h-3.5 w-3.5", app.reindexing && "animate-spin")}
+                strokeWidth={1.85}
+              />
+            </button>
+          </div>
         {:else if app.healthStatus === "offline"}
           <Badge variant="warn">Offline</Badge>
         {:else}
