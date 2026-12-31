@@ -4,6 +4,7 @@ import {
   buildProjectDraft,
   contentRecordToMarkdown,
   createDecision,
+  createSerialQueue,
   createStoryboard,
   fetchApprovals,
   fetchContent,
@@ -370,5 +371,39 @@ describe("taku api client", () => {
       return jsonResponse({ ok: true, seeded: 8 });
     });
     expect(seedRes).toEqual({ ok: true, data: { ok: true, seeded: 8 } });
+  });
+
+  test("AbortError returns aborted:true instead of offline:true, and createSerialQueue runs FIFO", async () => {
+    const aborted = await fetchHealth(async () => {
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      throw err;
+    });
+    expect(aborted.ok).toBe(false);
+    if (!aborted.ok && !aborted.offline) {
+      expect(aborted.aborted).toBe(true);
+      expect(aborted.status).toBe(0);
+    } else {
+      throw new Error("Expected aborted result");
+    }
+
+    const q = createSerialQueue();
+    const order: string[] = [];
+    await Promise.all([
+      q.enqueue(async () => {
+        await Bun.sleep(15);
+        order.push("first");
+      }),
+      q
+        .enqueue(async () => {
+          order.push("second-fail");
+          throw new Error("boom");
+        })
+        .catch(() => undefined),
+      q.enqueue(async () => {
+        order.push("third");
+      }),
+    ]);
+    expect(order).toEqual(["first", "second-fail", "third"]);
   });
 });

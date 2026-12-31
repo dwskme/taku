@@ -1,4 +1,5 @@
 import {
+  type AiToolEvent,
   type ApiResult,
   type ApprovalItem,
   type DemoSeedResult,
@@ -12,6 +13,30 @@ import {
   fetchQueue,
   seedDemoWorkspace,
 } from "./api";
+
+export interface DeskChatTurn {
+  id: string;
+  prompt: string;
+  reply: string;
+  tools: AiToolEvent[];
+  status: "done" | "error";
+  created_at: string;
+  request_id?: string;
+}
+
+const DESK_CHAT_KEY = "taku-desk-chat";
+
+function readInitialDeskChat(): Record<string, DeskChatTurn[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.sessionStorage.getItem(DESK_CHAT_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, DeskChatTurn[]>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 export type Theme = "blood" | "midnight" | "swiss" | "industrial" | "forest" | "mocha";
 
@@ -151,6 +176,7 @@ class AppStore {
 
   queueOpen = $state(false);
   queueItems = $state<QueueJob[]>([]);
+  deskChatByScope = $state<Record<string, DeskChatTurn[]>>(readInitialDeskChat());
 
   isDark = $derived(this.theme !== "swiss" && this.theme !== "industrial");
   pendingApprovals = $derived(this.approvals.filter((a) => a.status === "pending"));
@@ -158,7 +184,9 @@ class AppStore {
     this.approvalsLoaded ? this.pendingApprovals.length : (this.health?.pending_approvals ?? 0),
   );
   activeQueueCount = $derived(
-    this.queueItems.filter((j) => j.status === "running" || j.status === "queued").length,
+    this.queueItems.filter(
+      (j) => j.status === "running" || j.status === "queued" || j.status === "awaiting_callback",
+    ).length,
   );
 
   constructor() {
@@ -237,6 +265,30 @@ class AppStore {
       this.availableProjects = res.data
         .filter((p) => p.slug !== "_template")
         .map((p) => ({ slug: p.slug, title: p.title || p.slug }));
+    }
+  }
+
+  appendDeskTurn(scope: string, turn: DeskChatTurn): void {
+    const key = scope || "_global";
+    const prev = this.deskChatByScope[key] ?? [];
+    const next = [turn, ...prev].slice(0, 20);
+    this.deskChatByScope = { ...this.deskChatByScope, [key]: next };
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.setItem(DESK_CHAT_KEY, JSON.stringify(this.deskChatByScope));
+      } catch {}
+    }
+  }
+
+  clearDeskChat(scope: string): void {
+    const key = scope || "_global";
+    const next = { ...this.deskChatByScope };
+    delete next[key];
+    this.deskChatByScope = next;
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.setItem(DESK_CHAT_KEY, JSON.stringify(this.deskChatByScope));
+      } catch {}
     }
   }
 

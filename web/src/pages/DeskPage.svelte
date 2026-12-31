@@ -3,6 +3,7 @@
   import NumberFlow from "@number-flow/svelte";
   import {
     Check,
+    Copy,
     ExternalLink,
     Loader2,
     Mic,
@@ -31,6 +32,7 @@
     type FocusItem,
     type GenerateKitMood,
     type KirokuResponse,
+    createSerialQueue,
     deleteFocusItem,
     fetchDaily,
     fetchKiroku,
@@ -105,7 +107,13 @@
   let autopilotOutput = $state("");
   let autopilotError = $state("");
   let autopilotRunning = $state(false);
+  let autopilotRequestId = $state<string | undefined>(undefined);
   let autopilotController: AbortController | null = null;
+  let historyOpen = $state(false);
+  const focusQueue = createSerialQueue();
+
+  const chatScope = $derived(app.activeProject || "_global");
+  const scopedReplies = $derived(app.deskChatByScope[chatScope] ?? []);
 
   function stopAutopilot() {
     if (autopilotController) {
@@ -126,10 +134,14 @@
     autopilotOutput = "";
     autopilotError = "";
     autopilotTools = [];
+    autopilotRequestId = undefined;
 
     await streamAiPrompt(
       { prompt: clean, mode: "ask", tier: autopilotTier, effort: "low" },
       {
+        onStart: (data) => {
+          if (typeof data.request_id === "string") autopilotRequestId = data.request_id;
+        },
         onTool: (ev) => {
           const idx = autopilotTools.findIndex((t) => t.name === ev.name);
           if (idx >= 0) {
@@ -144,9 +156,32 @@
         onError: (msg) => {
           autopilotError = msg;
           autopilotRunning = false;
+          app.appendDeskTurn(chatScope, {
+            id: `turn-${Date.now()}`,
+            prompt: clean,
+            reply: msg,
+            tools: [...autopilotTools],
+            status: "error",
+            created_at: new Date().toISOString(),
+            request_id: autopilotRequestId,
+          });
         },
-        onDone: () => {
+        onDone: (data) => {
+          const finalReply =
+            autopilotOutput.trim() ||
+            (typeof data.text === "string" && data.text.trim()) ||
+            "Completed with no text output.";
+          autopilotOutput = finalReply;
           autopilotRunning = false;
+          app.appendDeskTurn(chatScope, {
+            id: `turn-${Date.now()}`,
+            prompt: clean,
+            reply: finalReply,
+            tools: [...autopilotTools],
+            status: "done",
+            created_at: new Date().toISOString(),
+            request_id: autopilotRequestId,
+          });
           app.deskVersion += 1;
           void app.refreshHealth();
           void app.refreshApprovals();
@@ -314,13 +349,15 @@
 
   async function handleToggle(item: FocusItem) {
     focusItems = focusItems.map((f) => (f.text === item.text ? { ...f, done: !f.done } : f));
-    const res = await toggleOrAddFocus(item.text, true);
-    if (res.ok) {
-      daily = res.data;
-      if (res.data.backlog_items) focusItems = res.data.backlog_items;
-    } else if (res.offline) {
-      toast.info("Updated locally (backend offline)");
-    }
+    await focusQueue.enqueue(async () => {
+      const res = await toggleOrAddFocus(item.text, true);
+      if (res.ok) {
+        daily = res.data;
+        if (res.data.backlog_items) focusItems = res.data.backlog_items;
+      } else if (res.offline) {
+        toast.info("Updated locally (backend offline)");
+      }
+    });
   }
 
   async function handleAdd(e: SubmitEvent) {
@@ -329,16 +366,18 @@
     if (!text) return;
     newFocus = "";
     focusItems = [...focusItems, { text, done: false }];
-    const res = await toggleOrAddFocus(text, false);
-    if (res.ok) {
-      daily = res.data;
-      if (res.data.backlog_items) focusItems = res.data.backlog_items;
-      toast.success("Added to daily backlog");
-    } else if (res.offline) {
-      toast.info("Added locally (backend offline)");
-    } else {
-      toast.error(`Save failed (${res.status})`);
-    }
+    await focusQueue.enqueue(async () => {
+      const res = await toggleOrAddFocus(text, false);
+      if (res.ok) {
+        daily = res.data;
+        if (res.data.backlog_items) focusItems = res.data.backlog_items;
+        toast.success("Added to daily backlog");
+      } else if (res.offline) {
+        toast.info("Added locally (backend offline)");
+      } else if (!res.aborted) {
+        toast.error(`Save failed (${res.status})`);
+      }
+    });
   }
 
   function startEdit(item: FocusItem) {
@@ -351,31 +390,35 @@
     editingText = null;
     if (!next || next === item.text) return;
     focusItems = focusItems.map((f) => (f.text === item.text ? { ...f, text: next } : f));
-    const res = await updateFocusItem(item.text, next, item.done);
-    if (res.ok) {
-      daily = res.data;
-      if (res.data.backlog_items) focusItems = res.data.backlog_items;
-      toast.success("Updated focus item");
-    } else if (res.offline) {
-      toast.info("Updated locally (backend offline)");
-    } else {
-      toast.error(`Update failed (${res.status})`);
-    }
+    await focusQueue.enqueue(async () => {
+      const res = await updateFocusItem(item.text, next, item.done);
+      if (res.ok) {
+        daily = res.data;
+        if (res.data.backlog_items) focusItems = res.data.backlog_items;
+        toast.success("Updated focus item");
+      } else if (res.offline) {
+        toast.info("Updated locally (backend offline)");
+      } else if (!res.aborted) {
+        toast.error(`Update failed (${res.status})`);
+      }
+    });
   }
 
   async function handleDelete(item: FocusItem) {
     focusItems = focusItems.filter((f) => f.text !== item.text);
     if (timerLabel === item.text) closeTimer();
-    const res = await deleteFocusItem(item.text);
-    if (res.ok) {
-      daily = res.data;
-      if (res.data.backlog_items) focusItems = res.data.backlog_items;
-      toast.success("Removed focus item");
-    } else if (res.offline) {
-      toast.info("Removed locally (backend offline)");
-    } else {
-      toast.error(`Delete failed (${res.status})`);
-    }
+    await focusQueue.enqueue(async () => {
+      const res = await deleteFocusItem(item.text);
+      if (res.ok) {
+        daily = res.data;
+        if (res.data.backlog_items) focusItems = res.data.backlog_items;
+        toast.success("Removed focus item");
+      } else if (res.offline) {
+        toast.info("Removed locally (backend offline)");
+      } else if (!res.aborted) {
+        toast.error(`Delete failed (${res.status})`);
+      }
+    });
   }
 
   const reminders = $derived((daily?.reminders ?? []).slice(0, 3));
@@ -493,8 +536,16 @@
     {#if autopilotTools.length > 0}
       <div class="flex flex-wrap items-center gap-2 pt-1">
         {#each autopilotTools as ev (ev.name)}
-          <Badge variant={ev.status === "done" ? "ok" : "accent"}>
-            {ev.name}{ev.summary ? `: ${ev.summary}` : ""}
+          <Badge
+            variant={ev.status === "verified_done" || ev.status === "done"
+              ? "ok"
+              : ev.status === "no_op"
+                ? "warn"
+                : ev.status === "failed"
+                  ? "danger"
+                  : "accent"}
+          >
+            {ev.name} ({ev.status}){ev.summary ? `: ${ev.summary}` : ""}
           </Badge>
         {/each}
       </div>
@@ -515,21 +566,87 @@
               <span>Autopilot working...</span>
             {:else}
               <span>Autopilot result</span>
+              {#if autopilotRequestId}
+                <span class="font-code text-[10px] font-normal text-muted">{autopilotRequestId}</span>
+              {/if}
             {/if}
           </span>
           {#if !autopilotRunning && autopilotOutput}
-            <button
-              type="button"
-              onclick={() => (autopilotOutput = "")}
-              class="cursor-pointer text-xs text-muted hover:text-ink"
-            >
-              Dismiss
-            </button>
+            <div class="flex items-center gap-3">
+              <button
+                type="button"
+                onclick={async () => {
+                  await navigator.clipboard.writeText(autopilotOutput);
+                  toast.success("Copied reply");
+                }}
+                class="inline-flex cursor-pointer items-center gap-1 text-xs text-muted hover:text-ink"
+              >
+                <Copy class="h-3 w-3" strokeWidth={1.85} />
+                <span>Copy</span>
+              </button>
+              <button
+                type="button"
+                onclick={() => (autopilotOutput = "")}
+                class="cursor-pointer text-xs text-muted hover:text-ink"
+              >
+                Dismiss
+              </button>
+            </div>
           {/if}
         </div>
         <div class="taku-markdown space-y-2 text-sm leading-relaxed text-ink-2">
           <SvelteMarkdown source={autopilotOutput} />
         </div>
+      </div>
+    {/if}
+
+    {#if scopedReplies.length > 0}
+      <div class="border-t border-rule pt-2.5">
+        <div class="flex items-center justify-between text-xs">
+          <button
+            type="button"
+            onclick={() => (historyOpen = !historyOpen)}
+            class="cursor-pointer font-code text-[11px] text-muted hover:text-ink"
+          >
+            {historyOpen ? "Hide" : "Show"} recent replies ({scopedReplies.length})
+          </button>
+          {#if historyOpen}
+            <button
+              type="button"
+              onclick={() => app.clearDeskChat(chatScope)}
+              class="cursor-pointer text-[11px] text-muted hover:text-danger"
+            >
+              Clear history
+            </button>
+          {/if}
+        </div>
+        {#if historyOpen}
+          <ul class="mt-2.5 divide-y divide-rule border-t border-rule">
+            {#each scopedReplies as turn (turn.id)}
+              <li class="space-y-1.5 py-2.5 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-medium text-ink">{turn.prompt}</span>
+                  <div class="flex items-center gap-2 font-code text-[10px] text-muted">
+                    {#if turn.request_id}
+                      <span>{turn.request_id}</span>
+                    {/if}
+                    <button
+                      type="button"
+                      onclick={async () => {
+                        await navigator.clipboard.writeText(turn.reply);
+                        toast.success("Copied reply");
+                      }}
+                      class="cursor-pointer hover:text-ink"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                </div>
+                <p class="whitespace-pre-wrap text-ink-2">{turn.reply}</p>
+              </li>
+            {/each}
+          </ul>
+        {/if}
       </div>
     {/if}
   </section>

@@ -585,11 +585,19 @@ async function runHttpSmoke(vaultDir: string) {
 		).json()) as { title: string; created_tasks: unknown[] };
 		assert(Boolean(kit.title) && kit.created_tasks.length >= 1, "generate-kit created tasks");
 		const queue = (await (await fetch(`${baseUrl}/api/queue`)).json()) as {
-			items: unknown[];
+			items: Array<{ id: string }>;
 			active_count: number;
 		};
 		assert(queue.items.length >= 2 && queue.active_count === 0, `queue items=${queue.items.length}`);
-		check(`PATCH /api/projects + POST /api/ai/generate-kit + GET /api/queue (${queue.items.length} jobs)`);
+		const cancelMissing = await fetch(`${baseUrl}/api/queue/nonexistent/cancel`, { method: "POST" });
+		assert(cancelMissing.status === 404, `cancel missing status ${cancelMissing.status}`);
+		const cancelRes = (await (
+			await fetch(`${baseUrl}/api/queue/${encodeURIComponent(queue.items[0].id)}/cancel`, {
+				method: "POST",
+			})
+		).json()) as { ok: boolean; item: { status: string } };
+		assert(cancelRes.ok && cancelRes.item.status === "canceled", "cancel queue item");
+		check(`PATCH /api/projects + POST /api/ai/generate-kit + GET/cancel /api/queue (${queue.items.length} jobs)`);
 
 		console.log(`HTTP E2E passed: ${passed}/31 checks`);
 	} finally {

@@ -181,12 +181,27 @@ export interface GitHubSyncBoardResponse {
 
 export interface QueueJob {
   id: string;
+  request_id?: string;
   kind: "ai" | "cli" | "visual" | "media" | "sync";
   title: string;
   project?: string;
-  status: "queued" | "running" | "done" | "error";
+  status:
+    | "queued"
+    | "running"
+    | "awaiting_callback"
+    | "verified_done"
+    | "done"
+    | "failed"
+    | "error"
+    | "canceled"
+    | "timed_out";
   started_at: string;
   finished_at?: string;
+  duration_ms?: number;
+  http_status?: number;
+  exit_code?: number;
+  artifact_path?: string;
+  cancelable?: boolean;
   detail?: string;
 }
 
@@ -509,8 +524,10 @@ export interface AiPromptInput {
 export interface AiToolEvent {
   name: string;
   icon?: string;
-  status: "running" | "done";
+  status: "running" | "done" | "verified_done" | "no_op" | "failed";
   summary?: string;
+  artifact_path?: string;
+  request_id?: string;
 }
 
 export interface StreamCallbacks {
@@ -570,8 +587,20 @@ export interface GitHubIssueCreateInput {
 
 export type ApiResult<T> =
   | { ok: true; data: T }
-  | { ok: false; offline: true }
-  | { ok: false; offline: false; status: number; error: string };
+  | { ok: false; offline: true; aborted?: false }
+  | { ok: false; offline: false; aborted: true; status: 0; error: string }
+  | { ok: false; offline: false; aborted?: false; status: number; error: string };
+
+export function createSerialQueue() {
+  let chain: Promise<unknown> = Promise.resolve();
+  return {
+    enqueue<T>(task: () => Promise<T>): Promise<T> {
+      const run = chain.then(task, task);
+      chain = run.catch(() => undefined);
+      return run;
+    },
+  };
+}
 
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -591,7 +620,16 @@ async function requestJson<T>(
         ...init?.headers,
       },
     });
-  } catch {
+  } catch (err) {
+    if ((err instanceof Error && err.name === "AbortError") || init?.signal?.aborted) {
+      return {
+        ok: false,
+        offline: false,
+        aborted: true,
+        status: 0,
+        error: "Request aborted",
+      };
+    }
     return { ok: false, offline: true };
   }
 
@@ -619,7 +657,16 @@ async function requestJson<T>(
   try {
     const data = (await res.json()) as T;
     return { ok: true, data };
-  } catch {
+  } catch (err) {
+    if ((err instanceof Error && err.name === "AbortError") || init?.signal?.aborted) {
+      return {
+        ok: false,
+        offline: false,
+        aborted: true,
+        status: 0,
+        error: "Request aborted",
+      };
+    }
     return { ok: false, offline: true };
   }
 }
@@ -1456,6 +1503,17 @@ export function fetchQueue(
   return requestJson<{ items?: QueueJob[]; jobs?: QueueJob[]; active_count?: number } | QueueJob[]>(
     "/queue",
     { method: "GET" },
+    fetcher,
+  );
+}
+
+export function cancelQueueJobApi(
+  id: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean; item: QueueJob }>> {
+  return requestJson<{ ok: boolean; item: QueueJob }>(
+    `/queue/${encodeURIComponent(id)}/cancel`,
+    { method: "POST" },
     fetcher,
   );
 }

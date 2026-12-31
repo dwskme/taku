@@ -54,7 +54,7 @@ import {
 	getProjectGitDiff,
 	getProjectWorkspace,
 } from "./projects.ts";
-import { finishQueueJob, listQueue, startQueueJob } from "./queue.ts";
+import { cancelQueueJob, finishQueueJob, listQueue, startQueueJob } from "./queue.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
 import { createSnippet, deleteSnippet, listSnippets, type SnippetCreate } from "./snippets.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
@@ -736,6 +736,13 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 
 	app.get("/api/queue", (c) => {
 		return c.json(listQueue());
+	});
+
+	app.post("/api/queue/:id/cancel", (c) => {
+		const id = c.req.param("id");
+		const item = cancelQueueJob(id, "Canceled by user");
+		if (!item) return c.json({ error: "Queue job not found" }, 404);
+		return c.json({ ok: true, item });
 	});
 
 	app.post("/api/ai/generate-kit", async (c) => {

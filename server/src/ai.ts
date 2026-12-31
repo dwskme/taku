@@ -5,12 +5,156 @@ import { streamSSE } from "hono/streaming";
 import { readDailyBrief, updateDailyFocus } from "./adapters.ts";
 import { upsertRecord } from "./db.ts";
 import { emitEvent } from "./events.ts";
+import { listDecisions } from "./labs.ts";
 import { logEvent, readLogs } from "./logger.ts";
-import { failQueueJob, finishQueueJob, startQueueJob } from "./queue.ts";
+import {
+	failQueueJob,
+	finishQueueJob,
+	registerJobCancel,
+	startQueueJob,
+} from "./queue.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
-import { createTask } from "./tasks.ts";
+import { createTask, listTasks } from "./tasks.ts";
 import type { TakuConfig } from "./types.ts";
 import { listContent, projectToVaultRecord, writeProject } from "./vault.ts";
+
+export interface VaultSnapshot {
+	contentPaths: Set<string>;
+	focusSignature: string;
+	taskIds: Set<string>;
+	decisionPaths: Set<string>;
+}
+
+export interface VerifiedToolResult {
+	name: string;
+	icon: string;
+	status: "verified_done" | "no_op" | "failed";
+	summary: string;
+	artifact_path?: string;
+}
+
+export function verifyPlannedToolEffects(
+	planned: Array<{ name: string; icon: string; summary: string }>,
+	before: VaultSnapshot,
+	after: VaultSnapshot,
+	exitCode: number,
+): VerifiedToolResult[] {
+	return planned.map((tool) => {
+		if (exitCode !== 0 && tool.name !== "content_create" && tool.name !== "focus_manage" && tool.name !== "task_manage" && tool.name !== "decision_create") {
+			return {
+				name: tool.name,
+				icon: tool.icon,
+				status: "failed",
+				summary: `Exited with code ${exitCode}`,
+			};
+		}
+		if (tool.name === "content_create") {
+			const created = [...after.contentPaths].find((p) => !before.contentPaths.has(p));
+			return created
+				? {
+						name: tool.name,
+						icon: tool.icon,
+						status: "verified_done",
+						summary: `Verified ${created}`,
+						artifact_path: created,
+					}
+				: {
+						name: tool.name,
+						icon: tool.icon,
+						status: "no_op",
+						summary: "No draft file created on disk",
+					};
+		}
+		if (tool.name === "focus_manage") {
+			return after.focusSignature !== before.focusSignature
+				? {
+						name: tool.name,
+						icon: tool.icon,
+						status: "verified_done",
+						summary: "Verified daily/backlog.md update",
+						artifact_path: "daily/backlog.md",
+					}
+				: {
+						name: tool.name,
+						icon: tool.icon,
+						status: "no_op",
+						summary: "No focus change detected on disk",
+					};
+		}
+		if (tool.name === "task_manage") {
+			const created = [...after.taskIds].find((id) => !before.taskIds.has(id));
+			return created
+				? {
+						name: tool.name,
+						icon: tool.icon,
+						status: "verified_done",
+						summary: `Verified task ${created}`,
+						artifact_path: "boards/tasks.md",
+					}
+				: {
+						name: tool.name,
+						icon: tool.icon,
+						status: "no_op",
+						summary: "No task change detected on disk",
+					};
+		}
+		if (tool.name === "decision_create") {
+			const created = [...after.decisionPaths].find((p) => !before.decisionPaths.has(p));
+			return created
+				? {
+						name: tool.name,
+						icon: tool.icon,
+						status: "verified_done",
+						summary: `Verified ${created}`,
+						artifact_path: created,
+					}
+				: {
+						name: tool.name,
+						icon: tool.icon,
+						status: "no_op",
+						summary: "No ADR file created on disk",
+					};
+		}
+		return {
+			name: tool.name,
+			icon: tool.icon,
+			status: exitCode === 0 ? "verified_done" : "failed",
+			summary: tool.summary,
+		};
+	});
+}
+
+export function ensureNonEmptyReply(
+	fullText: string,
+	verifiedArtifacts: string[],
+	exitCode: number,
+): string {
+	if (fullText.trim()) return fullText;
+	if (verifiedArtifacts.length > 0) {
+		return `Completed (exit code ${exitCode}). Verified disk updates: ${verifiedArtifacts.map((p) => `\`${p}\``).join(", ")}.`;
+	}
+	return `Completed with exit code ${exitCode} (no text output or disk changes detected).`;
+}
+
+function captureVaultSnapshot(config: TakuConfig, db: Database): VaultSnapshot {
+	let contentPaths = new Set<string>();
+	let taskIds = new Set<string>();
+	let decisionPaths = new Set<string>();
+	let focusSignature = "[]";
+	try {
+		contentPaths = new Set(listContent(config.vaultPath).map((c) => c.path));
+	} catch {}
+	try {
+		focusSignature = JSON.stringify(readDailyBrief(config, db).backlog_items);
+	} catch {}
+	try {
+		taskIds = new Set(listTasks(config.vaultPath).map((t) => t.id));
+	} catch {}
+	try {
+		decisionPaths = new Set(listDecisions(config.vaultPath).map((d) => d.path));
+	} catch {}
+	return { contentPaths, focusSignature, taskIds, decisionPaths };
+}
 
 export interface AiPromptRequest {
 	prompt: string;
@@ -129,7 +273,11 @@ function matchInstantCommand(
 		};
 	}
 
-	if (/^(?:daily\s+brief|today'?s?\s+focus|show\s+focus)$/i.test(lower)) {
+	if (
+		/^(?:daily\s+brief|today'?s?\s+focus|show\s+focus|list\s+(?:my\s+)?(?:active\s+)?focus(?:\s+items?)?|my\s+active\s+focus)$/i.test(
+			lower,
+		)
+	) {
 		return {
 			tool: "daily_brief",
 			icon: "sun",
@@ -222,7 +370,12 @@ export async function handleAiPrompt(
 		return streamSSE(c, async (stream) => {
 			await stream.writeSSE({
 				event: "start",
-				data: JSON.stringify({ engine: "instant", tier: "instant", mode }),
+				data: JSON.stringify({
+					engine: "instant",
+					tier: "instant",
+					mode,
+					request_id: qJob.request_id,
+				}),
 			});
 			await stream.writeSSE({
 				event: "tool",
@@ -231,18 +384,30 @@ export async function handleAiPrompt(
 					icon: instantMatch.icon,
 					status: "running",
 					summary: instantMatch.summary,
+					request_id: qJob.request_id,
 				}),
 			});
 			try {
 				const text = instantMatch.run();
-				finishQueueJob(qJob.id, instantMatch.summary);
+				const artifactPath =
+					instantMatch.tool === "focus_manage"
+						? "daily/backlog.md"
+						: instantMatch.tool === "task_manage"
+							? "boards/tasks.md"
+							: undefined;
+				finishQueueJob(qJob.id, instantMatch.summary, {
+					artifact_path: artifactPath,
+					exit_code: 0,
+				});
 				await stream.writeSSE({
 					event: "tool",
 					data: JSON.stringify({
 						name: instantMatch.tool,
 						icon: instantMatch.icon,
-						status: "done",
+						status: "verified_done",
 						summary: instantMatch.summary,
+						...(artifactPath ? { artifact_path: artifactPath } : {}),
+						request_id: qJob.request_id,
 					}),
 				});
 				await stream.writeSSE({
@@ -251,7 +416,13 @@ export async function handleAiPrompt(
 				});
 				await stream.writeSSE({
 					event: "done",
-					data: JSON.stringify({ ok: true, tier: "instant", exitCode: 0, text }),
+					data: JSON.stringify({
+						ok: true,
+						tier: "instant",
+						exitCode: 0,
+						request_id: qJob.request_id,
+						text,
+					}),
 				});
 			} catch (e) {
 				const errMsg = (e as Error).message || "Instant command failed";
@@ -434,9 +605,17 @@ export async function handleAiPrompt(
 	});
 
 	return streamSSE(c, async (stream) => {
+		const beforeSnapshot = captureVaultSnapshot(config, db);
+
 		await stream.writeSSE({
 			event: "start",
-			data: JSON.stringify({ engine: "agy", tier: "pro", effort, mode }),
+			data: JSON.stringify({
+				engine: "agy",
+				tier: "pro",
+				effort,
+				mode,
+				request_id: proJob.request_id,
+			}),
 		});
 
 		for (const tool of plannedTools) {
@@ -447,6 +626,7 @@ export async function handleAiPrompt(
 					icon: tool.icon,
 					status: "running",
 					summary: tool.summary,
+					request_id: proJob.request_id,
 				}),
 			});
 		}
@@ -456,6 +636,12 @@ export async function handleAiPrompt(
 			stdout: "pipe",
 			stderr: "pipe",
 			env: { ...process.env },
+		});
+
+		registerJobCancel(proJob.id, () => {
+			try {
+				proc.kill("SIGTERM");
+			} catch {}
 		});
 
 		stream.onAbort(() => {
@@ -500,22 +686,30 @@ export async function handleAiPrompt(
 
 		await readStderr;
 		const exitCode = await proc.exited;
+		const afterSnapshot = captureVaultSnapshot(config, db);
+		const verifiedTools = verifyPlannedToolEffects(
+			plannedTools,
+			beforeSnapshot,
+			afterSnapshot,
+			exitCode,
+		);
+		const verifiedArtifacts = verifiedTools
+			.map((t) => t.artifact_path)
+			.filter((p): p is string => Boolean(p));
 
-		for (const tool of plannedTools) {
+		for (const tool of verifiedTools) {
 			await stream.writeSSE({
 				event: "tool",
 				data: JSON.stringify({
-					name: tool.name,
-					icon: tool.icon,
-					status: "done",
-					summary: tool.summary,
+					...tool,
+					request_id: proJob.request_id,
 				}),
 			});
 		}
 
 		if (exitCode !== 0 && !fullText.trim()) {
 			const errMsg = stderrText.trim() || `agy exited with code ${exitCode}`;
-			failQueueJob(proJob.id, errMsg);
+			failQueueJob(proJob.id, errMsg, { exit_code: exitCode });
 			logEvent(config.vaultPath, {
 				level: "error",
 				source: "ai",
@@ -527,13 +721,25 @@ export async function handleAiPrompt(
 				event: "error",
 				data: JSON.stringify({
 					exitCode,
+					request_id: proJob.request_id,
 					error: errMsg,
 				}),
 			});
 			return;
 		}
 
-		finishQueueJob(proJob.id, "completed");
+		const finalText = ensureNonEmptyReply(fullText, verifiedArtifacts, exitCode);
+		if (!fullText.trim()) {
+			await stream.writeSSE({
+				event: "chunk",
+				data: JSON.stringify({ text: finalText }),
+			});
+		}
+
+		finishQueueJob(proJob.id, verifiedArtifacts.length > 0 ? verifiedArtifacts.join(", ") : "completed", {
+			artifact_path: verifiedArtifacts[0],
+			exit_code: exitCode,
+		});
 		emitEvent("vault.changed", { event: "ai_completed", mode, tier: "pro" });
 
 		await stream.writeSSE({
@@ -543,7 +749,8 @@ export async function handleAiPrompt(
 				tier: "pro",
 				effort,
 				exitCode,
-				text: fullText,
+				request_id: proJob.request_id,
+				text: finalText,
 			}),
 		});
 	});
