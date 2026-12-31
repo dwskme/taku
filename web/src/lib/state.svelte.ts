@@ -215,6 +215,8 @@ class AppStore {
   lastSyncAt = $state<string | null>(null);
   reindexing = $state(false);
 
+  quickComposerOpen = $state(false);
+
   isDark = $derived(this.theme !== "swiss" && this.theme !== "industrial");
   pendingApprovals = $derived(this.approvals.filter((a) => a.status === "pending"));
   pendingCount = $derived(
@@ -334,6 +336,18 @@ class AppStore {
     this.askContext = context;
     if (prompt) this.askPrompt = prompt;
     this.askOpen = true;
+  }
+
+  openQuickComposer(): void {
+    this.quickComposerOpen = true;
+  }
+
+  promoteToDraft(title: string, project = "", sourceKind = "task"): void {
+    this.activeDraftId = undefined;
+    const safeTitle = (title.trim() || "Untitled draft").replace(/"/g, '\\"');
+    const proj = project.trim() || this.activeProject || "";
+    this.studioDraft = `---\ntitle: "${safeTitle}"\nplatform: "linkedin"\nstatus: "draft"\nproject: "${proj}"\nsource: "${sourceKind}"\n---\n\nShipped: ${title.trim()}\n\nWhat changed and why it matters:\n- \n\nHonest limit:\n- `;
+    this.navigate("/studio");
   }
 
   async refreshHealth(): Promise<void> {

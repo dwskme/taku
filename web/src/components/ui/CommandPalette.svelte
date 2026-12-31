@@ -50,6 +50,13 @@
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        resetChord();
+        app.openQuickComposer();
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         resetChord();
@@ -151,6 +158,57 @@
           <Command.Empty class="px-3 py-8 text-center text-xs text-muted">
             No matching commands.
           </Command.Empty>
+
+          <Command.Group>
+            <Command.GroupHeading>
+              {app.activeProject ? `Context: ${app.activeProject}` : "Quick Actions"}
+            </Command.GroupHeading>
+            <Command.Item
+              value="quick composer capture modal shortcut"
+              onSelect={() => {
+                app.commandOpen = false;
+                app.openQuickComposer();
+              }}
+              class="flex cursor-pointer items-center justify-between rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+            >
+              <span class="inline-flex items-center gap-2.5">
+                <Plus class="h-4 w-4 shrink-0 text-accent" strokeWidth={1.85} />
+                <span>
+                  {app.activeProject
+                    ? `Quick capture for ${app.activeProject}`
+                    : "Quick Composer"}
+                </span>
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <Kbd>⌘</Kbd>
+                <Kbd>⇧</Kbd>
+                <Kbd>N</Kbd>
+              </span>
+            </Command.Item>
+            {#if app.activeProject}
+              <Command.Item
+                value={`new draft ${app.activeProject}`}
+                onSelect={() => {
+                  app.commandOpen = false;
+                  app.startNewDraft();
+                }}
+                class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+              >
+                <PenLine class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <span>New draft for {app.activeProject}</span>
+              </Command.Item>
+              <Command.Item
+                value={`open workspace ${app.activeProject}`}
+                onSelect={() => go(`/projects/${app.activeProject}`)}
+                class="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-[13px] text-ink-2 transition-colors duration-100"
+              >
+                <Terminal class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.65} />
+                <span>Open {app.activeProject} workspace</span>
+              </Command.Item>
+            {/if}
+          </Command.Group>
+
+          <Command.Separator class="my-1.5 h-px bg-rule" />
 
           <Command.Group>
             <Command.GroupHeading>Rooms</Command.GroupHeading>
