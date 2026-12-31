@@ -21,6 +21,7 @@
     deleteTask,
     fetchTasks,
     syncGitHubBoard,
+    toggleOrAddFocus,
     updateTask,
   } from "../lib/api";
   import { cn } from "../lib/cn";
@@ -58,6 +59,35 @@
   // Drag & Drop state
   let draggingId = $state<string | null>(null);
   let dragOverCol = $state<TaskStatus | null>(null);
+
+  // Bulk triage selection
+  let selectedIds = $state<string[]>([]);
+
+  function toggleSelected(id: string) {
+    selectedIds = selectedIds.includes(id)
+      ? selectedIds.filter((x) => x !== id)
+      : [...selectedIds, id];
+  }
+
+  async function bulkMove(status: TaskStatus) {
+    const ids = [...selectedIds];
+    selectedIds = [];
+    for (const id of ids) {
+      await updateTask(id, { status });
+    }
+    tasks = tasks.map((t) => (ids.includes(t.id) ? { ...t, status } : t));
+    toast.success(`Moved ${ids.length} tasks to ${status}`);
+  }
+
+  async function bulkDelete() {
+    const ids = [...selectedIds];
+    selectedIds = [];
+    for (const id of ids) {
+      await deleteTask(id);
+    }
+    tasks = tasks.filter((t) => !ids.includes(t.id));
+    toast.success(`Deleted ${ids.length} tasks`);
+  }
 
   // GitHub Board Sync
   let syncRepo = $state("dwskme/taku");
@@ -327,6 +357,18 @@
     </form>
   </div>
 
+  {#if selectedIds.length > 0}
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-panel)] border border-accent/40 bg-surface px-4 py-2.5 text-xs">
+      <span class="font-medium text-ink">{selectedIds.length} selected</span>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <Button variant="default" size="sm" onclick={() => void bulkMove("todo")}>Move to To Do</Button>
+        <Button variant="default" size="sm" onclick={() => void bulkMove("done")}>Move to Done</Button>
+        <Button variant="danger" size="sm" onclick={() => void bulkDelete()}>Delete selected</Button>
+        <Button variant="ghost" size="sm" onclick={() => (selectedIds = [])}>Clear</Button>
+      </div>
+    </div>
+  {/if}
+
   <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
     {#each COLUMNS as col (col.id)}
       <div
@@ -380,6 +422,13 @@
               >
                 <div class="flex items-start justify-between gap-2">
                   <div class="flex min-w-0 items-start gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(task.id)}
+                      onchange={() => toggleSelected(task.id)}
+                      aria-label={`Select ${task.title}`}
+                      class="mt-0.5 h-3.5 w-3.5 accent-accent cursor-pointer"
+                    />
                     <GripVertical class="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
                     <span class="text-xs font-medium leading-snug text-ink">{task.title}</span>
                   </div>
@@ -408,7 +457,30 @@
                     {/if}
                   </div>
 
-                  <div class="flex items-center gap-0.5">
+                  <div class="flex items-center gap-1">
+                    {#if task.status === "done"}
+                      <button
+                        type="button"
+                        onclick={() => app.promoteToDraft(task.title, task.project, "board")}
+                        title="Promote completed task to Studio draft"
+                        class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-[10px] text-accent-ink hover:border-accent"
+                      >
+                        Draft
+                      </button>
+                    {:else}
+                      <button
+                        type="button"
+                        onclick={async () => {
+                          const res = await toggleOrAddFocus(task.title, false);
+                          if (res.ok) toast.success("Pulled to Desk focus");
+                          else if (res.offline) toast.info("Backend offline");
+                        }}
+                        title="Pull task to Today's focus"
+                        class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-[10px] text-muted hover:text-ink"
+                      >
+                        Focus
+                      </button>
+                    {/if}
                     <button
                       type="button"
                       onclick={() => void moveTask(task, -1)}

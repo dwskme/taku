@@ -31,6 +31,7 @@
   import Kbd from "./ui/Kbd.svelte";
   import LogsDrawer from "./ui/LogsDrawer.svelte";
   import QueueDrawer from "./ui/QueueDrawer.svelte";
+  import QuickComposerModal from "./ui/QuickComposerModal.svelte";
 
   interface Props {
     children: Snippet;
@@ -311,3 +312,4 @@
 <AskAntigravitySheet />
 <LogsDrawer />
 <QueueDrawer />
+<QuickComposerModal />

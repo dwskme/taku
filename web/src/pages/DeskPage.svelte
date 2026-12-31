@@ -31,6 +31,7 @@
     type FocusItem,
     type GenerateKitMood,
     type KirokuResponse,
+    createTask,
     deleteFocusItem,
     fetchDaily,
     fetchKiroku,
@@ -649,6 +650,34 @@
               </label>
 
               <div class="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-120 group-hover:opacity-100 focus-within:opacity-100">
+                {#if item.done}
+                  <button
+                    type="button"
+                    onclick={() => app.promoteToDraft(item.text, app.activeProject, "focus")}
+                    title="Draft ship post from completed focus item"
+                    class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-[10px] text-accent-ink hover:border-accent"
+                  >
+                    Draft post
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={async () => {
+                      const res = await createTask({
+                        title: item.text,
+                        status: "todo",
+                        project: app.activeProject || "",
+                        priority: "medium",
+                      });
+                      if (res.ok) toast.success("Promoted to Board (To Do)");
+                      else if (res.offline) toast.info("Backend offline");
+                    }}
+                    title="Promote focus item to Kanban Board"
+                    class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-[10px] text-muted hover:text-ink"
+                  >
+                    To Board
+                  </button>
+                {/if}
                 <button
                   type="button"
                   onclick={() => startTimerFor(item.text)}

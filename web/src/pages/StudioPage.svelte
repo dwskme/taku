@@ -33,14 +33,18 @@
     type ContentLintResult,
     type ContentPlatform,
     type ContentRecord,
+    type DecisionRecord,
     type GenerateKitMood,
     type SnippetRecord,
+    type TaskRecord,
     type TemplateRecord,
     contentRecordToMarkdown,
     deleteContent,
     deleteTemplate,
     fetchContent,
+    fetchDecisions,
     fetchSnippets,
+    fetchTasks,
     fetchTemplates,
     formatCopyBundle,
     generateKit,
@@ -86,6 +90,26 @@
   let platform = $state<string>("linkedin");
   let filter = $state<string>("all");
   let drafts = $state<ContentRecord[]>([]);
+  let linkedTasks = $state<TaskRecord[]>([]);
+  let linkedDecisions = $state<DecisionRecord[]>([]);
+
+  $effect(() => {
+    const proj = draftProject.trim();
+    if (!proj) {
+      linkedTasks = [];
+      linkedDecisions = [];
+      return;
+    }
+    let active = true;
+    void Promise.all([fetchTasks(), fetchDecisions()]).then(([tRes, dRes]) => {
+      if (!active) return;
+      linkedTasks = tRes.ok ? tRes.data.filter((t) => t.project === proj).slice(0, 4) : [];
+      linkedDecisions = dRes.ok ? dRes.data.filter((d) => d.project === proj).slice(0, 4) : [];
+    });
+    return () => {
+      active = false;
+    };
+  });
   let templates = $state<TemplateRecord[]>([]);
   let snippets = $state<SnippetRecord[]>([]);
   let vaultNote = $state("");
@@ -618,6 +642,29 @@
             />
           </div>
           <div class="min-h-0 flex-1">
+            {#if linkedTasks.length > 0 || linkedDecisions.length > 0}
+              <div class="flex flex-wrap items-center gap-1.5 border-b border-rule bg-sunken/70 px-3 py-1.5 text-[11px]">
+                <span class="font-code text-muted">Linked ({draftProject}):</span>
+                {#each linkedTasks as t (t.id)}
+                  <button
+                    type="button"
+                    onclick={() => app.navigate("/board")}
+                    class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-ink-2 hover:border-accent hover:text-accent-ink"
+                  >
+                    Task: {t.title.slice(0, 28)}
+                  </button>
+                {/each}
+                {#each linkedDecisions as d (d.slug)}
+                  <button
+                    type="button"
+                    onclick={() => app.navigate("/visual")}
+                    class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-ink-2 hover:border-accent hover:text-accent-ink"
+                  >
+                    ADR: {(d.title || d.slug).slice(0, 28)}
+                  </button>
+                {/each}
+              </div>
+            {/if}
             <MarkdownEditor value={app.studioDraft} onchange={(next) => (app.studioDraft = next)} />
           </div>
         </div>
@@ -921,6 +968,29 @@
           {/if}
 
           <div class="min-h-0 flex-1">
+            {#if linkedTasks.length > 0 || linkedDecisions.length > 0}
+              <div class="flex flex-wrap items-center gap-1.5 border-b border-rule bg-sunken/70 px-3 py-1.5 text-[11px]">
+                <span class="font-code text-muted">Linked ({draftProject}):</span>
+                {#each linkedTasks as t (t.id)}
+                  <button
+                    type="button"
+                    onclick={() => app.navigate("/board")}
+                    class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-ink-2 hover:border-accent hover:text-accent-ink"
+                  >
+                    Task: {t.title.slice(0, 28)}
+                  </button>
+                {/each}
+                {#each linkedDecisions as d (d.slug)}
+                  <button
+                    type="button"
+                    onclick={() => app.navigate("/visual")}
+                    class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-ink-2 hover:border-accent hover:text-accent-ink"
+                  >
+                    ADR: {(d.title || d.slug).slice(0, 28)}
+                  </button>
+                {/each}
+              </div>
+            {/if}
             <MarkdownEditor value={app.studioDraft} onchange={(next) => (app.studioDraft = next)} />
           </div>
         </Pane>
