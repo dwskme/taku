@@ -15,13 +15,16 @@
   import { toast } from "svelte-sonner";
   import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
+  import FileViewerModal from "../components/ui/FileViewerModal.svelte";
   import Input from "../components/ui/Input.svelte";
   import {
     type JobRun,
     type MediaAsset,
     createStoryboard,
+    deleteMediaFile,
     fetchJobs,
     fetchMedia,
+    fetchMediaFileText,
     mediaFileUrl,
     slugifyTitle,
     triggerHook,
@@ -98,6 +101,46 @@
   let assets = $state<MediaAsset[]>([]);
   let jobs = $state<JobRun[]>([]);
   let offline = $state(false);
+  let mediaProjectFilter = $state("");
+  let confirmDeleteAssetPath = $state<string | null>(null);
+  let viewerOpen = $state(false);
+  let viewerTitle = $state("");
+  let viewerContent = $state("");
+  let viewerLoading = $state(false);
+
+  const mediaProjects = $derived([...new Set(assets.map((a) => a.project))].sort());
+  const filteredAssets = $derived(
+    mediaProjectFilter ? assets.filter((a) => a.project === mediaProjectFilter) : assets,
+  );
+
+  async function openTextViewer(asset: MediaAsset) {
+    viewerTitle = `${asset.project}/${asset.filename}`;
+    viewerContent = "";
+    viewerLoading = true;
+    viewerOpen = true;
+    const res = await fetchMediaFileText(asset.project, asset.filename);
+    viewerLoading = false;
+    if (res.ok) {
+      viewerContent = res.data;
+    } else if (res.offline) {
+      viewerContent = "Backend offline.";
+    } else {
+      viewerContent = `Failed to load file (${res.status}): ${res.error}`;
+    }
+  }
+
+  async function confirmRemoveAsset(asset: MediaAsset) {
+    const res = await deleteMediaFile(asset.project, asset.filename);
+    confirmDeleteAssetPath = null;
+    if (res.ok) {
+      assets = assets.filter((a) => a.path !== asset.path);
+      toast.success(`Deleted ${asset.project}/${asset.filename}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Delete failed (${res.status})`);
+    }
+  }
   let hookName = $state("demo-render");
   let triggering = $state(false);
 
@@ -495,16 +538,33 @@
   </section>
 
   <section class="space-y-4 border-t border-rule pt-8">
-    <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Vault Media Contact Sheet</h2>
-    {#if assets.length > 0}
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-baseline gap-2.5">
+        <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Vault Media Contact Sheet</h2>
+        <span class="font-code text-[11px] text-muted tabular-nums">{filteredAssets.length} files</span>
+      </div>
+      {#if mediaProjects.length > 0}
+        <select
+          bind:value={mediaProjectFilter}
+          aria-label="Filter media by project"
+          class="h-8 cursor-pointer rounded-[var(--radius-control)] border border-rule bg-surface px-2.5 font-code text-xs text-ink"
+        >
+          <option value="">All projects</option>
+          {#each mediaProjects as proj (proj)}
+            <option value={proj}>{proj}</option>
+          {/each}
+        </select>
+      {/if}
+    </div>
+    {#if filteredAssets.length > 0}
       <div class="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
-        {#each assets as asset (asset.path)}
+        {#each filteredAssets as asset (asset.path)}
           <div class="flex flex-col gap-2.5">
             <div class="flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[var(--radius-panel)] border border-rule bg-sunken p-2">
               {#if isImage(asset.filename)}
                 <img
                   src={mediaFileUrl(asset.project, asset.filename)}
-                  alt={asset.filename}
+                  alt={`${asset.project}/${asset.filename}`}
                   class="h-full w-full object-contain"
                 />
               {:else if isVideo(asset.filename)}
@@ -520,12 +580,48 @@
                   <track kind="captions" />
                 </audio>
               {:else}
-                <span class="font-code text-xs text-muted">{asset.kind}</span>
+                <button
+                  type="button"
+                  onclick={() => void openTextViewer(asset)}
+                  class="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-[4px] border border-dashed border-rule-strong text-muted transition-colors duration-100 hover:border-accent hover:text-ink"
+                >
+                  <span class="font-code text-xs font-medium">{asset.kind}</span>
+                  <span class="font-code text-[10px]">Click to view</span>
+                </button>
               {/if}
             </div>
-            <div class="flex items-baseline justify-between gap-2 px-0.5">
-              <span class="truncate font-code text-xs text-ink">{asset.filename}</span>
-              <Badge variant="muted">{asset.kind}</Badge>
+            <div class="flex items-center justify-between gap-2 px-0.5">
+              <span
+                class="min-w-0 flex-1 truncate font-code text-xs text-ink"
+                title={`${asset.project}/${asset.filename}`}
+              >
+                {asset.project}/{asset.filename}
+              </span>
+              <div class="flex shrink-0 items-center gap-1.5">
+                <Badge variant="muted">{asset.kind}</Badge>
+                {#if confirmDeleteAssetPath === asset.path}
+                  <Button variant="danger" size="sm" onclick={() => void confirmRemoveAsset(asset)}>
+                    Confirm
+                  </Button>
+                  <button
+                    type="button"
+                    onclick={() => (confirmDeleteAssetPath = null)}
+                    class="cursor-pointer font-code text-[10px] text-muted hover:text-ink"
+                  >
+                    Cancel
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() => (confirmDeleteAssetPath = asset.path)}
+                    aria-label={`Delete ${asset.project}/${asset.filename}`}
+                    title={`Delete ${asset.project}/${asset.filename}`}
+                    class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-danger-soft hover:text-danger"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+                  </button>
+                {/if}
+              </div>
             </div>
           </div>
         {/each}
@@ -598,3 +694,10 @@
     {/if}
   </section>
 </div>
+
+<FileViewerModal
+  bind:open={viewerOpen}
+  title={viewerTitle}
+  content={viewerContent}
+  loading={viewerLoading}
+/>

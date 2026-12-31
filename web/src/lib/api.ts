@@ -1518,6 +1518,50 @@ export function cancelQueueJobApi(
   );
 }
 
+export function deleteDecision(
+  slug: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean; path: string }>> {
+  return requestJson<{ ok: boolean; path: string }>(
+    `/decisions/${encodeURIComponent(slug)}`,
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function deleteMediaFile(
+  project: string,
+  filename: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean; path: string }>> {
+  return requestJson<{ ok: boolean; path: string }>(
+    `/media/file/${encodeURIComponent(project)}/${encodeURIComponent(filename)}`,
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export async function fetchMediaFileText(
+  project: string,
+  filename: string,
+  fetcher: Fetcher = fetch,
+): Promise<ApiResult<string>> {
+  try {
+    const res = await fetcher(mediaFileUrl(project, filename), { method: "GET" });
+    if (!res.ok) {
+      return {
+        ok: false,
+        offline: false,
+        status: res.status,
+        error: res.statusText || "Failed to read file",
+      };
+    }
+    return { ok: true, data: await res.text() };
+  } catch {
+    return { ok: false, offline: true };
+  }
+}
+
 export function generateKit(
   input: GenerateKitInput,
   fetcher?: Fetcher,

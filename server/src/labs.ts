@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import matter from "gray-matter";
 import { countPendingApprovals, enqueueApproval, upsertRecord } from "./db.ts";
@@ -178,6 +178,33 @@ export function readMediaFile(
 		bytes: readFileSync(absPath),
 		contentType: mediaContentType(filename),
 	};
+}
+
+export function deleteDecision(vaultPath: string, slug: string): { ok: true; path: string } {
+	validateSlug(slug);
+	const relPath = `decisions/${slug}.md`;
+	const absPath = join(vaultPath, relPath);
+	if (!existsSync(absPath)) {
+		throw new NotFoundError(`Decision not found: ${slug}`);
+	}
+	rmSync(absPath);
+	return { ok: true, path: relPath };
+}
+
+export function deleteMediaFile(
+	vaultPath: string,
+	project: string,
+	filename: string,
+): { ok: true; path: string } {
+	validateSlug(project);
+	validateMediaFilename(filename);
+	const relPath = `media/${project}/${filename}`;
+	const absPath = join(vaultPath, relPath);
+	if (!existsSync(absPath)) {
+		throw new NotFoundError(`Media file not found: ${project}/${filename}`);
+	}
+	rmSync(absPath);
+	return { ok: true, path: relPath };
 }
 
 export function listMediaAssets(vaultPath: string): MediaAsset[] {

@@ -195,6 +195,22 @@ async function runHttpSmoke(vaultDir: string) {
 		assert(svgBody.includes("<svg"), "svg body");
 		check("GET /api/media + GET /api/media/file/taku/architecture.svg");
 
+		// 11b. DELETE /api/decisions/:slug + DELETE /api/media/file/:project/:filename + traversal 400
+		const delTrav = await fetch(`${baseUrl}/api/media/file/taku/..%2Fsecret.txt`, { method: "DELETE" });
+		assert(delTrav.status === 400, `traversal delete status ${delTrav.status}`);
+		const tmpDec = (await (
+			await fetch(`${baseUrl}/api/decisions`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ title: "Temp E2E ADR", project: "taku", chosen: "A", body: "test" }),
+			})
+		).json()) as { slug: string };
+		const delDec = await fetch(`${baseUrl}/api/decisions/${encodeURIComponent(tmpDec.slug)}`, {
+			method: "DELETE",
+		});
+		assert(delDec.status === 200, `delete decision status ${delDec.status}`);
+		check("DELETE /api/decisions/:slug + media traversal 400");
+
 		// 12. POST /api/hooks/investor-demo + GET /api/jobs
 		const hookRes = await fetch(`${baseUrl}/api/hooks/investor-demo`, { method: "POST" });
 		assert(hookRes.status === 200, `hook status ${hookRes.status}`);
