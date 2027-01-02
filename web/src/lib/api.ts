@@ -1953,3 +1953,30 @@ export async function fetchCampaignBundle(slug: string): Promise<ApiResult<Campa
     `/api/workflows/campaign-bundle/${encodeURIComponent(slug)}`,
   );
 }
+
+export interface ObsidianBacklink {
+  path: string;
+  title: string;
+  kind: "content" | "library";
+}
+
+export interface ConflictCheckResult {
+  conflict: boolean;
+  disk_mtime_ms: number;
+  disk_preview?: string;
+}
+
+export async function fetchObsidianBacklinks(slug: string): Promise<ApiResult<ObsidianBacklink[]>> {
+  return requestJson<ObsidianBacklink[]>(`/api/obsidian/backlinks/${encodeURIComponent(slug)}`);
+}
+
+export async function checkObsidianConflict(
+  path: string,
+  clientMtimeMs: number,
+): Promise<ApiResult<ConflictCheckResult>> {
+  return requestJson<ConflictCheckResult>("/api/obsidian/check-conflict", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path, client_mtime_ms: clientMtimeMs }),
+  });
+}

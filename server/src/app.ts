@@ -56,6 +56,7 @@ import {
 } from "./labs.ts";
 import { clearLogs, logEvent, readLogs } from "./logger.ts";
 import { MCP_PLAYBOOKS, MCP_TOOLS } from "./mcp-catalog.ts";
+import { checkFileConflict, findBacklinks } from "./obsidian.ts";
 import { type GenerateKitRequest, generateMoodKit } from "./kit.ts";
 import { createVaultPlugin, deleteVaultPlugin, listPlugins, togglePlugin } from "./plugins.ts";
 import {
@@ -956,6 +957,18 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 
 	app.get("/api/workflows/morning-triage", (c) => {
 		return c.json(buildMorningTriage(config, db));
+	});
+
+	app.get("/api/obsidian/backlinks/:slug", (c) => {
+		const slug = c.req.param("slug");
+		return c.json(findBacklinks(config.vaultPath, slug));
+	});
+
+	app.post("/api/obsidian/check-conflict", async (c) => {
+		const body = (await c.req.json()) as { path: string; client_mtime_ms: number };
+		return c.json(
+			checkFileConflict(config.vaultPath, body.path ?? "", Number(body.client_mtime_ms ?? 0)),
+		);
 	});
 
 	app.get("/api/workflows/campaign-bundle/:slug", (c) => {
