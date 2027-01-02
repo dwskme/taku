@@ -37,7 +37,7 @@ function out(data: unknown, human?: string) {
 }
 
 function showHelp() {
-	console.log(`Taku CLI (v0.9.0-beta) — local-first, zero-daemon workbench
+	console.log(`Taku CLI (v0.10.0-beta) — local-first, zero-daemon workbench
 
 Usage: bun run taku -- <command> [args] [--json]
 
