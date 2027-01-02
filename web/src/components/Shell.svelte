@@ -589,7 +589,7 @@
 
       <div class="flex items-center justify-between px-2 pt-0.5 font-code text-[11px] text-muted">
         <span>{activeTheme.label}</span>
-        <span class="tabular-nums">v0.9.0-beta</span>
+        <span class="tabular-nums">v0.10.0-beta</span>
       </div>
     </div>
   {/if}

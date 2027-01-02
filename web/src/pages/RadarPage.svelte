@@ -87,7 +87,7 @@
       slug: "taku",
       name: "Taku",
       tech: ["Svelte 5", "Bun", "SQLite"],
-      latest_tag: "v0.9.0-beta",
+      latest_tag: "v0.10.0-beta",
       latest_commit: "Swiss Editorial Atelier redesign",
       summary: "Local-first personal studio engine",
     },
