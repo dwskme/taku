@@ -42,6 +42,7 @@
     type TaskRecord,
     type TemplateRecord,
     type TonePreset,
+    checkObsidianConflict,
     contentRecordToMarkdown,
     deleteContent,
     deleteTemplate,
@@ -134,7 +135,21 @@
   let copied = $state(false);
   let saving = $state(false);
   let savedSnapshot = $state(app.studioDraft);
+  let loadedAtMs = $state(Date.now());
+  let externalConflict = $state(false);
   const isDirty = $derived(app.studioDraft !== savedSnapshot);
+
+  $effect(() => {
+    if (typeof window === "undefined") return;
+    const onFocus = () => {
+      if (!app.activeDraftId || !activeObsidianPath) return;
+      void checkObsidianConflict(activeObsidianPath, loadedAtMs).then((res) => {
+        if (res.ok && res.data.conflict) externalConflict = true;
+      });
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  });
 
   $effect(() => {
     if (typeof window === "undefined") return;
@@ -319,6 +334,9 @@
   function selectDraft(item: ContentRecord) {
     app.activeDraftId = item.id;
     app.studioDraft = contentRecordToMarkdown(item);
+    savedSnapshot = app.studioDraft;
+    loadedAtMs = Date.now();
+    externalConflict = false;
     platform = item.platform || "linkedin";
     liExpanded = false;
     studioView = "editor";
@@ -705,6 +723,35 @@
           </span>
         </div>
         <pre class="whitespace-pre-wrap font-code text-[11px] leading-relaxed text-ink-2">{composedPrePrompt}</pre>
+      </div>
+    {/if}
+
+    {#if externalConflict}
+      <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-panel)] border border-warn/50 bg-warn-soft px-3.5 py-2 text-xs text-warn">
+        <span>Modified externally in Obsidian — reload disk version or keep your local edits.</span>
+        <div class="flex items-center gap-1.5">
+          <Button
+            variant="default"
+            size="sm"
+            onclick={() => {
+              externalConflict = false;
+              loadedAtMs = Date.now();
+              void handleReload();
+            }}
+          >
+            Reload from disk
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onclick={() => {
+              externalConflict = false;
+              loadedAtMs = Date.now();
+            }}
+          >
+            Keep mine
+          </Button>
+        </div>
       </div>
     {/if}
 
