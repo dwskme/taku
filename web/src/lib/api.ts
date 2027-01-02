@@ -1809,3 +1809,67 @@ export async function deleteTone(slug: string): Promise<ApiResult<{ deleted: str
     method: "DELETE",
   });
 }
+
+export type AiProviderKind =
+  | "instant"
+  | "ollama"
+  | "mlx-serve"
+  | "rapid-mlx"
+  | "agy"
+  | "claude"
+  | "codex"
+  | "openai-compat";
+
+export type AiTaskKind =
+  | "triage"
+  | "draft"
+  | "critique"
+  | "diagram"
+  | "video_script"
+  | "log_fix"
+  | "research";
+
+export interface AiRoutingPolicy {
+  active_provider: AiProviderKind;
+  active_model: string;
+  endpoints: {
+    ollama: string;
+    mlx_serve: string;
+    rapid_mlx: string;
+  };
+  matrix: Record<AiTaskKind, { provider: AiProviderKind; model: string; hint: string }>;
+  thresholds: {
+    max_local_chars: number;
+    auto_escalate_to_pro: boolean;
+    daily_pro_calls_cap: number;
+  };
+}
+
+export interface AiProbeResult {
+  provider: AiProviderKind;
+  available: boolean;
+  mode: "local-builtin" | "http" | "cli";
+  detail: string;
+}
+
+export async function fetchAiRouting(): Promise<ApiResult<AiRoutingPolicy>> {
+  return requestJson<AiRoutingPolicy>("/api/ai/routing");
+}
+
+export async function saveAiRouting(
+  patch: Partial<AiRoutingPolicy>,
+): Promise<ApiResult<AiRoutingPolicy>> {
+  return requestJson<AiRoutingPolicy>("/api/ai/routing", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function probeAiProviders(): Promise<
+  ApiResult<{ ok: boolean; results: AiProbeResult[] }>
+> {
+  return requestJson<{ ok: boolean; results: AiProbeResult[] }>("/api/ai/probe", {
+    method: "POST",
+  });
+}
