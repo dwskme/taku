@@ -817,15 +817,13 @@
         </div>
       </div>
 
-      <div class="space-y-4 border-t border-rule pt-5">
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 class="text-xs font-medium text-ink">Identity & personas ([profile])</h3>
-          <span class="font-code text-[11px] text-muted">
-            Used in Studio previews & exports
-          </span>
-        </div>
-
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <details class="rounded-[var(--radius-panel)] border border-rule bg-surface">
+        <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium text-ink">
+          <span>Identity &amp; personas ([profile])</span>
+          <span class="font-code text-[11px] text-muted">{settings.profile.name || "Optional"}</span>
+        </summary>
+        <div class="space-y-4 border-t border-rule p-3.5">
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div class="space-y-1.5">
             <label for="prof-name" class="text-xs font-medium text-ink-2">Display name</label>
             <Input id="prof-name" surface="surface" bind:value={settings.profile.name} class="text-xs" />
@@ -924,7 +922,8 @@
             <span>Kept archive bridge</span>
           </label>
         </div>
-      </div>
+        </div>
+      </details>
 
       <div>
         <Button type="submit" variant="accent" loading={saving}>
@@ -990,26 +989,30 @@
   </section>
     </Tabs.Content>
 
-    <Tabs.Content value="plugins" class="space-y-6">
-  <section id="settings-plugins" class="space-y-6">
-    <div class="flex flex-wrap items-baseline justify-between gap-3">
-      <div class="space-y-1">
-        <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Plugins & MCP Hub</h2>
-        <p class="text-xs text-muted">
-          Enable, disable, add, or remove local plugins in
-          <span class="font-code text-ink-2">~/StudioVault/plugins/*/taku-plugin.json</span>.
-        </p>
-      </div>
-      <Button variant="default" size="sm" onclick={() => void copyMcpConfig()}>
-        {#if copiedMcp}
-          <Check class="h-3.5 w-3.5 text-ok" strokeWidth={2} />
-          <span>Copied MCP Config</span>
-        {:else}
-          <Copy class="h-3.5 w-3.5" strokeWidth={1.85} />
-          <span>Copy Antigravity MCP Config</span>
-        {/if}
-      </Button>
-    </div>
+    <Tabs.Content value="plugins" class="space-y-3">
+  <section id="settings-plugins" class="space-y-3">
+    <details class="rounded-[var(--radius-panel)] border border-rule bg-surface">
+      <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+        <span class="flex items-center gap-2 text-xs font-medium text-ink">
+          <Plug class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+          <span>Plugins &amp; MCP Hub</span>
+          <Badge variant="muted">{plugins.length} plugins</Badge>
+        </span>
+        <span class="font-code text-[11px] text-muted">Expand to manage plugins &amp; MCP config</span>
+      </summary>
+      <div class="space-y-3 border-t border-rule p-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-code text-[11px] text-muted">~/StudioVault/plugins/*/taku-plugin.json</span>
+          <Button variant="default" size="sm" onclick={() => void copyMcpConfig()}>
+            {#if copiedMcp}
+              <Check class="h-3.5 w-3.5 text-ok" strokeWidth={2} />
+              <span>Copied MCP Config</span>
+            {:else}
+              <Copy class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Copy Antigravity MCP Config</span>
+            {/if}
+          </Button>
+        </div>
 
     <form onsubmit={(e) => void handleAddPlugin(e)} class="flex flex-wrap items-center gap-2">
       <Input
@@ -1132,30 +1135,38 @@
       </div>
     {/if}
 
-    <pre class="overflow-x-auto rounded-[var(--radius-panel)] border border-rule bg-sunken p-4 font-code text-xs leading-relaxed text-ink-2">{mcpConfigSnippet}</pre>
+    <details class="rounded-[var(--radius-control)] border border-rule bg-sunken">
+      <summary class="flex cursor-pointer list-none items-center justify-between px-3 py-2 font-code text-[11px] text-ink-2">
+        <span>MCP JSON Config Snippet</span>
+        <span class="text-muted">View JSON</span>
+      </summary>
+      <pre class="overflow-x-auto border-t border-rule p-3 font-code text-xs leading-relaxed text-ink-2">{mcpConfigSnippet}</pre>
+    </details>
+      </div>
+    </details>
 
     {#if aiRouting}
-      <div class="space-y-4 border-t border-rule pt-6">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="space-y-0.5">
-            <h3 class="text-xs font-medium text-ink">AI Routing Matrix &amp; Thresholds</h3>
-            <p class="font-code text-[11px] text-muted">
-              Local-first routing with 1-click hot-swap (`ollama`, `mlx-serve`, `rapid-mlx`, `agy`, `claude`, `codex`)
-            </p>
-          </div>
-          <div class="flex items-center gap-2">
-            <Button variant="ghost" size="sm" loading={probingAi} onclick={() => void handleProbeAi()}>
-              <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
-              <span>Test Providers</span>
-            </Button>
-            <Button variant="accent" size="sm" loading={savingRouting} onclick={() => void handleSaveRouting()}>
-              <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
-              <span>Save Routing</span>
-            </Button>
-          </div>
+      <details open class="rounded-[var(--radius-panel)] border border-rule bg-surface">
+        <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+          <span class="flex items-center gap-2 text-xs font-medium text-ink">
+            <span>AI Routing Matrix</span>
+            <Badge variant="muted">{AI_TASKS.length} tasks</Badge>
+          </span>
+          <span class="font-code text-[11px] text-muted">Local-first task routing</span>
+        </summary>
+        <div class="space-y-3 border-t border-rule p-3.5">
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <Button variant="ghost" size="sm" loading={probingAi} onclick={() => void handleProbeAi()}>
+            <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Test Providers</span>
+          </Button>
+          <Button variant="accent" size="sm" loading={savingRouting} onclick={() => void handleSaveRouting()}>
+            <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Save Routing</span>
+          </Button>
         </div>
 
-        <div class="divide-y divide-rule rounded-[var(--radius-panel)] border border-rule bg-surface">
+        <div class="divide-y divide-rule rounded-[var(--radius-control)] border border-rule bg-sunken/40">
           {#each AI_TASKS as task (task.id)}
             <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
               <div class="min-w-0 flex-1 space-y-0.5">
@@ -1189,19 +1200,18 @@
             </div>
           {/each}
         </div>
+        </div>
+      </details>
 
-        <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-3.5 text-xs">
-          <div class="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <h4 class="font-medium text-ink">LLM Provider Workbench</h4>
-              <p class="font-code text-[11px] text-muted">
-                Configure local runtimes (Ollama, mlx-serve, Rapid-MLX, LM Studio), CLIs, or OpenAI-compatible APIs using env var keys.
-              </p>
-            </div>
-            <span class="font-code text-[10px] text-muted tabular-nums">
-              {aiRouting.providers.length} providers
+        <details class="rounded-[var(--radius-panel)] border border-rule bg-surface text-xs">
+          <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+            <span class="flex items-center gap-2 font-medium text-ink">
+              <span>LLM Provider Workbench</span>
+              <Badge variant="muted">{aiRouting.providers.filter((p) => p.enabled).length}/{aiRouting.providers.length} enabled</Badge>
             </span>
-          </div>
+            <span class="font-code text-[11px] text-muted">Ollama, CLIs, OpenAI-compat</span>
+          </summary>
+          <div class="space-y-3 border-t border-rule p-3.5">
 
           <div class="grid gap-3 lg:grid-cols-2">
             {#each aiRouting.providers as prov (prov.id)}
@@ -1373,7 +1383,12 @@
             {/each}
           </div>
 
-          <form onsubmit={handleAddCustomProvider} class="flex flex-wrap items-center gap-2 border-t border-rule pt-3">
+          <details class="rounded-[var(--radius-control)] border border-rule bg-sunken/50">
+            <summary class="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-xs font-medium text-ink">
+              <span>Add Custom Provider</span>
+              <span class="font-code text-[10px] text-muted">OpenAI-compat / local HTTP</span>
+            </summary>
+            <form onsubmit={handleAddCustomProvider} class="flex flex-wrap items-center gap-2 border-t border-rule p-3">
             <input
               type="text"
               bind:value={newProvName}
@@ -1411,9 +1426,19 @@
               <span>Add Provider</span>
             </Button>
           </form>
-        </div>
+          </details>
+          </div>
+        </details>
 
-        <div class="grid gap-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-3.5 text-xs sm:grid-cols-3">
+        <details class="rounded-[var(--radius-panel)] border border-rule bg-surface text-xs">
+          <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+            <span class="font-medium text-ink">Thresholds &amp; Provider Probes</span>
+            <span class="font-code text-[11px] text-muted tabular-nums">
+              Pro cap {aiRouting.thresholds.daily_pro_calls_cap}/day
+            </span>
+          </summary>
+          <div class="space-y-3 border-t border-rule p-3.5">
+        <div class="grid gap-3 sm:grid-cols-3">
           <label class="space-y-1">
             <span class="font-code text-[11px] text-muted">Max local chars</span>
             <input
@@ -1455,27 +1480,31 @@
             {/each}
           </div>
         {/if}
-      </div>
+          </div>
+        </details>
     {/if}
 
     {#if mcpTools.length > 0 || mcpPlaybooks.length > 0}
-      <div class="space-y-4 border-t border-rule pt-6">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="space-y-0.5">
-            <h3 class="text-xs font-medium text-ink">MCP Tools & Playbooks Inspector</h3>
-            <p class="font-code text-[11px] text-muted tabular-nums">
-              {mcpTools.length} tools and {mcpPlaybooks.length} playbooks registered in stdio MCP
-            </p>
+      <details class="rounded-[var(--radius-panel)] border border-rule bg-surface">
+        <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+          <span class="flex items-center gap-2 text-xs font-medium text-ink">
+            <span>MCP Tools &amp; Playbooks Inspector</span>
+            <Badge variant="muted">{mcpTools.length} tools</Badge>
+            <Badge variant="accent">{mcpPlaybooks.length} playbooks</Badge>
+          </span>
+          <span class="font-code text-[11px] text-muted">Expand to browse &amp; copy JSON</span>
+        </summary>
+        <div class="space-y-3 border-t border-rule p-3.5">
+          <div class="flex justify-end">
+            <Input
+              type="search"
+              surface="sunken"
+              bind:value={mcpFilter}
+              placeholder="Filter tools..."
+              aria-label="Filter MCP tools"
+              class="h-8 w-56 text-xs"
+            />
           </div>
-          <Input
-            type="search"
-            surface="surface"
-            bind:value={mcpFilter}
-            placeholder="Filter tools..."
-            aria-label="Filter MCP tools"
-            class="h-8 w-52 text-xs"
-          />
-        </div>
 
         {#if mcpPlaybooks.length > 0}
           <div class="grid gap-2.5 sm:grid-cols-2">
@@ -1518,72 +1547,26 @@
             </li>
           {/each}
         </ul>
-      </div>
+        </div>
+      </details>
     {/if}
   </section>
     </Tabs.Content>
 
-    <Tabs.Content value="security" class="space-y-5">
-  <section class="space-y-5">
-    <div class="space-y-1">
-      <h2 class="font-editorial text-xl font-medium tracking-[-0.01em] text-ink">
-        System, Onboarding &amp; Governance
-      </h2>
-      <p class="text-xs text-muted">
-        Local readiness checks, versioned backups, Vault Doctor, AI token limits, MCP permission tiers, and bridge adapters.
-      </p>
-    </div>
-
-    <div class="grid gap-4 lg:grid-cols-2">
-      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <h3 class="font-medium text-ink">Onboarding &amp; Backups</h3>
-            {#if onboarding}
-              <Badge variant={onboarding.ready ? "ok" : "warn"}>
-                {onboarding.ready ? "ready" : "setup needed"}
-              </Badge>
-            {/if}
-          </div>
-          <div class="flex items-center gap-1.5">
-            <Button variant="ghost" size="sm" loading={backingUp} onclick={() => void handleBackupSnapshot()}>
-              <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
-              <span>Backup Snapshot</span>
-            </Button>
-            <Button variant="ghost" size="sm" loading={exportingCfg} onclick={() => void handleExportConfig()}>
-              <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
-              <span>Export Config</span>
-            </Button>
-          </div>
-        </div>
-        {#if onboarding}
-          <ul class="divide-y divide-rule border-t border-rule">
-            {#each onboarding.steps as step (step.id)}
-              <li class="flex items-start justify-between gap-2 py-2">
-                <div class="min-w-0">
-                  <div class="font-medium text-ink">{step.label}</div>
-                  <div class="font-code text-[10px] text-muted">{step.detail}</div>
-                  {#if !step.ok}
-                    <div class="mt-0.5 text-[10px] text-warn">{step.fallback}</div>
-                  {/if}
-                </div>
-                <Badge variant={step.ok ? "ok" : "muted"}>{step.ok ? "ok" : "opt"}</Badge>
-              </li>
-            {/each}
-          </ul>
-        {:else}
-          <p class="text-muted">Connect backend to inspect local readiness.</p>
-        {/if}
-      </div>
-
-      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <h3 class="font-medium text-ink">Vault Doctor</h3>
-            {#if doctorReport}
-              <Badge variant={doctorReport.ok ? "ok" : "danger"}>{doctorReport.summary}</Badge>
-            {/if}
-          </div>
+    <Tabs.Content value="security" class="space-y-3">
+  <section class="space-y-3">
+    <details open class="rounded-[var(--radius-panel)] border border-rule bg-surface text-xs">
+      <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+        <span class="flex items-center gap-2 font-medium text-ink">
+          <span>Vault Doctor</span>
+          {#if doctorReport}
+            <Badge variant={doctorReport.ok ? "ok" : "danger"}>{doctorReport.summary}</Badge>
+          {/if}
+        </span>
+        <span class="font-code text-[11px] text-muted">Vault &amp; FTS5 health</span>
+      </summary>
+      <div class="space-y-3 border-t border-rule p-3.5">
+        <div class="flex justify-end">
           <Button variant="default" size="sm" loading={runningDoctor} onclick={() => void handleRunDoctor()}>
             <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
             <span>Run Doctor</span>
@@ -1607,16 +1590,65 @@
           <p class="text-muted">Click Run Doctor to check vault folders, duplicate titles, and FTS5 index health.</p>
         {/if}
       </div>
+    </details>
 
-      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-medium text-ink">Token Limits &amp; MCP Security</h3>
+    <details class="rounded-[var(--radius-panel)] border border-rule bg-surface text-xs">
+      <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+        <span class="flex items-center gap-2 font-medium text-ink">
+          <span>Onboarding &amp; Backups</span>
+          {#if onboarding}
+            <Badge variant={onboarding.ready ? "ok" : "warn"}>
+              {onboarding.ready ? "ready" : "setup needed"}
+            </Badge>
+          {/if}
+        </span>
+        <span class="font-code text-[11px] text-muted">Readiness, snapshots &amp; export</span>
+      </summary>
+      <div class="space-y-3 border-t border-rule p-3.5">
+        <div class="flex flex-wrap items-center justify-end gap-1.5">
+          <Button variant="ghost" size="sm" loading={backingUp} onclick={() => void handleBackupSnapshot()}>
+            <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Backup Snapshot</span>
+          </Button>
+          <Button variant="ghost" size="sm" loading={exportingCfg} onclick={() => void handleExportConfig()}>
+            <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Export Config</span>
+          </Button>
+        </div>
+        {#if onboarding}
+          <ul class="divide-y divide-rule border-t border-rule">
+            {#each onboarding.steps as step (step.id)}
+              <li class="flex items-start justify-between gap-2 py-2">
+                <div class="min-w-0">
+                  <div class="font-medium text-ink">{step.label}</div>
+                  <div class="font-code text-[10px] text-muted">{step.detail}</div>
+                  {#if !step.ok}
+                    <div class="mt-0.5 text-[10px] text-warn">{step.fallback}</div>
+                  {/if}
+                </div>
+                <Badge variant={step.ok ? "ok" : "muted"}>{step.ok ? "ok" : "opt"}</Badge>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="text-muted">Connect backend to inspect local readiness.</p>
+        {/if}
+      </div>
+    </details>
+
+    <details class="rounded-[var(--radius-panel)] border border-rule bg-surface text-xs">
+      <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+        <span class="flex items-center gap-2 font-medium text-ink">
+          <span>Token Limits &amp; MCP Security</span>
           {#if tokenLedger}
             <Badge variant={tokenLedger.kill_switch ? "danger" : "ok"}>
               {tokenLedger.kill_switch ? "kill-switch ON" : "active"}
             </Badge>
           {/if}
-        </div>
+        </span>
+        <span class="font-code text-[11px] text-muted">Daily budget &amp; permission tiers</span>
+      </summary>
+      <div class="space-y-3 border-t border-rule p-3.5">
         {#if !tokenLedger && mcpPermissions.length === 0}
           <p class="text-muted">Connect backend to view token limits and MCP permissions.</p>
         {/if}
@@ -1653,9 +1685,16 @@
           </div>
         {/if}
       </div>
+    </details>
 
-      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
-        <h3 class="font-medium text-ink">Universal Bridge &amp; Playbooks</h3>
+    <details class="rounded-[var(--radius-panel)] border border-rule bg-surface text-xs">
+      <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+        <span class="font-medium text-ink">Universal Bridge &amp; Playbooks</span>
+        <span class="font-code text-[11px] text-muted tabular-nums">
+          {bridgeAdapters.length} adapters, {deterministicPlaybooks.length} playbooks
+        </span>
+      </summary>
+      <div class="space-y-3 border-t border-rule p-3.5">
         {#if bridgeAdapters.length === 0 && deterministicPlaybooks.length === 0}
           <p class="text-muted">Connect backend to view bridge adapters and playbooks.</p>
         {/if}
@@ -1689,23 +1728,27 @@
           </div>
         {/if}
       </div>
-    </div>
+    </details>
 
-    <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <h3 class="font-medium text-ink">mcp2cli (Token Saver) &amp; csl-core Policy Audit</h3>
+    <details class="rounded-[var(--radius-panel)] border border-rule bg-surface text-xs">
+      <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+        <span class="flex items-center gap-2 font-medium text-ink">
+          <span>mcp2cli &amp; csl-core Policy Audit</span>
           {#if cslAudit}
             <Badge variant={cslAudit.ok ? "ok" : "danger"}>
               {cslAudit.ok ? "policy ok" : "issues found"}
             </Badge>
           {/if}
+        </span>
+        <span class="font-code text-[11px] text-muted">CLI wrappers &amp; security audit</span>
+      </summary>
+      <div class="space-y-3 border-t border-rule p-3.5">
+        <div class="flex justify-end">
+          <Button variant="default" size="sm" loading={runningAudit} onclick={() => void handleRunCslAudit()}>
+            <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Run Policy Audit</span>
+          </Button>
         </div>
-        <Button variant="default" size="sm" loading={runningAudit} onclick={() => void handleRunCslAudit()}>
-          <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
-          <span>Run Policy Audit</span>
-        </Button>
-      </div>
 
       {#if mcp2cliReport}
         <div class="space-y-1.5">
@@ -1751,7 +1794,8 @@
           {/each}
         </ul>
       {/if}
-    </div>
+      </div>
+    </details>
   </section>
     </Tabs.Content>
   </Tabs.Root>
