@@ -263,12 +263,12 @@ async function runHttpSmoke(vaultDir: string) {
 		const catRes = (await (await fetch(`${baseUrl}/api/mcp/catalog`)).json()) as {
 			counts: { tools: number; playbooks: number };
 		};
-		assert(catRes.counts.tools === 20 && catRes.counts.playbooks === 4, "mcp catalog counts");
+		assert(catRes.counts.tools === 28 && catRes.counts.playbooks === 4, "mcp catalog counts");
 		const reidxRes = (await (
 			await fetch(`${baseUrl}/api/reindex`, { method: "POST" })
 		).json()) as { ok: boolean; indexed: number };
 		assert(reidxRes.ok && typeof reidxRes.indexed === "number", "reindex ok");
-		check("GET /api/mcp/catalog (20/4) + POST /api/reindex");
+		check("GET /api/mcp/catalog (28/4) + POST /api/reindex");
 
 		// 15. GET /api/events (SSE connected)
 		const ac = new AbortController();
@@ -744,7 +744,7 @@ async function runMcpSmoke(vaultDir: string) {
 
 	const listResp = JSON.parse(lines[1]) as { id: number; result?: { tools?: { name: string }[] } };
 	const tools = listResp.result?.tools ?? [];
-	assert(listResp.id === 2 && tools.length === 20, `mcp tools/list expected 20 tools, got ${tools.length}`);
+	assert(listResp.id === 2 && tools.length === 28, `mcp tools/list expected 28 tools, got ${tools.length}`);
 
 	const promptsResp = JSON.parse(lines[2]) as {
 		id: number;
@@ -769,6 +769,27 @@ try {
 	console.log(`Running Taku v0.9.0-beta live E2E smoke on ${baseUrl} (vault: ${tempVault})`);
 	await runHttpSmoke(tempVault);
 	await runMcpSmoke(tempVault);
+
+	// Unified taku CLI smoke against the same isolated sandbox vault
+	const cliDoc = Bun.spawnSync(["bun", "scripts/taku-cli.ts", "doctor", "--json"], {
+		env: { ...process.env, TAKU_VAULT_DIR: tempVault },
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	assert(cliDoc.exitCode === 0, `taku cli doctor exit ${cliDoc.exitCode}`);
+	const cliDocJson = JSON.parse(new TextDecoder().decode(cliDoc.stdout)) as { ok: boolean };
+	assert(cliDocJson.ok === true, "taku cli doctor ok");
+
+	const cliAudit = Bun.spawnSync(["bun", "scripts/taku-cli.ts", "audit", "--json"], {
+		env: { ...process.env, TAKU_VAULT_DIR: tempVault },
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	assert(cliAudit.exitCode === 0, `taku cli audit exit ${cliAudit.exitCode}`);
+	const cliAuditJson = JSON.parse(new TextDecoder().decode(cliAudit.stdout)) as { ok: boolean };
+	assert(cliAuditJson.ok === true, "taku cli audit ok");
+	console.log("  [ok] live taku CLI smoke (doctor --json, audit --json)");
+
 	console.log("ALL LIVE E2E CHECKS PASSED");
 } finally {
 	rmSync(tempVault, { recursive: true, force: true });

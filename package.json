@@ -10,6 +10,7 @@
 		"setup:tools": "bun scripts/setup-tools.ts",
 		"studio": "bun scripts/studio.ts",
 		"mcp": "bun server/src/mcp.ts",
+		"taku": "bun scripts/taku-cli.ts",
 		"server:dev": "bun --watch server/src/index.ts",
 		"test:e2e": "bun scripts/e2e-smoke.ts",
 		"qa": "bun scripts/qa-audit.ts",

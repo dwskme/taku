@@ -11,7 +11,7 @@ test("MCP catalog matches server/src/mcp.ts registrations 1-for-1", () => {
 	const catalogTools = MCP_TOOLS.map((t) => t.name);
 	const catalogPlaybooks = MCP_PLAYBOOKS.map((p) => p.name);
 
-	expect(toolMatches.length).toBe(20);
+	expect(toolMatches.length).toBe(28);
 	expect(promptMatches.length).toBe(4);
 	expect(catalogTools.sort()).toEqual([...toolMatches].sort());
 	expect(catalogPlaybooks.sort()).toEqual([...promptMatches].sort());

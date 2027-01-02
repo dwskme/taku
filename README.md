@@ -81,32 +81,88 @@ Open `http://localhost:5173` and click **Load Demo Workspace** on Desk (or press
   bun run setup:tools
   ```
 
+## Integration Surfaces — MCP vs CLI vs HTTP API
+
+Pick the lightest surface that fits your workflow:
+
+| Surface | Best For | Command / Entry |
+| :--- | :--- | :--- |
+| **Stdio MCP** (28 tools + 4 playbooks) | Antigravity, Claude Code, Cursor tool calls inside an agent session | `bun run mcp` |
+| **`mcp2cli` Wrapper** | Cutting MCP tool-schema token spend (~96%) with on-demand calls | `mcp2cli --stdio 'bun run mcp' --list` |
+| **Unified `taku` CLI** (`--json`) | Fast zero-daemon terminal scripts, CI checks, cron jobs, human use | `bun run taku -- doctor --json` |
+| **HTTP API + SSE** (`:4177`) | Web UI, webhooks, external dashboards, live event streaming | `bun run --cwd server start` |
+
+### Antigravity MCP Config
+```json
+{
+  "mcpServers": {
+    "taku": {
+      "command": "bun",
+      "args": ["run", "--cwd", "/absolute/path/to/samirkc-studio", "mcp"]
+    }
+  }
+}
+```
+
+### Unified `taku` CLI Quick Reference
+```bash
+bun run taku -- help
+bun run taku -- doctor [--json]          # Check vault folders, duplicates & FTS5 index
+bun run taku -- onboarding [--json]      # Tool readiness & fallback guidance
+bun run taku -- audit [--json]           # csl-core policy scan & token budget check
+bun run taku -- triage [--json]          # Calm max-3 morning focus plan
+bun run taku -- tones [--json]           # List tone/pre-prompt presets
+bun run taku -- launch-kit <slug>        # 4-channel launch kit from recent git commits
+bun run taku -- campaign <slug>          # Export campaign bundle Markdown
+bun run taku -- backup [--json]          # Versioned backup manifest in .taku/backups/
+bun run taku -- search <query>           # Instant SQLite FTS5 vault search
+bun run taku -- playbooks                # Deterministic Yes/No playbooks
+bun run taku -- mcp2cli                  # Copyable low-token mcp2cli commands
+bun run taku -- ai status|probe          # Inspect & probe all LLM providers
+bun run taku -- ai models <id>           # Discover live models from provider endpoint
+bun run taku -- ai test <id>             # Live completion/CLI test with latency (ms)
+```
+
 ## Verification & QA
 
 ```bash
-# Server typecheck + live HTTP/MCP E2E (31 checks + 20 MCP tools + 4 playbooks) + web checks
+# Server unit/security tests + typecheck + live HTTP/MCP/CLI E2E + web checks
+bun test server/src/
 bun run test:all
 
-# Automated QA audit (path hygiene, Radar sanitization, template isolation, dual-mode storyboards)
+# Automated QA audit (path hygiene, Radar sanitization, template isolation)
 bun run qa
 
-# Production frontend build
+# Production frontend build (code-split, zero chunk warnings)
 bun run web:build
 ```
 
-## Beta Testing (`v0.8.0-beta`) & Feedback
+## Thorough Testing Playbook (`v0.9.0-beta`)
 
-If you are trying `v0.8.0-beta`, these are the highest-value areas to test:
-1. First-run `~/StudioVault` bootstrap + **Load Demo Workspace**.
-2. Switching across all **6 themes** and checking legibility/layout on desktop and narrower panes.
-3. Connecting stdio MCP in `~/.gemini/config/mcp_config.json` and running `daily_brief` or `vault_search`.
-4. Radar scanning on your local `~/Development/*` repos (tech stack detection, README sanitization, Git Diff).
-5. Content Studio dual-mode editing, Mood/Style kit generation, and Approval Queue gating.
+Always test against an isolated sandbox vault so your real `~/StudioVault` stays untouched:
 
-Report bugs, papercuts, or workflow ideas at https://github.com/dwskme/taku/issues. Post-0.8 launch-kit enhancements (static `github.io` builder, SVG→PNG raster export, local media render runner, campaign ZIP export, PR gate) are tracked in **Issue #37**.
+```bash
+mkdir -p /tmp/taku-test
+TAKU_VAULT_DIR=/tmp/taku-test bun run --cwd server start
+# In a second terminal:
+bun run --cwd web dev -- --port 5173
+```
+
+1. **Desk (`/`) & Themes:** Toggle `Ink` (dark) ↔ `Paper` (light), check contrast, press `?` for Shortcuts modal (`Esc` to close).
+2. **Radar (`/radar`) & Board (`/board`):** Test Search/Filter, Add Project (Git URL import), Duplicate Detector, Kanban bounded scroll.
+3. **Studio (`/studio`):** Test Tone Preset + `Pre-prompt` toggle, `Critique` scorecard (5 axes + 3 personas + `Apply hook`), Obsidian conflict banner.
+4. **Library (`/library`):** Test Quick Ingest form + Knowledge Graph `nodes·edges` badge.
+5. **Visual (`/visual`) & Media (`/media`):** Click `Social OG Card (1200×630)` preset + Lightbox Zoom; pick `30s style` + `Voiceover Script`.
+6. **Settings (`/settings`):**
+   - **LLM Provider Workbench:** click **Models** and **Live Test** on local/remote providers, add a custom `openai-compat` provider, verify `Save Routing`.
+   - **System & Governance:** click **Test Providers**, **Run Doctor**, **Backup Snapshot**, **Export Config**, **Run Policy Audit**, and toggle **Kill-Switch**.
+7. **Responsive:** Check `768×900` (tablet drawer) and `375×812` (zero horizontal overflow).
+
+Report bugs or feedback at https://github.com/dwskme/taku/issues.
 
 ## Documentation
 - [docs/PROJECT.md](docs/PROJECT.md) — product spec, modules, browser-first & CLI toolbelt, Phases 0–12 roadmap
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — vault schemas, SQLite FTS5, Bun/Hono/MCP & Antigravity Pro contracts
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — vault schemas, SQLite FTS5, Bun/Hono/MCP & Antigravity contracts
 - [docs/DECISIONS.md](docs/DECISIONS.md) — ADRs (including ADR-009) and reversal triggers
+- [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md) · [NOTICE](NOTICE) · [LICENSE](LICENSE)
 - [taku.example.toml](taku.example.toml) — portable local configuration template

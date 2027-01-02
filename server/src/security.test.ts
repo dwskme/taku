@@ -38,8 +38,11 @@ describe("horizon security & governance (#66)", () => {
 
 	test("classifies MCP permission tiers and blocks path traversal", () => {
 		expect(getToolPermissionTier("vault_search")).toBe("read");
+		expect(getToolPermissionTier("vault_doctor")).toBe("read");
+		expect(getToolPermissionTier("security_audit")).toBe("read");
 		expect(getToolPermissionTier("task_manage")).toBe("local-write");
 		expect(getToolPermissionTier("publish_site")).toBe("external-gated");
+		expect(getToolPermissionTier("bridge_publish_queue")).toBe("external-gated");
 		expect(() => validateSlug("../etc/passwd")).toThrow();
 		expect(() => checkFileConflict("/tmp/vault", "../../etc/passwd", 0)).toThrow();
 	});
