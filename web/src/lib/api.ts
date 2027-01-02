@@ -2092,3 +2092,30 @@ export async function renderVisualPreset(payload: {
     },
   );
 }
+
+export interface VideoStylePreset {
+  id: string;
+  name: string;
+  duration_sec: number;
+  engine: "vhs" | "hyperframes" | "ffmpeg";
+  hint: string;
+  beats: Array<{ time: string; label: string; copy: string }>;
+}
+
+export async function fetchMediaStyles(): Promise<ApiResult<VideoStylePreset[]>> {
+  return requestJson<VideoStylePreset[]>("/api/media/styles");
+}
+
+export async function generateVoiceoverScript(payload: {
+  title: string;
+  beats: Array<{ time: string; label: string; copy: string }>;
+}): Promise<ApiResult<{ markdown: string; estimated_sec: number; word_count: number }>> {
+  return requestJson<{ markdown: string; estimated_sec: number; word_count: number }>(
+    "/api/media/voiceover-script",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
