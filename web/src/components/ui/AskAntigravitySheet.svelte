@@ -18,13 +18,33 @@
     Zap,
   } from "lucide-svelte";
   import { toast } from "svelte-sonner";
-  import { type AiEffort, type AiTier, type AiToolEvent, streamAiPrompt } from "../../lib/api";
+  import {
+    type AiEffort,
+    type AiProviderKind,
+    type AiRoutingPolicy,
+    type AiTier,
+    type AiToolEvent,
+    fetchAiRouting,
+    saveAiRouting,
+    streamAiPrompt,
+  } from "../../lib/api";
   import { cn } from "../../lib/cn";
   import { app } from "../../lib/state.svelte";
   import Badge from "./Badge.svelte";
   import Button from "./Button.svelte";
   import ProjectPill from "./ProjectPill.svelte";
+  import SelectMenu from "./SelectMenu.svelte";
   import Textarea from "./Textarea.svelte";
+
+  const PROVIDER_OPTIONS: Array<{ value: AiProviderKind; label: string; hint: string }> = [
+    { value: "instant", label: "Instant (0 quota)", hint: "Deterministic local engine" },
+    { value: "ollama", label: "Ollama (local)", hint: "127.0.0.1:11434" },
+    { value: "mlx-serve", label: "mlx-serve (local)", hint: "127.0.0.1:8080" },
+    { value: "rapid-mlx", label: "Rapid-MLX (local)", hint: "127.0.0.1:8081" },
+    { value: "agy", label: "Antigravity CLI", hint: "Pro quota" },
+    { value: "claude", label: "Claude CLI", hint: "Pro quota" },
+    { value: "codex", label: "Codex CLI", hint: "Pro quota" },
+  ];
 
   const TIERS: ReadonlyArray<{ id: AiTier; label: string; hint: string }> = [
     { id: "auto", label: "Auto", hint: "0 quota when possible" },
@@ -49,6 +69,35 @@
   let streaming = $state(false);
   let copied = $state(false);
   let controller: AbortController | null = null;
+  let routing = $state<AiRoutingPolicy | null>(null);
+  let activeProvider = $derived<AiProviderKind>(routing?.active_provider ?? "instant");
+  let activeProviderHint = $derived(
+    PROVIDER_OPTIONS.find((p) => p.value === activeProvider)?.hint ?? "Local first",
+  );
+
+  $effect(() => {
+    if (!app.askOpen) return;
+    let active = true;
+    void fetchAiRouting().then((res) => {
+      if (active && res.ok) routing = res.data;
+    });
+    return () => {
+      active = false;
+    };
+  });
+
+  async function handleHotSwap(next: string) {
+    const provider = next as AiProviderKind;
+    const res = await saveAiRouting({ active_provider: provider });
+    if (res.ok) {
+      routing = res.data;
+      toast.success(`Swapped default model to ${provider}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Hot-swap failed (${res.status})`);
+    }
+  }
 
   $effect(() => {
     if (app.askOpen && app.askPrompt) {
@@ -210,6 +259,21 @@
                 </button>
               {/each}
             </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-sunken/70 px-2.5 py-1.5">
+            <div class="flex items-center gap-2">
+              <span class="font-code text-[10px] uppercase tracking-wider text-muted">Hot-swap</span>
+              <div class="w-44">
+                <SelectMenu
+                  value={activeProvider}
+                  options={PROVIDER_OPTIONS.map((p) => ({ value: p.value, label: p.label }))}
+                  ariaLabel="Hot-swap AI provider"
+                  onchange={(v) => void handleHotSwap(v)}
+                />
+              </div>
+            </div>
+            <span class="font-code text-[10px] text-muted">{activeProviderHint}</span>
           </div>
 
           <Textarea

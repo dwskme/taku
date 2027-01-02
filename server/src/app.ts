@@ -6,6 +6,12 @@ import { streamSSE } from "hono/streaming";
 import { readDailyBrief, readKirokuStatus, updateDailyFocus } from "./adapters.ts";
 import { handleAiPrompt } from "./ai.ts";
 import {
+	type AiRoutingPolicy,
+	loadAiRouting,
+	probeAiProviders,
+	saveAiRouting,
+} from "./ai-routing.ts";
+import {
 	addRssFeed,
 	clipUrlToLibrary,
 	deleteRssFeed,
@@ -883,6 +889,23 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const result = deleteTone(config.vaultPath, slug);
 		emitEvent("vault.changed", { event: "tone_deleted", slug: result.deleted });
 		return c.json(result);
+	});
+
+	app.get("/api/ai/routing", (c) => {
+		return c.json(loadAiRouting(config.vaultPath));
+	});
+
+	app.put("/api/ai/routing", async (c) => {
+		const body = (await c.req.json()) as Partial<AiRoutingPolicy>;
+		const policy = saveAiRouting(config.vaultPath, body);
+		emitEvent("settings.updated", { scope: "ai_routing" });
+		return c.json(policy);
+	});
+
+	app.post("/api/ai/probe", async (c) => {
+		const policy = loadAiRouting(config.vaultPath);
+		const results = await probeAiProviders(policy);
+		return c.json({ ok: true, results });
 	});
 
 	app.post("/api/ai/prompt", (c) => handleAiPrompt(c, config, db));

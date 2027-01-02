@@ -16,7 +16,12 @@
   import Badge from "../components/ui/Badge.svelte";
   import Button from "../components/ui/Button.svelte";
   import Input from "../components/ui/Input.svelte";
+  import SelectMenu from "../components/ui/SelectMenu.svelte";
   import {
+    type AiProbeResult,
+    type AiProviderKind,
+    type AiRoutingPolicy,
+    type AiTaskKind,
     type McpPlaybookDescriptor,
     type McpToolDescriptor,
     type PluginCatalogEntry,
@@ -26,10 +31,13 @@
     type ToolStatus,
     createPlugin,
     deletePlugin,
+    fetchAiRouting,
     fetchMcpCatalog,
     fetchPlugins,
     fetchSettings,
     fetchToolsStatus,
+    probeAiProviders,
+    saveAiRouting,
     saveSettings,
     slugifyTitle,
     streamToolInstall,
@@ -181,13 +189,71 @@
   let newPluginKind = $state("mcp");
   let addingPlugin = $state(false);
 
+  const AI_PROVIDERS: Array<{ value: AiProviderKind; label: string }> = [
+    { value: "instant", label: "Instant (0 quota)" },
+    { value: "ollama", label: "Ollama" },
+    { value: "mlx-serve", label: "mlx-serve" },
+    { value: "rapid-mlx", label: "Rapid-MLX" },
+    { value: "agy", label: "Antigravity CLI" },
+    { value: "claude", label: "Claude CLI" },
+    { value: "codex", label: "Codex CLI" },
+  ];
+  const AI_TASKS: Array<{ id: AiTaskKind; label: string }> = [
+    { id: "triage", label: "Triage" },
+    { id: "draft", label: "Draft" },
+    { id: "critique", label: "Critique" },
+    { id: "diagram", label: "Diagram" },
+    { id: "video_script", label: "Video Script" },
+    { id: "log_fix", label: "Log Fix" },
+    { id: "research", label: "Research" },
+  ];
+
+  let aiRouting = $state<AiRoutingPolicy | null>(null);
+  let savingRouting = $state(false);
+  let probingAi = $state(false);
+  let aiProbes = $state<AiProbeResult[]>([]);
+
+  async function handleSaveRouting() {
+    if (!aiRouting) return;
+    savingRouting = true;
+    const res = await saveAiRouting(aiRouting);
+    savingRouting = false;
+    if (res.ok) {
+      aiRouting = res.data;
+      toast.success("AI routing policy saved");
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Save failed (${res.status})`);
+    }
+  }
+
+  async function handleProbeAi() {
+    probingAi = true;
+    const res = await probeAiProviders();
+    probingAi = false;
+    if (res.ok) {
+      aiProbes = res.data.results;
+      const up = aiProbes.filter((p) => p.available).length;
+      toast.success(`Probed ${aiProbes.length} providers (${up} ready)`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Probe failed (${res.status})`);
+    }
+  }
+
   async function loadAll() {
-    const [settingsRes, toolsRes, pluginsRes, mcpRes] = await Promise.all([
+    const [settingsRes, toolsRes, pluginsRes, mcpRes, routingRes] = await Promise.all([
       fetchSettings(),
       fetchToolsStatus(),
       fetchPlugins(),
       fetchMcpCatalog(),
+      fetchAiRouting(),
     ]);
+    if (routingRes.ok) {
+      aiRouting = routingRes.data;
+    }
 
     offline = !settingsRes.ok && settingsRes.offline;
     if (settingsRes.ok) {
@@ -793,6 +859,94 @@
     {/if}
 
     <pre class="overflow-x-auto rounded-[var(--radius-panel)] border border-rule bg-sunken p-4 font-code text-xs leading-relaxed text-ink-2">{mcpConfigSnippet}</pre>
+
+    {#if aiRouting}
+      <div class="space-y-4 border-t border-rule pt-6">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-0.5">
+            <h3 class="text-xs font-medium text-ink">AI Routing Matrix &amp; Thresholds</h3>
+            <p class="font-code text-[11px] text-muted">
+              Local-first routing with 1-click hot-swap (`ollama`, `mlx-serve`, `rapid-mlx`, `agy`, `claude`, `codex`)
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <Button variant="ghost" size="sm" loading={probingAi} onclick={() => void handleProbeAi()}>
+              <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Test Providers</span>
+            </Button>
+            <Button variant="accent" size="sm" loading={savingRouting} onclick={() => void handleSaveRouting()}>
+              <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Save Routing</span>
+            </Button>
+          </div>
+        </div>
+
+        <div class="divide-y divide-rule rounded-[var(--radius-panel)] border border-rule bg-surface">
+          {#each AI_TASKS as task (task.id)}
+            <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="font-medium text-ink">{task.label}</div>
+                <div class="font-code text-[11px] text-muted">{aiRouting.matrix[task.id].hint}</div>
+              </div>
+              <div class="w-44 shrink-0">
+                <SelectMenu
+                  value={aiRouting.matrix[task.id].provider}
+                  options={AI_PROVIDERS}
+                  ariaLabel={`${task.label} provider`}
+                  onchange={(v) => {
+                    if (!aiRouting) return;
+                    aiRouting.matrix[task.id].provider = v as AiProviderKind;
+                  }}
+                />
+              </div>
+            </div>
+          {/each}
+        </div>
+
+        <div class="grid gap-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-3.5 text-xs sm:grid-cols-3">
+          <label class="space-y-1">
+            <span class="font-code text-[11px] text-muted">Max local chars</span>
+            <input
+              type="number"
+              bind:value={aiRouting.thresholds.max_local_chars}
+              class="h-8 w-full rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 text-xs text-ink"
+            />
+          </label>
+          <label class="space-y-1">
+            <span class="font-code text-[11px] text-muted">Daily Pro cap</span>
+            <input
+              type="number"
+              bind:value={aiRouting.thresholds.daily_pro_calls_cap}
+              class="h-8 w-full rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 text-xs text-ink"
+            />
+          </label>
+          <label class="flex items-center gap-2 pt-4 text-xs text-ink-2">
+            <input
+              type="checkbox"
+              bind:checked={aiRouting.thresholds.auto_escalate_to_pro}
+              class="h-3.5 w-3.5 accent-accent"
+            />
+            <span>Auto-escalate overflow to Pro</span>
+          </label>
+        </div>
+
+        {#if aiProbes.length > 0}
+          <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {#each aiProbes as probe (probe.provider)}
+              <div class="flex items-start justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-surface p-2.5 text-xs">
+                <div class="min-w-0">
+                  <div class="font-code font-medium text-ink">{probe.provider}</div>
+                  <div class="truncate text-[11px] text-muted">{probe.detail}</div>
+                </div>
+                <Badge variant={probe.available ? "ok" : "muted"}>
+                  {probe.available ? "ready" : "off"}
+                </Badge>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
 
     {#if mcpTools.length > 0 || mcpPlaybooks.length > 0}
       <div class="space-y-4 border-t border-rule pt-6">
