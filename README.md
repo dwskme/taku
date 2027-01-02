@@ -148,15 +148,16 @@ TAKU_VAULT_DIR=/tmp/taku-test bun run --cwd server start
 bun run --cwd web dev -- --port 5173
 ```
 
-1. **Desk (`/`) & Themes:** Toggle `Ink` (dark) ↔ `Paper` (light), check contrast, press `?` for Shortcuts modal (`Esc` to close).
-2. **Radar (`/radar`) & Board (`/board`):** Test Search/Filter, Add Project (Git URL import), Duplicate Detector, Kanban bounded scroll.
-3. **Studio (`/studio`):** Test Tone Preset + `Pre-prompt` toggle, `Critique` scorecard (5 axes + 3 personas + `Apply hook`), Obsidian conflict banner.
-4. **Library (`/library`):** Test Quick Ingest form + Knowledge Graph `nodes·edges` badge.
-5. **Visual (`/visual`) & Media (`/media`):** Click `Social OG Card (1200×630)` preset + Lightbox Zoom; pick `30s style` + `Voiceover Script`.
-6. **Settings (`/settings`):**
-   - **LLM Provider Workbench:** click **Models** and **Live Test** on local/remote providers, add a custom `openai-compat` provider, verify `Save Routing`.
-   - **System & Governance:** click **Test Providers**, **Run Doctor**, **Backup Snapshot**, **Export Config**, **Run Policy Audit**, and toggle **Kill-Switch**.
-7. **Responsive:** Check `768×900` (tablet drawer) and `375×812` (zero horizontal overflow).
+1. **Desk (`/`) & Themes:** Toggle softened `Ink` (slate dark) ↔ `Paper` (warm stone light), check contrast, press `?` for Shortcuts modal (`Esc` to close).
+2. **Radar (`/radar`):** Test **Discover & Import** picker (selective checkboxes, persistent **Ignore/Unignore**, **Ignored (N)** badge, **Remove All Duplicates**), Search/Filter, Add Project (Git URL import).
+3. **Board (`/board`) & Multi-Turn Chat:** Click **Run** on any task card to test the 0-token Decision-Tree runner with inline **Approve & Queue / Mark Done / Skip** buttons; test multi-turn chat history and Mode hints (`Quick Action`, `Story Draft`, `Deep Tech`, `Review`, `Task Runner`).
+4. **Studio (`/studio`):** Toggle **Draft Assistant** (1-line "When to use" hints per style), test Tone Preset + `Pre-prompt`, `Critique` scorecard (5 axes + 3 personas + `Apply hook`), Obsidian conflict banner.
+5. **Library (`/library`):** Test Quick Ingest form + Knowledge Graph `nodes·edges` badge.
+6. **Visual (`/visual`) & Media (`/media`):** Click `Social OG Card (1200×630)` preset + Lightbox Zoom; check tabbed Media Lab (`Storyboard & Voice`, `Assets`, `Render Jobs`), `30s style` + `Voiceover Script`.
+7. **Settings (`/settings`):** Check 4 tabs (`AI & Plugins`, `General & Theme`, `Tools & CLI`, `Security & Doctor`):
+   - **LLM Provider Workbench:** click **Models** / **Live Test**, pick exact `agy`/`claude`/`codex` model preset chips, add a custom `openai-compat` provider, verify `Save Routing`.
+   - **Security & Doctor:** click **Test Providers**, **Run Doctor**, **Backup Snapshot**, **Export Config**, **Run Policy Audit**, and toggle **Kill-Switch**.
+8. **Responsive:** Check `768×900` (tablet drawer) and `375×812` (zero horizontal overflow).
 
 Report bugs or feedback at https://github.com/dwskme/taku/issues.
 
