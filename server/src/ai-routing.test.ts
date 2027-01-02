@@ -197,4 +197,20 @@ describe("ai-routing workbench", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	test("changing ollama.default_model syncs route matrix rows pointing to previous default (#72)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "taku-routing-sync-"));
+		try {
+			const base = loadAiRouting(dir);
+			const ollama = base.providers.find((p) => p.id === "ollama")!;
+			const updated = saveAiRouting(dir, {
+				providers: [{ ...ollama, default_model: "qwen3.5:4b" }],
+			});
+			expect(updated.matrix.draft.model).toBe("qwen3.5:4b");
+			expect(updated.matrix.diagram.model).toBe("qwen3.5:4b");
+			expect(updated.matrix.video_script.model).toBe("qwen3.5:4b");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });

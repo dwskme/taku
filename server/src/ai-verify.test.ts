@@ -169,3 +169,66 @@ test("taku-cli launch-kit prints 4 channels and ai test exits 1 on failure (#73,
 		rmSync(vault, { recursive: true, force: true });
 	}
 });
+
+test("local Ollama stream sends think:false and closes cleanly on done:true (#72)", async () => {
+	const vault = mkdtempSync(join(tmpdir(), "taku-ollama-stream-"));
+	const { createApp } = await import("./app");
+	const { defaultAiRouting } = await import("./ai-routing");
+	ensureVaultDirs(vault);
+	const db = openReadyDb(join(vault, ".taku", "taku.db"));
+
+	const base = defaultAiRouting();
+	const ollama = base.providers.find((p) => p.id === "ollama")!;
+	saveAiRouting(vault, {
+		providers: [{ ...ollama, default_model: "qwen3.5:4b" }],
+	});
+
+	let capturedBody: Record<string, unknown> = {};
+	const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
+		_input: RequestInfo | URL,
+		init?: RequestInit,
+	) => {
+		capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+		const stream = new ReadableStream({
+			start(controller) {
+				const enc = new TextEncoder();
+				controller.enqueue(enc.encode('{"response":"Hello ","done":false}\n'));
+				controller.enqueue(enc.encode('{"response":"world","done":true}\n'));
+				// Intentionally leave stream open after done:true to verify reader breaks cleanly without hanging.
+			},
+		});
+		return new Response(stream, { status: 200 });
+	}) as typeof fetch);
+
+	try {
+		const app = createApp(
+			{
+				...resolveConfig(),
+				vaultPath: vault,
+				dbPath: join(vault, ".taku", "taku.db"),
+				configPath: join(vault, "taku.toml"),
+				port: 0,
+				devRoots: [],
+				agyBin: "/nonexistent/agy",
+			},
+			db,
+		);
+
+		const res = await app.request("/api/ai/prompt", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ prompt: "Say hi", tier: "local" }),
+		});
+		expect(res.status).toBe(200);
+		const sse = await res.text();
+		expect(capturedBody.model).toBe("qwen3.5:4b");
+		expect(capturedBody.think).toBe(false);
+		expect(sse).toContain("Hello ");
+		expect(sse).toContain("world");
+		expect(sse).toContain("event: done");
+	} finally {
+		fetchSpy.mockRestore();
+		db.close();
+		rmSync(vault, { recursive: true, force: true });
+	}
+});
