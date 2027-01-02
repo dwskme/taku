@@ -1816,10 +1816,25 @@ export type AiProviderKind =
   | "ollama"
   | "mlx-serve"
   | "rapid-mlx"
+  | "lmstudio"
   | "agy"
   | "claude"
   | "codex"
-  | "openai-compat";
+  | "openai-compat"
+  | (string & {});
+
+export interface AiProviderProfile {
+  id: string;
+  name: string;
+  kind: "builtin" | "local-http" | "openai-compat" | "cli";
+  base_url: string;
+  default_model: string;
+  api_key_env: string;
+  temperature: number;
+  max_tokens: number;
+  timeout_ms: number;
+  enabled: boolean;
+}
 
 export type AiTaskKind =
   | "triage"
@@ -1838,12 +1853,59 @@ export interface AiRoutingPolicy {
     mlx_serve: string;
     rapid_mlx: string;
   };
+  providers: AiProviderProfile[];
   matrix: Record<AiTaskKind, { provider: AiProviderKind; model: string; hint: string }>;
   thresholds: {
     max_local_chars: number;
     auto_escalate_to_pro: boolean;
     daily_pro_calls_cap: number;
   };
+}
+
+export interface ModelDiscoveryResult {
+  ok: boolean;
+  models: string[];
+  latency_ms: number;
+  detail: string;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  latency_ms: number;
+  reply_preview: string;
+  error?: string;
+}
+
+export interface Mcp2CliReport {
+  mcp2cli_installed: boolean;
+  install_hint: string;
+  commands: Array<{ id: string; label: string; command: string; token_saving_note: string }>;
+}
+
+export interface CslAuditReport {
+  ok: boolean;
+  csl_installed: boolean;
+  checks: Array<{ id: string; label: string; status: "ok" | "warn" | "fail"; detail: string }>;
+}
+
+export async function discoverProviderModels(id: string): Promise<ApiResult<ModelDiscoveryResult>> {
+  return requestJson<ModelDiscoveryResult>(`/ai/providers/${encodeURIComponent(id)}/models`, {
+    method: "POST",
+  });
+}
+
+export async function testProviderCompletion(id: string): Promise<ApiResult<ProviderTestResult>> {
+  return requestJson<ProviderTestResult>(`/ai/providers/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+  });
+}
+
+export async function fetchMcp2CliCommands(): Promise<ApiResult<Mcp2CliReport>> {
+  return requestJson<Mcp2CliReport>("/security/mcp2cli");
+}
+
+export async function runCslPolicyAudit(): Promise<ApiResult<CslAuditReport>> {
+  return requestJson<CslAuditReport>("/security/csl-audit");
 }
 
 export interface AiProbeResult {

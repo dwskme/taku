@@ -71,8 +71,19 @@
   let controller: AbortController | null = null;
   let routing = $state<AiRoutingPolicy | null>(null);
   let activeProvider = $derived<AiProviderKind>(routing?.active_provider ?? "instant");
+  let hotSwapOptions = $derived.by(() => {
+    const enabled = (routing?.providers ?? []).filter((p) => p.enabled);
+    if (enabled.length > 0) {
+      return enabled.map((p) => ({
+        value: p.id,
+        label: p.name,
+        hint: p.default_model ? `${p.kind} · ${p.default_model}` : p.kind,
+      }));
+    }
+    return PROVIDER_OPTIONS;
+  });
   let activeProviderHint = $derived(
-    PROVIDER_OPTIONS.find((p) => p.value === activeProvider)?.hint ?? "Local first",
+    hotSwapOptions.find((p) => p.value === activeProvider)?.hint ?? "Local first",
   );
 
   $effect(() => {
@@ -88,7 +99,11 @@
 
   async function handleHotSwap(next: string) {
     const provider = next as AiProviderKind;
-    const res = await saveAiRouting({ active_provider: provider });
+    const matched = routing?.providers?.find((p) => p.id === provider);
+    const res = await saveAiRouting({
+      active_provider: provider,
+      ...(matched?.default_model ? { active_model: matched.default_model } : {}),
+    });
     if (res.ok) {
       routing = res.data;
       toast.success(`Swapped default model to ${provider}`);
@@ -267,7 +282,7 @@
               <div class="w-44">
                 <SelectMenu
                   value={activeProvider}
-                  options={PROVIDER_OPTIONS.map((p) => ({ value: p.value, label: p.label }))}
+                  options={hotSwapOptions.map((p) => ({ value: p.value, label: p.label }))}
                   ariaLabel="Hot-swap AI provider"
                   onchange={(v) => void handleHotSwap(v)}
                 />

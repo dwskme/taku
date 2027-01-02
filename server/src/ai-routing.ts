@@ -6,10 +6,12 @@ export type AiProviderKind =
 	| "ollama"
 	| "mlx-serve"
 	| "rapid-mlx"
+	| "lmstudio"
 	| "agy"
 	| "claude"
 	| "codex"
-	| "openai-compat";
+	| "openai-compat"
+	| (string & {});
 
 export type AiTaskKind =
 	| "triage"
@@ -19,6 +21,19 @@ export type AiTaskKind =
 	| "video_script"
 	| "log_fix"
 	| "research";
+
+export interface AiProviderProfile {
+	id: string;
+	name: string;
+	kind: "builtin" | "local-http" | "openai-compat" | "cli";
+	base_url: string;
+	default_model: string;
+	api_key_env: string;
+	temperature: number;
+	max_tokens: number;
+	timeout_ms: number;
+	enabled: boolean;
+}
 
 export interface AiTaskRoute {
 	provider: AiProviderKind;
@@ -42,6 +57,7 @@ export interface AiRoutingPolicy {
 	active_provider: AiProviderKind;
 	active_model: string;
 	endpoints: AiEndpoints;
+	providers: AiProviderProfile[];
 	matrix: Record<AiTaskKind, AiTaskRoute>;
 	thresholds: AiThresholds;
 }
@@ -53,6 +69,133 @@ export interface AiProbeResult {
 	detail: string;
 }
 
+export interface ModelDiscoveryResult {
+	ok: boolean;
+	models: string[];
+	latency_ms: number;
+	detail: string;
+}
+
+export interface ProviderTestResult {
+	ok: boolean;
+	latency_ms: number;
+	reply_preview: string;
+	error?: string;
+}
+
+export function defaultAiProviders(): AiProviderProfile[] {
+	return [
+		{
+			id: "instant",
+			name: "Instant (Rule Engine)",
+			kind: "builtin",
+			base_url: "",
+			default_model: "rule-engine",
+			api_key_env: "",
+			temperature: 0,
+			max_tokens: 0,
+			timeout_ms: 1000,
+			enabled: true,
+		},
+		{
+			id: "ollama",
+			name: "Ollama (Local)",
+			kind: "local-http",
+			base_url: "http://127.0.0.1:11434",
+			default_model: "qwen2.5:7b",
+			api_key_env: "",
+			temperature: 0.4,
+			max_tokens: 1024,
+			timeout_ms: 15000,
+			enabled: true,
+		},
+		{
+			id: "mlx-serve",
+			name: "mlx-serve (Apple Silicon)",
+			kind: "local-http",
+			base_url: "http://127.0.0.1:8080",
+			default_model: "qwen2.5-coder:7b",
+			api_key_env: "",
+			temperature: 0.3,
+			max_tokens: 1024,
+			timeout_ms: 15000,
+			enabled: true,
+		},
+		{
+			id: "rapid-mlx",
+			name: "Rapid-MLX (Apple Silicon)",
+			kind: "local-http",
+			base_url: "http://127.0.0.1:8081",
+			default_model: "qwen2.5:7b",
+			api_key_env: "",
+			temperature: 0.4,
+			max_tokens: 1024,
+			timeout_ms: 15000,
+			enabled: true,
+		},
+		{
+			id: "lmstudio",
+			name: "LM Studio (Local)",
+			kind: "local-http",
+			base_url: "http://127.0.0.1:1234",
+			default_model: "local-model",
+			api_key_env: "",
+			temperature: 0.4,
+			max_tokens: 1024,
+			timeout_ms: 15000,
+			enabled: false,
+		},
+		{
+			id: "agy",
+			name: "Antigravity CLI",
+			kind: "cli",
+			base_url: "",
+			default_model: "default",
+			api_key_env: "",
+			temperature: 0.4,
+			max_tokens: 2048,
+			timeout_ms: 30000,
+			enabled: true,
+		},
+		{
+			id: "claude",
+			name: "Claude CLI",
+			kind: "cli",
+			base_url: "",
+			default_model: "default",
+			api_key_env: "",
+			temperature: 0.4,
+			max_tokens: 2048,
+			timeout_ms: 30000,
+			enabled: true,
+		},
+		{
+			id: "codex",
+			name: "Codex CLI",
+			kind: "cli",
+			base_url: "",
+			default_model: "default",
+			api_key_env: "",
+			temperature: 0.3,
+			max_tokens: 2048,
+			timeout_ms: 30000,
+			enabled: true,
+		},
+		{
+			id: "openai-compat",
+			name: "OpenAI-Compatible API",
+			kind: "openai-compat",
+			base_url: "https://api.openai.com/v1",
+			default_model: "gpt-4o-mini",
+			api_key_env: "OPENAI_API_KEY",
+			temperature: 0.4,
+			max_tokens: 1024,
+			timeout_ms: 15000,
+			enabled: false,
+		},
+	];
+}
+
 export function defaultAiRouting(): AiRoutingPolicy {
 	return {
 		active_provider: "instant",
@@ -62,6 +205,7 @@ export function defaultAiRouting(): AiRoutingPolicy {
 			mlx_serve: "http://127.0.0.1:8080",
 			rapid_mlx: "http://127.0.0.1:8081",
 		},
+		providers: defaultAiProviders(),
 		matrix: {
 			triage: {
 				provider: "instant",
@@ -111,6 +255,72 @@ function routingFile(vaultPath: string): string {
 	return join(vaultPath, ".taku", "ai-routing.json");
 }
 
+function sanitizeProvider(
+	raw: Partial<AiProviderProfile>,
+	fallback?: AiProviderProfile,
+): AiProviderProfile | null {
+	const id = (raw.id ?? fallback?.id ?? "").trim();
+	if (!id) return null;
+	const kind =
+		raw.kind === "builtin" ||
+		raw.kind === "local-http" ||
+		raw.kind === "openai-compat" ||
+		raw.kind === "cli"
+			? raw.kind
+			: (fallback?.kind ?? "openai-compat");
+	return {
+		id,
+		name: (typeof raw.name === "string" && raw.name.trim()) || fallback?.name || id,
+		kind,
+		base_url: typeof raw.base_url === "string" ? raw.base_url.trim() : (fallback?.base_url ?? ""),
+		default_model:
+			typeof raw.default_model === "string"
+				? raw.default_model.trim()
+				: (fallback?.default_model ?? "default"),
+		api_key_env:
+			typeof raw.api_key_env === "string"
+				? raw.api_key_env.trim()
+				: (fallback?.api_key_env ?? ""),
+		temperature:
+			typeof raw.temperature === "number" && Number.isFinite(raw.temperature)
+				? Math.max(0, Math.min(2, raw.temperature))
+				: (fallback?.temperature ?? 0.4),
+		max_tokens:
+			typeof raw.max_tokens === "number" && Number.isFinite(raw.max_tokens)
+				? Math.max(0, Math.round(raw.max_tokens))
+				: (fallback?.max_tokens ?? 1024),
+		timeout_ms:
+			typeof raw.timeout_ms === "number" && Number.isFinite(raw.timeout_ms)
+				? Math.max(500, Math.round(raw.timeout_ms))
+				: (fallback?.timeout_ms ?? 15000),
+		enabled: typeof raw.enabled === "boolean" ? raw.enabled : (fallback?.enabled ?? true),
+	};
+}
+
+function mergeProviders(
+	base: AiProviderProfile[],
+	incoming?: Partial<AiProviderProfile>[],
+): AiProviderProfile[] {
+	if (!Array.isArray(incoming) || incoming.length === 0) return base;
+	const byId = new Map(base.map((p) => [p.id, p]));
+	const ordered: AiProviderProfile[] = [];
+	const seen = new Set<string>();
+
+	for (const item of incoming) {
+		if (!item || typeof item !== "object" || !item.id) continue;
+		const existing = byId.get(item.id);
+		const merged = sanitizeProvider(item, existing);
+		if (merged && !seen.has(merged.id)) {
+			seen.add(merged.id);
+			ordered.push(merged);
+		}
+	}
+	for (const fallback of base) {
+		if (!seen.has(fallback.id)) ordered.push(fallback);
+	}
+	return ordered;
+}
+
 function mergePolicy(base: AiRoutingPolicy, raw: Partial<AiRoutingPolicy>): AiRoutingPolicy {
 	const matrix = { ...base.matrix };
 	if (raw.matrix && typeof raw.matrix === "object") {
@@ -125,14 +335,23 @@ function mergePolicy(base: AiRoutingPolicy, raw: Partial<AiRoutingPolicy>): AiRo
 			}
 		}
 	}
+	const providers = mergeProviders(base.providers, raw.providers);
+	const ollamaProfile = providers.find((p) => p.id === "ollama");
+	const mlxProfile = providers.find((p) => p.id === "mlx-serve");
+	const rapidProfile = providers.find((p) => p.id === "rapid-mlx");
+
 	return {
 		active_provider: raw.active_provider ?? base.active_provider,
 		active_model: typeof raw.active_model === "string" ? raw.active_model : base.active_model,
 		endpoints: {
-			ollama: raw.endpoints?.ollama?.trim() || base.endpoints.ollama,
-			mlx_serve: raw.endpoints?.mlx_serve?.trim() || base.endpoints.mlx_serve,
-			rapid_mlx: raw.endpoints?.rapid_mlx?.trim() || base.endpoints.rapid_mlx,
+			ollama:
+				raw.endpoints?.ollama?.trim() || ollamaProfile?.base_url || base.endpoints.ollama,
+			mlx_serve:
+				raw.endpoints?.mlx_serve?.trim() || mlxProfile?.base_url || base.endpoints.mlx_serve,
+			rapid_mlx:
+				raw.endpoints?.rapid_mlx?.trim() || rapidProfile?.base_url || base.endpoints.rapid_mlx,
 		},
+		providers,
 		matrix,
 		thresholds: {
 			max_local_chars:
@@ -186,13 +405,20 @@ export function resolveRouteForTask(
 	const route = policy.matrix[task];
 	const baseProvider = overrideWithActive ? policy.active_provider : route.provider;
 	const baseModel = overrideWithActive ? policy.active_model : route.model;
+	const matched = policy.providers.find((p) => p.id === baseProvider);
 	const isLocal =
+		matched?.kind === "builtin" ||
+		matched?.kind === "local-http" ||
 		baseProvider === "instant" ||
 		baseProvider === "ollama" ||
 		baseProvider === "mlx-serve" ||
 		baseProvider === "rapid-mlx";
 
-	if (isLocal && policy.thresholds.auto_escalate_to_pro && inputChars > policy.thresholds.max_local_chars) {
+	if (
+		isLocal &&
+		policy.thresholds.auto_escalate_to_pro &&
+		inputChars > policy.thresholds.max_local_chars
+	) {
 		return {
 			provider: "agy",
 			model: "default",
@@ -209,11 +435,25 @@ export function resolveRouteForTask(
 	};
 }
 
-async function pingEndpoint(url: string): Promise<{ ok: boolean; detail: string }> {
+function buildAuthHeaders(profile: AiProviderProfile): Record<string, string> {
+	const headers: Record<string, string> = { Accept: "application/json" };
+	if (profile.api_key_env) {
+		const token = process.env[profile.api_key_env];
+		if (token) headers.Authorization = `Bearer ${token}`;
+	}
+	return headers;
+}
+
+function normalizeOpenAiBase(baseUrl: string): string {
+	const clean = baseUrl.replace(/\/+$/, "");
+	return clean.endsWith("/v1") ? clean : `${clean}/v1`;
+}
+
+async function pingEndpoint(url: string, headers?: Record<string, string>): Promise<{ ok: boolean; detail: string }> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 500);
 	try {
-		const res = await fetch(url, { signal: controller.signal });
+		const res = await fetch(url, { signal: controller.signal, headers });
 		return { ok: res.ok, detail: `HTTP ${res.status}` };
 	} catch (err) {
 		return { ok: false, detail: err instanceof Error ? err.message : "offline" };
@@ -230,64 +470,246 @@ function whichBinary(name: string): string | null {
 	}
 }
 
+export async function discoverProviderModels(
+	profile: AiProviderProfile,
+): Promise<ModelDiscoveryResult> {
+	const start = Date.now();
+	if (profile.kind === "builtin") {
+		return {
+			ok: true,
+			models: [profile.default_model || "rule-engine"],
+			latency_ms: Date.now() - start,
+			detail: "Built-in deterministic engine",
+		};
+	}
+	if (profile.kind === "cli") {
+		const bin = whichBinary(profile.id);
+		return {
+			ok: Boolean(bin),
+			models: bin ? ["default"] : [],
+			latency_ms: Date.now() - start,
+			detail: bin ? `CLI found at ${bin}` : `CLI '${profile.id}' not in PATH`,
+		};
+	}
+	if (!profile.base_url.trim()) {
+		return {
+			ok: false,
+			models: [],
+			latency_ms: Date.now() - start,
+			detail: "No base_url configured",
+		};
+	}
+	if (profile.kind === "openai-compat" && profile.api_key_env && !process.env[profile.api_key_env]) {
+		return {
+			ok: false,
+			models: [],
+			latency_ms: Date.now() - start,
+			detail: `Missing env var ${profile.api_key_env}`,
+		};
+	}
+
+	const isOllama = profile.id === "ollama" || profile.base_url.includes("11434");
+	const url = isOllama
+		? `${profile.base_url.replace(/\/+$/, "")}/api/tags`
+		: `${normalizeOpenAiBase(profile.base_url)}/models`;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 1500);
+	try {
+		const res = await fetch(url, {
+			signal: controller.signal,
+			headers: buildAuthHeaders(profile),
+		});
+		const latency = Date.now() - start;
+		if (!res.ok) {
+			return { ok: false, models: [], latency_ms: latency, detail: `HTTP ${res.status}` };
+		}
+		const data = (await res.json()) as {
+			models?: Array<{ name?: string; id?: string }>;
+			data?: Array<{ id?: string }>;
+		};
+		const models = isOllama
+			? (data.models ?? []).map((m) => m.name || m.id || "").filter(Boolean)
+			: (data.data ?? []).map((m) => m.id || "").filter(Boolean);
+		return {
+			ok: true,
+			models: [...new Set(models)].slice(0, 50),
+			latency_ms: latency,
+			detail: `${models.length} model(s) discovered`,
+		};
+	} catch (err) {
+		return {
+			ok: false,
+			models: [],
+			latency_ms: Date.now() - start,
+			detail: err instanceof Error ? err.message : "offline",
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+export async function testProviderCompletion(
+	profile: AiProviderProfile,
+	prompt = "Reply with OK",
+): Promise<ProviderTestResult> {
+	const start = Date.now();
+	if (profile.kind === "builtin") {
+		return {
+			ok: true,
+			latency_ms: Date.now() - start,
+			reply_preview: "OK (instant built-in engine)",
+		};
+	}
+	if (profile.kind === "cli") {
+		const bin = whichBinary(profile.id);
+		if (!bin) {
+			return {
+				ok: false,
+				latency_ms: Date.now() - start,
+				reply_preview: "",
+				error: `CLI '${profile.id}' not found in PATH`,
+			};
+		}
+		try {
+			const proc = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe" });
+			const out = new TextDecoder().decode(proc.stdout).trim() || new TextDecoder().decode(proc.stderr).trim();
+			return {
+				ok: proc.exitCode === 0,
+				latency_ms: Date.now() - start,
+				reply_preview: out.slice(0, 120) || "CLI ready",
+				error: proc.exitCode === 0 ? undefined : `exit ${proc.exitCode}`,
+			};
+		} catch (err) {
+			return {
+				ok: false,
+				latency_ms: Date.now() - start,
+				reply_preview: "",
+				error: err instanceof Error ? err.message : "CLI check failed",
+			};
+		}
+	}
+	if (!profile.base_url.trim()) {
+		return {
+			ok: false,
+			latency_ms: Date.now() - start,
+			reply_preview: "",
+			error: "No base_url configured",
+		};
+	}
+	if (profile.kind === "openai-compat" && profile.api_key_env && !process.env[profile.api_key_env]) {
+		return {
+			ok: false,
+			latency_ms: Date.now() - start,
+			reply_preview: "",
+			error: `Missing env var ${profile.api_key_env}`,
+		};
+	}
+
+	const isOllama = profile.id === "ollama" || profile.base_url.includes("11434");
+	const url = isOllama
+		? `${profile.base_url.replace(/\/+$/, "")}/api/generate`
+		: `${normalizeOpenAiBase(profile.base_url)}/chat/completions`;
+	const body = isOllama
+		? { model: profile.default_model, prompt, stream: false }
+		: {
+				model: profile.default_model,
+				messages: [{ role: "user", content: prompt }],
+				max_tokens: 16,
+				temperature: 0,
+			};
+
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), Math.min(profile.timeout_ms || 8000, 8000));
+	try {
+		const res = await fetch(url, {
+			method: "POST",
+			signal: controller.signal,
+			headers: {
+				...buildAuthHeaders(profile),
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify(body),
+		});
+		const latency = Date.now() - start;
+		if (!res.ok) {
+			return {
+				ok: false,
+				latency_ms: latency,
+				reply_preview: "",
+				error: `HTTP ${res.status}`,
+			};
+		}
+		const data = (await res.json()) as {
+			response?: string;
+			choices?: Array<{ message?: { content?: string } }>;
+		};
+		const reply = (
+			isOllama ? data.response : data.choices?.[0]?.message?.content
+		)?.trim() || "OK";
+		return {
+			ok: true,
+			latency_ms: latency,
+			reply_preview: reply.slice(0, 120),
+		};
+	} catch (err) {
+		return {
+			ok: false,
+			latency_ms: Date.now() - start,
+			reply_preview: "",
+			error: err instanceof Error ? err.message : "offline",
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export async function probeAiProviders(policy: AiRoutingPolicy): Promise<AiProbeResult[]> {
-	const [ollamaPing, mlxPing, rapidPing] = await Promise.all([
-		pingEndpoint(`${policy.endpoints.ollama.replace(/\/$/, "")}/api/tags`),
-		pingEndpoint(`${policy.endpoints.mlx_serve.replace(/\/$/, "")}/v1/models`),
-		pingEndpoint(`${policy.endpoints.rapid_mlx.replace(/\/$/, "")}/v1/models`),
-	]);
+	const results: AiProbeResult[] = [];
+	const httpTargets = policy.providers.filter(
+		(p) => p.kind === "local-http" || (p.kind === "openai-compat" && p.enabled),
+	);
 
-	const agyPath = whichBinary("agy");
-	const claudePath = whichBinary("claude");
-	const codexPath = whichBinary("codex");
-	const ollamaBin = whichBinary("ollama");
+	const pings = await Promise.all(
+		httpTargets.map(async (p) => {
+			if (!p.base_url.trim()) return { id: p.id, ok: false, detail: "No base_url" };
+			if (p.kind === "openai-compat" && p.api_key_env && !process.env[p.api_key_env]) {
+				return { id: p.id, ok: false, detail: `Missing ${p.api_key_env}` };
+			}
+			const isOllama = p.id === "ollama" || p.base_url.includes("11434");
+			const url = isOllama
+				? `${p.base_url.replace(/\/+$/, "")}/api/tags`
+				: `${normalizeOpenAiBase(p.base_url)}/models`;
+			const ping = await pingEndpoint(url, buildAuthHeaders(p));
+			return { id: p.id, ok: ping.ok, detail: ping.ok ? `Reachable (${ping.detail})` : ping.detail };
+		}),
+	);
+	const pingMap = new Map(pings.map((p) => [p.id, p]));
 
-	return [
-		{
-			provider: "instant",
-			available: true,
-			mode: "local-builtin",
-			detail: "Built-in deterministic engine (0 quota)",
-		},
-		{
-			provider: "ollama",
-			available: ollamaPing.ok,
-			mode: "http",
-			detail: ollamaPing.ok
-				? `Reachable (${ollamaPing.detail})`
-				: ollamaBin
-					? "Binary found; server offline"
-					: "Server offline",
-		},
-		{
-			provider: "mlx-serve",
-			available: mlxPing.ok,
-			mode: "http",
-			detail: mlxPing.ok ? `Reachable (${mlxPing.detail})` : "Offline (start mlx-serve on :8080)",
-		},
-		{
-			provider: "rapid-mlx",
-			available: rapidPing.ok,
-			mode: "http",
-			detail: rapidPing.ok ? `Reachable (${rapidPing.detail})` : "Offline (start rapid-mlx on :8081)",
-		},
-		{
-			provider: "agy",
-			available: Boolean(agyPath),
-			mode: "cli",
-			detail: agyPath ?? "CLI not found in PATH",
-		},
-		{
-			provider: "claude",
-			available: Boolean(claudePath),
-			mode: "cli",
-			detail: claudePath ?? "CLI not found in PATH",
-		},
-		{
-			provider: "codex",
-			available: Boolean(codexPath),
-			mode: "cli",
-			detail: codexPath ?? "CLI not found in PATH",
-		},
-	];
+	for (const p of policy.providers) {
+		if (p.kind === "builtin") {
+			results.push({
+				provider: p.id,
+				available: true,
+				mode: "local-builtin",
+				detail: "Built-in deterministic engine (0 quota)",
+			});
+		} else if (p.kind === "cli") {
+			const bin = whichBinary(p.id);
+			results.push({
+				provider: p.id,
+				available: Boolean(bin),
+				mode: "cli",
+				detail: bin ?? "CLI not found in PATH",
+			});
+		} else {
+			const ping = pingMap.get(p.id);
+			results.push({
+				provider: p.id,
+				available: Boolean(ping?.ok),
+				mode: "http",
+				detail: ping ? ping.detail : p.enabled ? "Offline" : "Disabled",
+			});
+		}
+	}
+	return results;
 }

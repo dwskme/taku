@@ -8,10 +8,13 @@ import { handleAiPrompt } from "./ai.ts";
 import { PUBLISHER_ADAPTERS, queueBridgePublish } from "./bridge.ts";
 import {
 	type AiRoutingPolicy,
+	discoverProviderModels,
 	loadAiRouting,
 	probeAiProviders,
 	saveAiRouting,
+	testProviderCompletion,
 } from "./ai-routing.ts";
+import { buildMcp2CliCommands, runCslPolicyAudit } from "./mcp-guard.ts";
 import {
 	addRssFeed,
 	clipUrlToLibrary,
@@ -934,6 +937,30 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const policy = loadAiRouting(config.vaultPath);
 		const results = await probeAiProviders(policy);
 		return c.json({ ok: true, results });
+	});
+
+	app.post("/api/ai/providers/:id/models", async (c) => {
+		const id = c.req.param("id");
+		const policy = loadAiRouting(config.vaultPath);
+		const profile = policy.providers.find((p) => p.id === id);
+		if (!profile) return c.json({ error: `Provider '${id}' not found` }, 404);
+		return c.json(await discoverProviderModels(profile));
+	});
+
+	app.post("/api/ai/providers/:id/test", async (c) => {
+		const id = c.req.param("id");
+		const policy = loadAiRouting(config.vaultPath);
+		const profile = policy.providers.find((p) => p.id === id);
+		if (!profile) return c.json({ error: `Provider '${id}' not found` }, 404);
+		return c.json(await testProviderCompletion(profile));
+	});
+
+	app.get("/api/security/mcp2cli", (c) => {
+		return c.json(buildMcp2CliCommands(config.vaultPath));
+	});
+
+	app.get("/api/security/csl-audit", (c) => {
+		return c.json(runCslPolicyAudit(config.vaultPath, config.configPath));
 	});
 
 	app.post("/api/ai/prompt", (c) => handleAiPrompt(c, config, db));

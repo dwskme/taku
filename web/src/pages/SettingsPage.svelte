@@ -20,16 +20,21 @@
   import {
     type AiProbeResult,
     type AiProviderKind,
+    type AiProviderProfile,
     type AiRoutingPolicy,
     type AiTaskKind,
+    type CslAuditReport,
     type DoctorReport,
+    type Mcp2CliReport,
     type McpPlaybookDescriptor,
     type McpToolDescriptor,
+    type ModelDiscoveryResult,
     type OnboardingStatus,
     type PlaybookDefinition,
     type PluginCatalogEntry,
     type PluginDescriptor,
     type ProfileConfig,
+    type ProviderTestResult,
     type PublisherAdapter,
     type TakuTomlSettings,
     type TokenLedger,
@@ -37,9 +42,11 @@
     createBackupSnapshot,
     createPlugin,
     deletePlugin,
+    discoverProviderModels,
     exportPortableConfig,
     fetchAiRouting,
     fetchBridgeAdapters,
+    fetchMcp2CliCommands,
     fetchMcpCatalog,
     fetchMcpPermissions,
     fetchOnboardingStatus,
@@ -50,10 +57,12 @@
     fetchToolsStatus,
     fetchVaultDoctor,
     probeAiProviders,
+    runCslPolicyAudit,
     saveAiRouting,
     saveSettings,
     slugifyTitle,
     streamToolInstall,
+    testProviderCompletion,
     togglePlugin,
     updateTokenLimits,
   } from "../lib/api";
@@ -226,6 +235,91 @@
   let savingRouting = $state(false);
   let probingAi = $state(false);
   let aiProbes = $state<AiProbeResult[]>([]);
+  let providerModels = $state<Record<string, ModelDiscoveryResult>>({});
+  let providerTests = $state<Record<string, ProviderTestResult>>({});
+  let busyProviderId = $state<string | null>(null);
+
+  let newProvId = $state("");
+  let newProvName = $state("");
+  let newProvKind = $state<AiProviderProfile["kind"]>("openai-compat");
+  let newProvUrl = $state("https://openrouter.ai/api/v1");
+  let newProvModel = $state("anthropic/claude-3.5-haiku");
+  let newProvEnv = $state("OPENROUTER_API_KEY");
+
+  let mcp2cliReport = $state<Mcp2CliReport | null>(null);
+  let cslAudit = $state<CslAuditReport | null>(null);
+  let runningAudit = $state(false);
+
+  const dynamicProviderOptions = $derived(
+    (aiRouting?.providers ?? []).length > 0
+      ? (aiRouting?.providers ?? []).map((p) => ({ value: p.id, label: p.name }))
+      : AI_PROVIDERS,
+  );
+
+  async function handleDiscoverModels(id: string) {
+    busyProviderId = `models:${id}`;
+    const res = await discoverProviderModels(id);
+    busyProviderId = null;
+    if (res.ok) {
+      providerModels = { ...providerModels, [id]: res.data };
+      toast.success(res.data.ok ? `${id}: ${res.data.detail}` : `${id}: ${res.data.detail}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
+
+  async function handleTestProvider(id: string) {
+    busyProviderId = `test:${id}`;
+    const res = await testProviderCompletion(id);
+    busyProviderId = null;
+    if (res.ok) {
+      providerTests = { ...providerTests, [id]: res.data };
+      if (res.data.ok) toast.success(`${id} OK (${res.data.latency_ms}ms)`);
+      else toast.error(`${id}: ${res.data.error || "failed"}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
+
+  function handleAddCustomProvider(e: SubmitEvent) {
+    e.preventDefault();
+    if (!aiRouting) return;
+    const id = slugifyTitle(newProvId.trim() || newProvName.trim());
+    const name = newProvName.trim() || id;
+    if (!id) return;
+    if (aiRouting.providers.some((p) => p.id === id)) {
+      toast.error(`Provider '${id}' already exists`);
+      return;
+    }
+    const next: AiProviderProfile = {
+      id,
+      name,
+      kind: newProvKind,
+      base_url: newProvUrl.trim(),
+      default_model: newProvModel.trim() || "default",
+      api_key_env: newProvEnv.trim(),
+      temperature: 0.4,
+      max_tokens: 1024,
+      timeout_ms: 15000,
+      enabled: true,
+    };
+    aiRouting.providers = [...aiRouting.providers, next];
+    newProvId = "";
+    newProvName = "";
+    toast.success(`Added ${name} — click Save Routing to persist`);
+  }
+
+  async function handleRunCslAudit() {
+    runningAudit = true;
+    const res = await runCslPolicyAudit();
+    runningAudit = false;
+    if (res.ok) {
+      cslAudit = res.data;
+      toast.success(res.data.ok ? "Policy audit passed" : "Policy audit found issues");
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
 
   let onboarding = $state<OnboardingStatus | null>(null);
   let doctorReport = $state<DoctorReport | null>(null);
@@ -361,6 +455,7 @@
       permRes,
       adapterRes,
       playbookRes,
+      mcp2cliRes,
     ] = await Promise.all([
       fetchSettings(),
       fetchToolsStatus(),
@@ -372,7 +467,9 @@
       fetchMcpPermissions(),
       fetchBridgeAdapters(),
       fetchPlaybooks(),
+      fetchMcp2CliCommands(),
     ]);
+    if (mcp2cliRes.ok) mcp2cliReport = mcp2cliRes.data;
     if (routingRes.ok) aiRouting = routingRes.data;
     if (onboardRes.ok) onboarding = onboardRes.data;
     if (tokenRes.ok) {
@@ -1016,19 +1113,210 @@
                 <div class="font-medium text-ink">{task.label}</div>
                 <div class="font-code text-[11px] text-muted">{aiRouting.matrix[task.id].hint}</div>
               </div>
-              <div class="w-44 shrink-0">
-                <SelectMenu
-                  value={aiRouting.matrix[task.id].provider}
-                  options={AI_PROVIDERS}
-                  ariaLabel={`${task.label} provider`}
-                  onchange={(v) => {
-                    if (!aiRouting) return;
-                    aiRouting.matrix[task.id].provider = v as AiProviderKind;
-                  }}
+              <div class="flex flex-wrap items-center gap-2">
+                <div class="w-44 shrink-0">
+                  <SelectMenu
+                    value={aiRouting.matrix[task.id].provider}
+                    options={dynamicProviderOptions}
+                    ariaLabel={`${task.label} provider`}
+                    onchange={(v) => {
+                      if (!aiRouting) return;
+                      aiRouting.matrix[task.id].provider = v as AiProviderKind;
+                      const matched = aiRouting.providers.find((p) => p.id === v);
+                      if (matched?.default_model) {
+                        aiRouting.matrix[task.id].model = matched.default_model;
+                      }
+                    }}
+                  />
+                </div>
+                <input
+                  type="text"
+                  bind:value={aiRouting.matrix[task.id].model}
+                  aria-label={`${task.label} model`}
+                  placeholder="model..."
+                  class="h-8 w-40 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink"
                 />
               </div>
             </div>
           {/each}
+        </div>
+
+        <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-3.5 text-xs">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h4 class="font-medium text-ink">LLM Provider Workbench</h4>
+              <p class="font-code text-[11px] text-muted">
+                Configure local runtimes (Ollama, mlx-serve, Rapid-MLX, LM Studio), CLIs, or OpenAI-compatible APIs using env var keys.
+              </p>
+            </div>
+            <span class="font-code text-[10px] text-muted tabular-nums">
+              {aiRouting.providers.length} providers
+            </span>
+          </div>
+
+          <div class="grid gap-3 lg:grid-cols-2">
+            {#each aiRouting.providers as prov (prov.id)}
+              <div class="space-y-2 rounded-[var(--radius-control)] border border-rule bg-sunken/70 p-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      bind:checked={prov.enabled}
+                      aria-label={`Enable ${prov.name}`}
+                      class="h-3.5 w-3.5 accent-accent"
+                    />
+                    <span class="font-medium text-ink">{prov.name}</span>
+                    <Badge variant="muted">{prov.kind}</Badge>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    {#if prov.kind === "local-http" || prov.kind === "openai-compat"}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        loading={busyProviderId === `models:${prov.id}`}
+                        onclick={() => void handleDiscoverModels(prov.id)}
+                      >
+                        Models
+                      </Button>
+                    {/if}
+                    <Button
+                      variant="default"
+                      size="sm"
+                      loading={busyProviderId === `test:${prov.id}`}
+                      onclick={() => void handleTestProvider(prov.id)}
+                    >
+                      Live Test
+                    </Button>
+                  </div>
+                </div>
+
+                {#if prov.kind !== "builtin"}
+                  <div class="grid gap-2 sm:grid-cols-2">
+                    {#if prov.kind === "local-http" || prov.kind === "openai-compat"}
+                      <label class="space-y-0.5">
+                        <span class="font-code text-[10px] text-muted">Base URL</span>
+                        <input
+                          type="text"
+                          bind:value={prov.base_url}
+                          class="h-7.5 w-full rounded-[4px] border border-rule bg-surface px-2 font-code text-[11px] text-ink"
+                        />
+                      </label>
+                    {/if}
+                    <label class="space-y-0.5">
+                      <span class="font-code text-[10px] text-muted">Default model</span>
+                      <input
+                        type="text"
+                        bind:value={prov.default_model}
+                        class="h-7.5 w-full rounded-[4px] border border-rule bg-surface px-2 font-code text-[11px] text-ink"
+                      />
+                    </label>
+                    {#if prov.kind === "openai-compat" || prov.kind === "local-http"}
+                      <label class="space-y-0.5">
+                        <span class="font-code text-[10px] text-muted">API key env var</span>
+                        <input
+                          type="text"
+                          bind:value={prov.api_key_env}
+                          placeholder="e.g. OPENROUTER_API_KEY"
+                          class="h-7.5 w-full rounded-[4px] border border-rule bg-surface px-2 font-code text-[11px] text-ink"
+                        />
+                      </label>
+                      <div class="grid grid-cols-2 gap-1.5">
+                        <label class="space-y-0.5">
+                          <span class="font-code text-[10px] text-muted">Temp</span>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max="2"
+                            bind:value={prov.temperature}
+                            class="h-7.5 w-full rounded-[4px] border border-rule bg-surface px-2 font-code text-[11px] text-ink"
+                          />
+                        </label>
+                        <label class="space-y-0.5">
+                          <span class="font-code text-[10px] text-muted">Max tok</span>
+                          <input
+                            type="number"
+                            bind:value={prov.max_tokens}
+                            class="h-7.5 w-full rounded-[4px] border border-rule bg-surface px-2 font-code text-[11px] text-ink"
+                          />
+                        </label>
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
+
+                {#if providerModels[prov.id]}
+                  <div class="space-y-1">
+                    <div class="font-code text-[10px] text-muted">
+                      {providerModels[prov.id].detail} ({providerModels[prov.id].latency_ms}ms)
+                    </div>
+                    {#if providerModels[prov.id].models.length > 0}
+                      <div class="flex flex-wrap gap-1">
+                        {#each providerModels[prov.id].models.slice(0, 8) as m (m)}
+                          <button
+                            type="button"
+                            onclick={() => {
+                              prov.default_model = m;
+                            }}
+                            class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-[10px] text-ink-2 hover:border-accent hover:text-accent-ink"
+                          >
+                            {m}
+                          </button>
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
+
+                {#if providerTests[prov.id]}
+                  <div class="font-code text-[10px] {providerTests[prov.id].ok ? 'text-ok' : 'text-danger'}">
+                    {providerTests[prov.id].ok
+                      ? `OK · ${providerTests[prov.id].latency_ms}ms · ${providerTests[prov.id].reply_preview}`
+                      : `FAIL · ${providerTests[prov.id].latency_ms}ms · ${providerTests[prov.id].error}`}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+
+          <form onsubmit={handleAddCustomProvider} class="flex flex-wrap items-center gap-2 border-t border-rule pt-3">
+            <input
+              type="text"
+              bind:value={newProvName}
+              placeholder="Custom name (e.g. OpenRouter)"
+              class="h-8 w-44 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 text-xs text-ink"
+            />
+            <select
+              bind:value={newProvKind}
+              aria-label="Custom provider kind"
+              class="h-8 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-xs text-ink"
+            >
+              <option value="openai-compat">openai-compat</option>
+              <option value="local-http">local-http</option>
+            </select>
+            <input
+              type="text"
+              bind:value={newProvUrl}
+              placeholder="Base URL"
+              class="h-8 min-w-[180px] flex-1 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink"
+            />
+            <input
+              type="text"
+              bind:value={newProvModel}
+              placeholder="Default model"
+              class="h-8 w-40 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink"
+            />
+            <input
+              type="text"
+              bind:value={newProvEnv}
+              placeholder="API key env var"
+              class="h-8 w-40 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 font-code text-[11px] text-ink"
+            />
+            <Button type="submit" variant="default" size="sm">
+              <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Add Provider</span>
+            </Button>
+          </form>
         </div>
 
         <div class="grid gap-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-3.5 text-xs sm:grid-cols-3">
@@ -1305,6 +1593,68 @@
           </div>
         {/if}
       </div>
+    </div>
+
+    <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h3 class="font-medium text-ink">mcp2cli (Token Saver) &amp; csl-core Policy Audit</h3>
+          {#if cslAudit}
+            <Badge variant={cslAudit.ok ? "ok" : "danger"}>
+              {cslAudit.ok ? "policy ok" : "issues found"}
+            </Badge>
+          {/if}
+        </div>
+        <Button variant="default" size="sm" loading={runningAudit} onclick={() => void handleRunCslAudit()}>
+          <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Run Policy Audit</span>
+        </Button>
+      </div>
+
+      {#if mcp2cliReport}
+        <div class="space-y-1.5">
+          <div class="font-code text-[10px] text-muted">
+            {mcp2cliReport.mcp2cli_installed ? "mcp2cli installed" : mcp2cliReport.install_hint}
+          </div>
+          <div class="grid gap-2 md:grid-cols-2">
+            {#each mcp2cliReport.commands as cmd (cmd.id)}
+              <div class="space-y-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-medium text-ink">{cmd.label}</span>
+                  <button
+                    type="button"
+                    onclick={() => {
+                      void navigator.clipboard?.writeText(cmd.command);
+                      toast.success("Copied mcp2cli command");
+                    }}
+                    class="cursor-pointer font-code text-[10px] text-accent-ink hover:underline"
+                  >
+                    copy
+                  </button>
+                </div>
+                <pre class="overflow-x-auto font-code text-[10px] text-ink-2">{cmd.command}</pre>
+                <div class="text-[10px] text-muted">{cmd.token_saving_note}</div>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if cslAudit}
+        <ul class="divide-y divide-rule border-t border-rule">
+          {#each cslAudit.checks as chk (chk.id)}
+            <li class="flex items-start justify-between gap-2 py-2">
+              <div class="min-w-0">
+                <div class="font-medium text-ink">{chk.label}</div>
+                <div class="font-code text-[10px] text-muted">{chk.detail}</div>
+              </div>
+              <Badge variant={chk.status === "ok" ? "ok" : chk.status === "warn" ? "warn" : "danger"}>
+                {chk.status}
+              </Badge>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </div>
   </section>
 </div>

@@ -26,6 +26,36 @@ export interface PluginCatalogEntry {
 
 export const PLUGIN_CATALOG: PluginCatalogEntry[] = [
 	{
+		id: "mcp2cli",
+		name: "mcp2cli (Token-Saving MCP Wrapper)",
+		category: "tokens",
+		stage: "experimental",
+		description: "Convert MCP/OpenAPI servers into lazy CLI calls to save up to 96–99% schema tokens.",
+		template: {
+			id: "mcp2cli",
+			name: "mcp2cli Wrapper",
+			version: "0.1.0",
+			kind: "adapter",
+			enabled: false,
+			description: "On-demand CLI bridge for heavy MCP servers (knowsuchagency/mcp2cli).",
+		},
+	},
+	{
+		id: "csl-core",
+		name: "csl-core (MCP Security Scanner)",
+		category: "security",
+		stage: "experimental",
+		description: "Local security policy scanner for MCP tool chains, file writes, and API spend.",
+		template: {
+			id: "csl-core",
+			name: "csl-core Security Scanner",
+			version: "0.1.0",
+			kind: "adapter",
+			enabled: false,
+			description: "Enforce local MCP policy guardrails.",
+		},
+	},
+	{
 		id: "headroom",
 		name: "Headroom Context Compressor",
 		category: "tokens",
