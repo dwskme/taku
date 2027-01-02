@@ -67,6 +67,7 @@ import { evaluatePlaybookDecision, PLAYBOOK_CATALOG } from "./playbooks.ts";
 import { buildVoiceoverScript, VIDEO_STYLE_PRESETS } from "./media-kit.ts";
 import { listTomlPlugins, parsePluginToml } from "./plugin-sdk.ts";
 import { checkFileConflict, findBacklinks } from "./obsidian.ts";
+import { createVaultBackupSnapshot, getOnboardingStatus } from "./onboarding.ts";
 import { type GenerateKitRequest, generateMoodKit } from "./kit.ts";
 import {
 	hybridSearchLibrary,
@@ -1018,6 +1019,14 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/onboarding/status", (c) => {
+		return c.json(getOnboardingStatus(config.vaultPath, config.configPath));
+	});
+
+	app.post("/api/backup/snapshot", (c) => {
+		return c.json(createVaultBackupSnapshot(config.vaultPath));
 	});
 
 	app.get("/api/playbooks", (c) => {
