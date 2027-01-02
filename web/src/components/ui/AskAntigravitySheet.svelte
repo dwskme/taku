@@ -9,6 +9,7 @@
     GitBranch,
     Kanban,
     Loader2,
+    PenLine,
     Send,
     Sparkles,
     Square,
@@ -28,6 +29,8 @@
     fetchAiRouting,
     runTaskTree,
     saveAiRouting,
+    saveContent,
+    slugifyTitle,
     streamAiPrompt,
   } from "../../lib/api";
   import { cn } from "../../lib/cn";
@@ -56,7 +59,7 @@
   ];
 
   const QUICK_PROMPTS = [
-    { label: "Add task", prompt: "add task Ship 6-theme studio polish" },
+    { label: "Add task", prompt: "add task Ship Ink & Paper studio polish" },
     { label: "Show errors", prompt: "show errors" },
     { label: "Tighten draft", prompt: "Tighten this draft: cut fluff and keep concrete facts." },
   ] as const;
@@ -115,6 +118,7 @@
   });
 
   let copied = $state(false);
+  let savingToStudio = $state(false);
   let controller: AbortController | null = null;
   let routing = $state<AiRoutingPolicy | null>(null);
   let activeProvider = $derived<AiProviderKind>(routing?.active_provider ?? "instant");
@@ -124,7 +128,7 @@
       return enabled.map((p) => ({
         value: p.id,
         label: p.name,
-        hint: p.default_model ? `${p.kind} · ${p.default_model}` : p.kind,
+        hint: p.default_model ? `${p.kind} / ${p.default_model}` : p.kind,
       }));
     }
     return PROVIDER_OPTIONS;
@@ -212,13 +216,22 @@
     toolEvents = [];
     activeTierLabel = "";
 
+    const ollamaModel =
+      tier === "local"
+        ? routing?.providers?.find((p) => p.id === "ollama")?.default_model?.trim() ||
+          (routing?.active_provider === "ollama" ? routing?.active_model?.trim() : undefined) ||
+          undefined
+        : undefined;
+
     await streamAiPrompt(
       {
         prompt: `${modePrefix}${clean}`,
         context: [app.askContext, recentHistory ? `Recent conversation:\n${recentHistory}` : ""]
           .filter(Boolean)
           .join("\n\n---\n\n") || undefined,
+        project: app.activeProject || undefined,
         tier,
+        ...(ollamaModel ? { ollama_model: ollamaModel } : {}),
         effort,
       },
       {
@@ -264,6 +277,34 @@
       }, 1600);
     } catch {
       toast.error("Clipboard unavailable");
+    }
+  }
+
+  async function saveToStudio(text: string) {
+    const body = text.trim();
+    if (!body || savingToStudio) return;
+    savingToStudio = true;
+    const firstLine = body
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^#+\s*/, "").trim())
+      .find((l) => l.length > 0);
+    const title = (firstLine || "AI Draft").slice(0, 72);
+    const res = await saveContent({
+      slug: slugifyTitle(title),
+      title,
+      platform: "linkedin",
+      status: "draft",
+      project: app.activeProject || undefined,
+      body,
+    });
+    savingToStudio = false;
+    if (res.ok) {
+      app.deskVersion += 1;
+      toast.success(`Saved "${res.data.title}" to Studio`);
+    } else if (res.offline) {
+      toast.info("Backend offline. Start backend to save draft.");
+    } else {
+      toast.error(`Save to Studio failed (${res.status})`);
     }
   }
 </script>
@@ -345,7 +386,7 @@
 
           <div class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-sunken/70 px-2.5 py-1.5">
             <div class="flex items-center gap-2">
-              <span class="font-code text-[10px] uppercase tracking-wider text-muted">Hot-swap</span>
+              <span class="font-code text-[11px] text-muted">Hot-swap</span>
               <div class="w-44">
                 <SelectMenu
                   value={activeProvider}
@@ -476,6 +517,19 @@
                     {/if}
                   </div>
                   <div class="whitespace-pre-wrap">{msg.text}</div>
+                  {#if msg.role === "assistant"}
+                    <div class="mt-2 flex justify-end border-t border-rule/60 pt-1.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={savingToStudio}
+                        onclick={() => void saveToStudio(msg.text)}
+                      >
+                        <PenLine class="h-3 w-3" strokeWidth={1.85} />
+                        <span>Save to Studio</span>
+                      </Button>
+                    </div>
+                  {/if}
                 </div>
               {/each}
             </div>
@@ -565,10 +619,19 @@
                       {#if ev.summary}
                         <div class="truncate text-[11px] text-muted">{ev.summary}</div>
                       {/if}
+                      {#if ev.artifact_path}
+                        <div class="truncate font-code text-[10px] text-muted">{ev.artifact_path}</div>
+                      {/if}
                     </div>
                   </div>
                   {#if ev.status === "running"}
                     <Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+                  {:else if ev.status === "verified_done"}
+                    <Badge variant="ok">verified_done</Badge>
+                  {:else if ev.status === "no_op"}
+                    <Badge variant="warn">no_op</Badge>
+                  {:else if ev.status === "failed"}
+                    <Badge variant="danger">failed</Badge>
                   {:else}
                     <Badge variant="ok">done</Badge>
                   {/if}
@@ -596,15 +659,26 @@
                 {/if}
               </span>
               {#if output}
-                <Button variant="ghost" size="sm" onclick={() => void copyOutput()}>
-                  {#if copied}
-                    <Check class="h-3.5 w-3.5 text-ok" strokeWidth={2} />
-                    <span>Copied</span>
-                  {:else}
-                    <Copy class="h-3.5 w-3.5" strokeWidth={1.85} />
-                    <span>Copy</span>
-                  {/if}
-                </Button>
+                <div class="flex items-center gap-1.5">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={savingToStudio}
+                    onclick={() => void saveToStudio(output)}
+                  >
+                    <PenLine class="h-3.5 w-3.5" strokeWidth={1.85} />
+                    <span>Save to Studio</span>
+                  </Button>
+                  <Button variant="ghost" size="sm" onclick={() => void copyOutput()}>
+                    {#if copied}
+                      <Check class="h-3.5 w-3.5 text-ok" strokeWidth={2} />
+                      <span>Copied</span>
+                    {:else}
+                      <Copy class="h-3.5 w-3.5" strokeWidth={1.85} />
+                      <span>Copy</span>
+                    {/if}
+                  </Button>
+                </div>
               {/if}
             </div>
 

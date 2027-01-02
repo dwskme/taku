@@ -149,7 +149,7 @@
           <Search class="h-4 w-4 shrink-0 text-muted" strokeWidth={1.75} />
           <Command.Input
             placeholder="Jump to a room or run an action..."
-            class="h-full w-full bg-transparent text-sm text-ink placeholder:text-muted/75"
+            class="h-full w-full bg-transparent text-sm text-ink placeholder:text-muted"
           />
           <Kbd>ESC</Kbd>
         </div>

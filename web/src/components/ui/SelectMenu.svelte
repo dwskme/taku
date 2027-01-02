@@ -62,7 +62,7 @@
     <Popover.Content
       sideOffset={6}
       align="start"
-      class="taku-overlay-anim z-50 w-[232px] overflow-hidden rounded-[var(--radius-overlay)] border border-rule-strong bg-overlay p-1.5 text-ink shadow-[var(--shadow-overlay)]"
+      class="taku-overlay-anim z-[60] w-[232px] overflow-hidden rounded-[var(--radius-overlay)] border border-rule-strong bg-overlay p-1.5 text-ink shadow-[var(--shadow-overlay)]"
     >
       {#if options.length > 6}
         <div class="relative mb-1.5">
@@ -74,7 +74,7 @@
             type="search"
             bind:value={query}
             placeholder="Filter..."
-            class="h-7.5 w-full rounded-[var(--radius-control)] border border-rule bg-sunken pl-8 pr-2 text-xs text-ink placeholder:text-muted/75"
+            class="h-7.5 w-full rounded-[var(--radius-control)] border border-rule bg-sunken pl-8 pr-2 text-xs text-ink placeholder:text-muted"
           />
         </div>
       {/if}

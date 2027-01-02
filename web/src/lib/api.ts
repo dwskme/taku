@@ -256,6 +256,7 @@ export interface GenerateKitResult {
   body: string;
   suggested_tasks: Array<{ title: string; priority?: TaskPriority; tags?: string[] }>;
   created_tasks?: TaskRecord[];
+  used_ai?: boolean;
 }
 
 export interface RadarRepo {
@@ -410,6 +411,7 @@ export interface VisualRenderInput {
   project: string;
   name: string;
   source: string;
+  theme?: "ink" | "paper";
 }
 
 export interface VisualRenderResult {
@@ -441,6 +443,24 @@ export interface StoryboardInput {
 export interface StoryboardResult {
   storyboard_path: string;
   tape_path: string;
+}
+
+export interface MediaRenderInput {
+  project: string;
+  tool: "vhs" | "ffmpeg";
+  input_file?: string;
+  output_file?: string;
+}
+
+export interface MediaRenderResult {
+  ok: boolean;
+  status: "rendered" | "failed" | "missing_cli";
+  tool: "vhs" | "ffmpeg";
+  output_path: string;
+  log_tail: string;
+  job: JobRun;
+  install_hint?: string;
+  error?: string;
 }
 
 export interface JobRun {
@@ -547,8 +567,10 @@ export type AiEffort = "low" | "medium" | "high";
 export interface AiPromptInput {
   prompt: string;
   context?: string;
+  project?: string;
   mode?: "ask" | "draft" | "brief" | "review";
   tier?: AiTier;
+  ollama_model?: string;
   effort?: AiEffort;
 }
 
@@ -885,6 +907,21 @@ export function createStoryboard(
   );
 }
 
+export function renderMediaAsset(
+  input: MediaRenderInput,
+  fetcher?: Fetcher,
+): Promise<ApiResult<MediaRenderResult>> {
+  return requestJson<MediaRenderResult>(
+    "/media/render",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
 export function fetchJobs(fetcher?: Fetcher): Promise<ApiResult<JobRun[]>> {
   return requestJson<JobRun[]>("/jobs", { method: "GET" }, fetcher);
 }
@@ -1122,11 +1159,23 @@ async function consumeSsePost(
           if (currentEvent === "start") {
             callbacks.onStart?.(parsed);
           } else if (currentEvent === "tool") {
+            const rawStatus = parsed.status;
+            const status: AiToolEvent["status"] =
+              rawStatus === "verified_done" ||
+              rawStatus === "no_op" ||
+              rawStatus === "failed" ||
+              rawStatus === "done" ||
+              rawStatus === "running"
+                ? rawStatus
+                : "running";
             callbacks.onTool?.({
               name: typeof parsed.name === "string" ? parsed.name : "tool",
               icon: typeof parsed.icon === "string" ? parsed.icon : undefined,
-              status: parsed.status === "done" ? "done" : "running",
+              status,
               summary: typeof parsed.summary === "string" ? parsed.summary : undefined,
+              artifact_path:
+                typeof parsed.artifact_path === "string" ? parsed.artifact_path : undefined,
+              request_id: typeof parsed.request_id === "string" ? parsed.request_id : undefined,
             });
           } else if (
             currentEvent === "chunk" ||
@@ -1758,7 +1807,7 @@ export function buildProjectDraft(repo: RadarRepo): string {
   const details: string[] = [];
 
   if (repo.tech.length > 0) {
-    details.push(`Stack: ${repo.tech.join(" · ")}`);
+    details.push(`Stack: ${repo.tech.join(", ")}`);
   }
   if (repo.latest_tag) {
     details.push(`Latest tag: ${repo.latest_tag}`);
@@ -1894,10 +1943,24 @@ export async function discoverProviderModels(id: string): Promise<ApiResult<Mode
   });
 }
 
-export async function testProviderCompletion(id: string): Promise<ApiResult<ProviderTestResult>> {
-  return requestJson<ProviderTestResult>(`/ai/providers/${encodeURIComponent(id)}/test`, {
-    method: "POST",
-  });
+export async function testProviderCompletion(
+  id: string,
+  override?: { model?: string; base_url?: string },
+  fetcher?: Fetcher,
+): Promise<ApiResult<ProviderTestResult>> {
+  return requestJson<ProviderTestResult>(
+    `/ai/providers/${encodeURIComponent(id)}/test`,
+    {
+      method: "POST",
+      ...(override
+        ? {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(override),
+          }
+        : {}),
+    },
+    fetcher,
+  );
 }
 
 export async function fetchMcp2CliCommands(): Promise<ApiResult<Mcp2CliReport>> {

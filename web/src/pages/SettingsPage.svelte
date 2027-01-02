@@ -2,6 +2,8 @@
   import { Tabs } from "bits-ui";
   import {
     Check,
+    ChevronDown,
+    ChevronRight,
     Copy,
     Download,
     Loader2,
@@ -155,7 +157,7 @@
       mcpServers: {
         taku: {
           command: "bun",
-          args: ["run", "--cwd", "~/Development/web/samirkc-studio", "mcp"],
+          args: ["run", "--cwd", "/path/to/taku", "mcp"],
         },
       },
     },
@@ -177,6 +179,7 @@
 
   let plugins = $state<PluginDescriptor[]>([]);
   let catalog = $state<PluginCatalogEntry[]>([]);
+  let showCatalog = $state(false);
   let mcpTools = $state<McpToolDescriptor[]>([]);
   let mcpPlaybooks = $state<McpPlaybookDescriptor[]>([]);
   let mcpFilter = $state("");
@@ -279,7 +282,11 @@
 
   async function handleTestProvider(id: string) {
     busyProviderId = `test:${id}`;
-    const res = await testProviderCompletion(id);
+    const prov = aiRouting?.providers.find((p) => p.id === id);
+    const res = await testProviderCompletion(
+      id,
+      prov ? { model: prov.default_model, base_url: prov.base_url } : undefined,
+    );
     busyProviderId = null;
     if (res.ok) {
       providerTests = { ...providerTests, [id]: res.data };
@@ -1079,33 +1086,49 @@
 
     {#if catalog.length > 0}
       <div class="space-y-3 pt-2">
-        <div class="flex items-baseline justify-between">
-          <h3 class="text-xs font-medium text-ink">Experimental & Coming Soon Catalog</h3>
-          <span class="font-code text-[11px] text-muted tabular-nums">{catalog.length} templates</span>
-        </div>
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {#each catalog as item (item.id)}
-            <div class="flex flex-col justify-between gap-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 shadow-[var(--shadow-panel)]">
-              <div class="space-y-1.5">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-medium text-ink">{item.name}</span>
-                  <Badge variant={item.stage === "experimental" ? "warn" : "muted"}>
-                    {item.stage === "experimental" ? "experimental" : "coming soon"}
-                  </Badge>
+        <button
+          type="button"
+          onclick={() => (showCatalog = !showCatalog)}
+          aria-expanded={showCatalog}
+          class="flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-control)] border border-rule bg-surface px-3.5 py-2.5 text-left transition-colors duration-100 hover:border-rule-strong"
+        >
+          <span class="flex items-center gap-2 text-xs font-medium text-ink">
+            {#if showCatalog}
+              <ChevronDown class="h-3.5 w-3.5 text-muted" strokeWidth={1.85} />
+            {:else}
+              <ChevronRight class="h-3.5 w-3.5 text-muted" strokeWidth={1.85} />
+            {/if}
+            <span>Experimental & Coming Soon Catalog</span>
+          </span>
+          <span class="font-code text-[11px] text-muted tabular-nums">
+            {catalog.length} templates
+          </span>
+        </button>
+        {#if showCatalog}
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {#each catalog as item (item.id)}
+              <div class="flex flex-col justify-between gap-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 shadow-[var(--shadow-panel)]">
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-medium text-ink">{item.name}</span>
+                    <Badge variant={item.stage === "experimental" ? "warn" : "muted"}>
+                      {item.stage === "experimental" ? "experimental" : "coming soon"}
+                    </Badge>
+                  </div>
+                  <p class="text-xs leading-relaxed text-muted">{item.description}</p>
                 </div>
-                <p class="text-xs leading-relaxed text-muted">{item.description}</p>
+                <Button
+                  variant="default"
+                  size="sm"
+                  onclick={() => void handleInstallCatalogEntry(item)}
+                >
+                  <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+                  <span>Install Template</span>
+                </Button>
               </div>
-              <Button
-                variant="default"
-                size="sm"
-                onclick={() => void handleInstallCatalogEntry(item)}
-              >
-                <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
-                <span>Install Template</span>
-              </Button>
-            </div>
-          {/each}
-        </div>
+            {/each}
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -1314,8 +1337,8 @@
                 {#if providerTests[prov.id]}
                   <div class="font-code text-[10px] {providerTests[prov.id].ok ? 'text-ok' : 'text-danger'}">
                     {providerTests[prov.id].ok
-                      ? `OK · ${providerTests[prov.id].latency_ms}ms · ${providerTests[prov.id].reply_preview}`
-                      : `FAIL · ${providerTests[prov.id].latency_ms}ms · ${providerTests[prov.id].error}`}
+                      ? `OK — ${providerTests[prov.id].latency_ms}ms (${providerTests[prov.id].reply_preview})`
+                      : `FAIL — ${providerTests[prov.id].latency_ms}ms (${providerTests[prov.id].error})`}
                   </div>
                 {/if}
               </div>
@@ -1610,7 +1633,7 @@
         {/if}
         {#if bridgeAdapters.length > 0}
           <div class="space-y-1.5">
-            <div class="font-code text-[10px] uppercase tracking-wider text-muted">Publisher Adapters</div>
+            <div class="font-code text-[11px] text-muted">Publisher Adapters</div>
             <ul class="space-y-1">
               {#each bridgeAdapters as adapter (adapter.id)}
                 <li class="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 py-1.5">
@@ -1626,7 +1649,7 @@
         {/if}
         {#if deterministicPlaybooks.length > 0}
           <div class="space-y-1.5 border-t border-rule pt-2.5">
-            <div class="font-code text-[10px] uppercase tracking-wider text-muted">Deterministic Playbooks</div>
+            <div class="font-code text-[11px] text-muted">Deterministic Playbooks</div>
             <ul class="space-y-1">
               {#each deterministicPlaybooks as pb (pb.id)}
                 <li class="flex items-center justify-between gap-2 text-[11px]">
