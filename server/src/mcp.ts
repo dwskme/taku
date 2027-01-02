@@ -27,7 +27,8 @@ import { readLogs } from "./logger.ts";
 import { runCslPolicyAudit } from "./mcp-guard.ts";
 import { MCP_PERMISSION_SUMMARY } from "./mcp-permissions.ts";
 import { buildWeeklyDigest } from "./projects.ts";
-import { radarRepoToProject, scanDevRoots } from "./radar.ts";
+import { pruneStaleScannedProjects, scanDevRoots, upsertScannedProject } from "./radar.ts";
+import { isProjectIgnored, loadIgnoredRepos } from "./radar-prefs.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
 import { checkTokenBudget } from "./token-ledger.ts";
 import { listTones } from "./tones.ts";
@@ -41,12 +42,10 @@ import {
 	getProject,
 	indexSingleVaultFile,
 	listContent,
-	projectToVaultRecord,
 	readVaultFile,
 	reindexVault,
 	validateRelVaultPath,
 	writeContent,
-	writeProject,
 	writeVaultFile,
 } from "./vault.ts";
 import {
@@ -283,14 +282,16 @@ server.registerTool(
 	},
 	async () => {
 		try {
-			const repos = scanDevRoots(config.devRoots, config.ignoreDirs);
+			const ignoredSet = new Set(loadIgnoredRepos(config.vaultPath));
+			const repos = scanDevRoots(config.devRoots, config.ignoreDirs).filter(
+				(r) => !isProjectIgnored(ignoredSet, r),
+			);
 			for (const repo of repos) {
-				const proj = radarRepoToProject(repo);
 				try {
-					writeProject(config.vaultPath, proj);
-					upsertRecord(db, projectToVaultRecord(proj));
+					upsertScannedProject(config.vaultPath, db, repo);
 				} catch {}
 			}
+			pruneStaleScannedProjects(config.vaultPath, db, config.devRoots);
 			return okJson({ scanned: repos.length, repos });
 		} catch (e) {
 			return errText(`projects_scan failed: ${(e as Error).message}`);
