@@ -1,0 +1,5 @@
+# Third-Party Notices
+
+Taku is licensed under the MIT License (see `LICENSE`).
+
+This project builds on open-source software including Bun, Hono, Svelte 5, Tailwind CSS, bits-ui, Lucide Icons, CodeMirror, gray-matter, and smol-toml. Optional local integrations (Git, GitHub CLI, Ollama, D2, Typst, VHS, FFmpeg, qmd, OpenPencil, HyperFrames, and local voice MCP servers) remain subject to their respective upstream licenses.

@@ -2222,3 +2222,24 @@ export async function routePlaybook(
     body: JSON.stringify({ answers }),
   });
 }
+
+export interface OnboardingStatus {
+  ready: boolean;
+  steps: Array<{ id: string; label: string; ok: boolean; detail: string; fallback: string }>;
+}
+
+export async function fetchOnboardingStatus(): Promise<ApiResult<OnboardingStatus>> {
+  return requestJson<OnboardingStatus>("/api/onboarding/status");
+}
+
+export async function createBackupSnapshot(): Promise<
+  ApiResult<{
+    ok: boolean;
+    schema_version: 1;
+    created_at: string;
+    file_count: number;
+    snapshot_path: string;
+  }>
+> {
+  return requestJson("/api/backup/snapshot", { method: "POST" });
+}
