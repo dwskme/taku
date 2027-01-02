@@ -31,6 +31,7 @@
   import Button from "../components/ui/Button.svelte";
   import Input from "../components/ui/Input.svelte";
   import ProjectPill from "../components/ui/ProjectPill.svelte";
+  import SelectMenu from "../components/ui/SelectMenu.svelte";
   import {
     type ContentLintResult,
     type ContentPlatform,
@@ -40,6 +41,7 @@
     type SnippetRecord,
     type TaskRecord,
     type TemplateRecord,
+    type TonePreset,
     contentRecordToMarkdown,
     deleteContent,
     deleteTemplate,
@@ -48,6 +50,7 @@
     fetchSnippets,
     fetchTasks,
     fetchTemplates,
+    fetchTones,
     formatCopyBundle,
     generateKit,
     lintContent,
@@ -122,6 +125,9 @@
   });
   let templates = $state<TemplateRecord[]>([]);
   let snippets = $state<SnippetRecord[]>([]);
+  let tones = $state<TonePreset[]>([]);
+  let activeToneSlug = $state<string>("direct-devlog");
+  let showPrePrompt = $state(false);
   let vaultNote = $state("");
 
   let copied = $state(false);
@@ -184,10 +190,31 @@
   }
 
   async function loadAux() {
-    const [tplRes, snipRes] = await Promise.all([fetchTemplates(), fetchSnippets()]);
+    const [tplRes, snipRes, toneRes] = await Promise.all([
+      fetchTemplates(),
+      fetchSnippets(),
+      fetchTones(),
+    ]);
     if (tplRes.ok) templates = tplRes.data;
     if (snipRes.ok) snippets = snipRes.data;
+    if (toneRes.ok) {
+      tones = toneRes.data;
+      if (tones.length > 0 && !tones.some((t) => t.slug === activeToneSlug)) {
+        activeToneSlug = tones[0].slug;
+      }
+    }
   }
+
+  const activeTone = $derived(tones.find((t) => t.slug === activeToneSlug) ?? tones[0] ?? null);
+  const composedPrePrompt = $derived.by(() => {
+    if (!activeTone) return "";
+    const proj = draftProject.trim() || app.activeProject || "";
+    const header = `[Tone: ${activeTone.name} | Visual theme: ${activeTone.visual_theme} | Platform: ${platform || "linkedin"}]`;
+    return [header, proj ? `[Project: ${proj}]` : "", activeTone.prompt].filter(Boolean).join("\n");
+  });
+  const toneOptions = $derived(
+    tones.map((t) => ({ value: t.slug, label: `${t.name} (${t.visual_theme})` })),
+  );
 
   $effect(() => {
     void loadDrafts(filter);
@@ -611,7 +638,55 @@
         <input type="checkbox" bind:checked={moodCreateTasks} class="h-3.5 w-3.5 accent-accent" />
         <span>+ tasks</span>
       </label>
+      {#if tones.length > 0}
+        <div class="flex flex-wrap items-center gap-1.5 border-l border-rule pl-2">
+          <div class="w-44">
+            <SelectMenu
+              value={activeToneSlug}
+              options={toneOptions}
+              ariaLabel="Tone preset"
+              onchange={(v) => {
+                activeToneSlug = v;
+              }}
+            />
+          </div>
+          {#if activeTone}
+            <Badge variant={activeTone.visual_theme === "paper" ? "muted" : "accent"}>
+              {activeTone.visual_theme === "paper" ? "Paper visual" : "Ink visual"}
+            </Badge>
+            <button
+              type="button"
+              onclick={() => {
+                showPrePrompt = !showPrePrompt;
+              }}
+              class="cursor-pointer rounded-[4px] border border-rule bg-canvas px-2 py-1 text-[11px] font-medium text-ink-2 hover:border-rule-strong hover:text-ink"
+            >
+              {showPrePrompt ? "Hide prompt" : "Pre-prompt"}
+            </button>
+            <button
+              type="button"
+              onclick={() =>
+                app.openAsk(`${composedPrePrompt}\n\n---\n\n${app.studioDraft}`)}
+              class="cursor-pointer rounded-[4px] border border-accent/40 bg-accent-soft px-2 py-1 text-[11px] font-medium text-accent-ink hover:opacity-90"
+            >
+              Ask w/ tone
+            </button>
+          {/if}
+        </div>
+      {/if}
     </div>
+
+    {#if showPrePrompt && activeTone}
+      <div class="mt-2 rounded-[var(--radius-panel)] border border-rule bg-sunken px-3.5 py-2.5 text-xs">
+        <div class="mb-1 flex items-center justify-between gap-2">
+          <span class="font-medium text-ink">{activeTone.name}</span>
+          <span class="font-code text-[11px] text-muted">
+            prompts/tones/{activeTone.slug}.md · paired theme: {activeTone.visual_theme}
+          </span>
+        </div>
+        <pre class="whitespace-pre-wrap font-code text-[11px] leading-relaxed text-ink-2">{composedPrePrompt}</pre>
+      </div>
+    {/if}
 
     {#if pendingHumanizerDraft}
       <div class="mt-2.5 space-y-2 rounded-[var(--radius-panel)] border border-accent/40 bg-surface p-3.5 text-xs">
