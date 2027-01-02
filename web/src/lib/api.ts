@@ -1706,6 +1706,19 @@ export function deleteMediaFile(
   );
 }
 
+export function renameMediaFile(
+  project: string,
+  filename: string,
+  newFilename: string,
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean; old_path: string; path: string; filename: string }>> {
+  return requestJson<{ ok: boolean; old_path: string; path: string; filename: string }>(
+    `/media/file/${encodeURIComponent(project)}/${encodeURIComponent(filename)}`,
+    { method: "PATCH", body: JSON.stringify({ new_filename: newFilename }) },
+    fetcher,
+  );
+}
+
 export async function fetchMediaFileText(
   project: string,
   filename: string,

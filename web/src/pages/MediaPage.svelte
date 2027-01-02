@@ -5,10 +5,13 @@
     ArrowUp,
     AudioLines,
     Clapperboard,
+    Download,
     ExternalLink,
+    Eye,
     Loader2,
     Mic,
     MicOff,
+    Pencil,
     Play,
     Plus,
     Trash2,
@@ -33,6 +36,7 @@
     fetchToolsStatus,
     generateVoiceoverScript,
     mediaFileUrl,
+    renameMediaFile,
     renderMediaAsset,
     slugifyTitle,
     triggerHook,
@@ -195,17 +199,37 @@
   let viewerTitle = $state("");
   let viewerContent = $state("");
   let viewerLoading = $state(false);
+  let viewerAsset = $state<MediaAsset | null>(null);
+  let viewerMediaUrl = $state("");
+  let viewerMediaKind = $state<"image" | "video" | "audio" | "text">("text");
+  let inlineRenamePath = $state<string | null>(null);
+  let inlineRenameDraft = $state("");
 
   const mediaProjects = $derived([...new Set(assets.map((a) => a.project))].sort());
   const filteredAssets = $derived(
     mediaProjectFilter ? assets.filter((a) => a.project === mediaProjectFilter) : assets,
   );
 
-  async function openTextViewer(asset: MediaAsset) {
+  function assetViewerKind(filename: string): "image" | "video" | "audio" | "text" {
+    if (isImage(filename)) return "image";
+    if (isVideo(filename)) return "video";
+    if (isAudio(filename)) return "audio";
+    return "text";
+  }
+
+  async function openAssetViewer(asset: MediaAsset) {
+    const kind = assetViewerKind(asset.filename);
+    viewerAsset = asset;
     viewerTitle = `${asset.project}/${asset.filename}`;
+    viewerMediaKind = kind;
+    viewerMediaUrl = mediaFileUrl(asset.project, asset.filename);
     viewerContent = "";
-    viewerLoading = true;
     viewerOpen = true;
+    if (kind !== "text") {
+      viewerLoading = false;
+      return;
+    }
+    viewerLoading = true;
     const res = await fetchMediaFileText(asset.project, asset.filename);
     viewerLoading = false;
     if (res.ok) {
@@ -217,11 +241,43 @@
     }
   }
 
+  async function handleRenameAsset(asset: MediaAsset, newFilename: string): Promise<boolean> {
+    const clean = newFilename.trim();
+    if (!clean || clean === asset.filename) {
+      inlineRenamePath = null;
+      return true;
+    }
+    const res = await renameMediaFile(asset.project, asset.filename, clean);
+    if (res.ok) {
+      const updated: MediaAsset = {
+        ...asset,
+        filename: res.data.filename,
+        path: res.data.path,
+      };
+      assets = assets.map((a) => (a.path === asset.path ? updated : a));
+      if (viewerAsset?.path === asset.path) {
+        viewerAsset = updated;
+        viewerTitle = `${updated.project}/${updated.filename}`;
+        viewerMediaUrl = mediaFileUrl(updated.project, updated.filename);
+        viewerMediaKind = assetViewerKind(updated.filename);
+      }
+      inlineRenamePath = null;
+      toast.success(`Renamed to ${res.data.filename}`);
+      return true;
+    }
+    toast.error(res.offline ? "Backend offline" : res.error || "Rename failed");
+    return false;
+  }
+
   async function confirmRemoveAsset(asset: MediaAsset) {
     const res = await deleteMediaFile(asset.project, asset.filename);
     confirmDeleteAssetPath = null;
     if (res.ok) {
       assets = assets.filter((a) => a.path !== asset.path);
+      if (viewerAsset?.path === asset.path) {
+        viewerAsset = null;
+        viewerOpen = false;
+      }
       toast.success(`Deleted ${asset.project}/${asset.filename}`);
     } else if (res.offline) {
       toast.info("Backend offline");
@@ -754,32 +810,35 @@
     </form>
   </section>
 
-  <section class="space-y-4 border-t border-rule pt-8">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-2">
-        <AudioLines class="h-4 w-4 text-accent" strokeWidth={1.85} />
-        <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Audio Waveform Visualizer</h2>
-      </div>
+  <details class="rounded-[var(--radius-panel)] border border-rule bg-surface">
+    <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium text-ink">
+      <span class="flex items-center gap-2">
+        <AudioLines class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+        <span>Audio Waveform Visualizer</span>
+      </span>
+      <span class="font-code text-[11px] text-muted">{waveFileName || "Expand to inspect local audio"}</span>
+    </summary>
+    <div class="space-y-3 border-t border-rule p-3.5">
       <label class="inline-flex h-8 cursor-pointer items-center gap-2 rounded-[var(--radius-control)] border border-rule-strong bg-raised/70 px-3 text-xs font-medium text-ink hover:bg-raised">
         <AudioLines class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
-        <span>{waveFileName ? waveFileName : "Inspect local audio file"}</span>
+        <span>{waveFileName ? waveFileName : "Choose local audio file"}</span>
         <input type="file" accept="audio/*" onchange={(e) => void renderAudioWaveform(e)} class="sr-only" />
       </label>
+      <canvas
+        bind:this={waveCanvas}
+        width={768}
+        height={84}
+        class="h-20 w-full rounded-[var(--radius-panel)] border border-rule bg-sunken"
+      ></canvas>
     </div>
-    <canvas
-      bind:this={waveCanvas}
-      width={768}
-      height={84}
-      class="h-20 w-full rounded-[var(--radius-panel)] border border-rule bg-sunken"
-    ></canvas>
-  </section>
+  </details>
     </Tabs.Content>
 
     <Tabs.Content value="assets" class="space-y-4">
-  <section class="space-y-4">
+  <section class="space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-baseline gap-2.5">
-        <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Vault Media Contact Sheet</h2>
+        <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Vault Media &amp; Files</h2>
         <span class="font-code text-[11px] text-muted tabular-nums">{filteredAssets.length} files</span>
       </div>
       {#if mediaProjects.length > 0}
@@ -796,21 +855,29 @@
       {/if}
     </div>
     {#if filteredAssets.length > 0}
-      <div class="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
         {#each filteredAssets as asset (asset.path)}
-          <div class="flex flex-col gap-2.5">
-            <div class="flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[var(--radius-panel)] border border-rule bg-sunken p-2">
+          <div class="flex flex-col gap-1.5 rounded-[var(--radius-panel)] border border-rule bg-surface p-2">
+            <div class="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[6px] border border-rule bg-sunken">
               {#if isImage(asset.filename)}
-                <img
-                  src={mediaFileUrl(asset.project, asset.filename)}
-                  alt={`${asset.project}/${asset.filename}`}
-                  class="h-full w-full object-contain"
-                />
+                <button
+                  type="button"
+                  onclick={() => void openAssetViewer(asset)}
+                  class="h-full w-full cursor-pointer p-1"
+                  aria-label={`Preview ${asset.project}/${asset.filename}`}
+                >
+                  <img
+                    src={mediaFileUrl(asset.project, asset.filename)}
+                    alt={`${asset.project}/${asset.filename}`}
+                    class="h-full w-full object-contain"
+                  />
+                </button>
               {:else if isVideo(asset.filename)}
                 <video
                   controls
+                  preload="metadata"
                   src={mediaFileUrl(asset.project, asset.filename)}
-                  class="h-full w-full rounded-[4px]"
+                  class="h-full w-full rounded-[4px] bg-black"
                 >
                   <track kind="captions" />
                 </video>
@@ -821,47 +888,105 @@
               {:else}
                 <button
                   type="button"
-                  onclick={() => void openTextViewer(asset)}
-                  class="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-[4px] border border-dashed border-rule-strong text-muted transition-colors duration-100 hover:border-accent hover:text-ink"
+                  onclick={() => void openAssetViewer(asset)}
+                  class="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 text-muted transition-colors duration-100 hover:text-ink"
                 >
                   <span class="font-code text-xs font-medium">{asset.kind}</span>
-                  <span class="font-code text-[10px]">Click to view</span>
+                  <span class="font-code text-[10px]">Click to preview</span>
                 </button>
               {/if}
             </div>
-            <div class="flex items-center justify-between gap-2 px-0.5">
-              <span
-                class="min-w-0 flex-1 truncate font-code text-xs text-ink"
-                title={`${asset.project}/${asset.filename}`}
+
+            {#if inlineRenamePath === asset.path}
+              <form
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  void handleRenameAsset(asset, inlineRenameDraft);
+                }}
+                class="flex items-center gap-1"
               >
-                {asset.project}/{asset.filename}
-              </span>
-              <div class="flex shrink-0 items-center gap-1.5">
-                <Badge variant="muted">{asset.kind}</Badge>
-                {#if confirmDeleteAssetPath === asset.path}
-                  <Button variant="danger" size="sm" onclick={() => void confirmRemoveAsset(asset)}>
-                    Confirm
-                  </Button>
-                  <button
-                    type="button"
-                    onclick={() => (confirmDeleteAssetPath = null)}
-                    class="cursor-pointer font-code text-[10px] text-muted hover:text-ink"
-                  >
-                    Cancel
-                  </button>
-                {:else}
-                  <button
-                    type="button"
-                    onclick={() => (confirmDeleteAssetPath = asset.path)}
-                    aria-label={`Delete ${asset.project}/${asset.filename}`}
-                    title={`Delete ${asset.project}/${asset.filename}`}
-                    class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-danger-soft hover:text-danger"
-                  >
-                    <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
-                  </button>
-                {/if}
+                <input
+                  type="text"
+                  bind:value={inlineRenameDraft}
+                  aria-label={`Rename ${asset.filename}`}
+                  class="h-7 min-w-0 flex-1 rounded-[var(--radius-control)] border border-accent bg-sunken px-1.5 font-code text-[11px] text-ink focus:outline-none"
+                />
+                <Button type="submit" variant="accent" size="sm" class="h-7 px-2 text-[11px]">Save</Button>
+                <button
+                  type="button"
+                  onclick={() => (inlineRenamePath = null)}
+                  class="cursor-pointer px-1 font-code text-[10px] text-muted hover:text-ink"
+                >
+                  Cancel
+                </button>
+              </form>
+            {:else}
+              <div class="flex items-center justify-between gap-1.5 px-0.5">
+                <button
+                  type="button"
+                  onclick={() => void openAssetViewer(asset)}
+                  class="min-w-0 flex-1 cursor-pointer truncate text-left font-code text-[11px] text-ink hover:text-accent-ink"
+                  title={`${asset.project}/${asset.filename}`}
+                >
+                  {asset.project}/{asset.filename}
+                </button>
+                <div class="flex shrink-0 items-center gap-0.5">
+                  {#if confirmDeleteAssetPath === asset.path}
+                    <Button variant="danger" size="sm" class="h-6 px-2 text-[10px]" onclick={() => void confirmRemoveAsset(asset)}>
+                      Delete
+                    </Button>
+                    <button
+                      type="button"
+                      onclick={() => (confirmDeleteAssetPath = null)}
+                      class="cursor-pointer px-1 font-code text-[10px] text-muted hover:text-ink"
+                    >
+                      Cancel
+                    </button>
+                  {:else}
+                    <button
+                      type="button"
+                      onclick={() => void openAssetViewer(asset)}
+                      aria-label={`Preview ${asset.project}/${asset.filename}`}
+                      title="Preview"
+                      class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+                    >
+                      <Eye class="h-3.5 w-3.5" strokeWidth={1.85} />
+                    </button>
+                    <a
+                      href={mediaFileUrl(asset.project, asset.filename)}
+                      download={asset.filename}
+                      aria-label={`Download ${asset.project}/${asset.filename}`}
+                      title="Download"
+                      class="flex h-6 w-6 items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+                    >
+                      <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+                    </a>
+                    <button
+                      type="button"
+                      onclick={() => {
+                        inlineRenamePath = asset.path;
+                        inlineRenameDraft = asset.filename;
+                        confirmDeleteAssetPath = null;
+                      }}
+                      aria-label={`Rename ${asset.project}/${asset.filename}`}
+                      title="Rename"
+                      class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+                    >
+                      <Pencil class="h-3 w-3" strokeWidth={1.85} />
+                    </button>
+                    <button
+                      type="button"
+                      onclick={() => (confirmDeleteAssetPath = asset.path)}
+                      aria-label={`Delete ${asset.project}/${asset.filename}`}
+                      title="Delete"
+                      class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-danger-soft hover:text-danger"
+                    >
+                      <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+                    </button>
+                  {/if}
+                </div>
               </div>
-            </div>
+            {/if}
           </div>
         {/each}
       </div>
@@ -986,59 +1111,61 @@
     {/if}
   </section>
 
-  <section class="space-y-4 border-t border-rule pt-6">
-    <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Automation and webhooks</h2>
+  <details class="rounded-[var(--radius-panel)] border border-rule bg-surface">
+    <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium text-ink">
+      <span>Automation &amp; Webhooks</span>
+      <span class="font-code text-[11px] text-muted tabular-nums">{jobs.length} runs</span>
+    </summary>
+    <div class="space-y-3 border-t border-rule p-3.5">
+      <form onsubmit={(e) => void handleTriggerHook(e)} class="flex max-w-md items-center gap-2">
+        <Input
+          type="text"
+          surface="sunken"
+          bind:value={hookName}
+          placeholder="webhook name"
+          aria-label="Webhook name"
+          class="flex-1 font-code text-xs"
+        />
+        <Button type="submit" variant="default" size="sm" loading={triggering}>
+          {#if triggering}
+            <Loader2 class="h-3.5 w-3.5 animate-spin" />
+          {:else}
+            <Play class="h-3.5 w-3.5" strokeWidth={1.85} />
+          {/if}
+          <span>{triggering ? "Triggering..." : "Trigger Hook"}</span>
+        </Button>
+      </form>
 
-    <form onsubmit={(e) => void handleTriggerHook(e)} class="flex max-w-md items-center gap-2">
-      <Input
-        type="text"
-        surface="surface"
-        bind:value={hookName}
-        placeholder="webhook name"
-        aria-label="Webhook name"
-        class="flex-1 font-code text-xs"
-      />
-      <Button type="submit" variant="default" loading={triggering}>
-        {#if triggering}
-          <Loader2 class="h-3.5 w-3.5 animate-spin" />
-        {:else}
-          <Play class="h-3.5 w-3.5" strokeWidth={1.85} />
-        {/if}
-        <span>{triggering ? "Triggering..." : "Trigger Hook"}</span>
-      </Button>
-    </form>
-
-    {#if jobs.length > 0}
-      <ul class="divide-y divide-rule border-t border-b border-rule">
-        {#each jobs.slice(0, 6) as job (job.id)}
-          <li class="space-y-1 px-1.5 py-3.5 transition-colors duration-100 hover:bg-surface/65">
-            <div class="flex items-baseline justify-between font-code text-xs">
-              <span class="text-ink tabular-nums">#{String(job.id)} {job.job_name}</span>
-              <Badge variant={jobStatusVariant(job.status)}>{job.status}</Badge>
-            </div>
-            {#if job.log_tail || job.started_at}
-              <div class="flex items-center gap-3 truncate font-code text-[11px] text-muted">
-                {#if job.started_at}
-                  <span class="tabular-nums">{job.started_at}</span>
-                {/if}
-                {#if job.log_tail}
-                  <span class="truncate">{job.log_tail}</span>
-                {/if}
+      {#if jobs.length > 0}
+        <ul class="divide-y divide-rule border-t border-rule">
+          {#each jobs.slice(0, 6) as job (job.id)}
+            <li class="space-y-1 px-1 py-2.5 transition-colors duration-100 hover:bg-sunken/65">
+              <div class="flex items-baseline justify-between font-code text-xs">
+                <span class="text-ink tabular-nums">#{String(job.id)} {job.job_name}</span>
+                <Badge variant={jobStatusVariant(job.status)}>{job.status}</Badge>
               </div>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-b border-rule py-4">
-        <p class="text-sm text-muted">
+              {#if job.log_tail || job.started_at}
+                <div class="flex items-center gap-3 truncate font-code text-[11px] text-muted">
+                  {#if job.started_at}
+                    <span class="tabular-nums">{job.started_at}</span>
+                  {/if}
+                  {#if job.log_tail}
+                    <span class="truncate">{job.log_tail}</span>
+                  {/if}
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="text-xs text-muted">
           {offline
             ? "Start taku-backend to inspect webhook job runs."
             : "No webhook job runs recorded yet."}
         </p>
-      </div>
-    {/if}
-  </section>
+      {/if}
+    </div>
+  </details>
     </Tabs.Content>
   </Tabs.Root>
 </div>
@@ -1048,4 +1175,9 @@
   title={viewerTitle}
   content={viewerContent}
   loading={viewerLoading}
+  mediaUrl={viewerMediaUrl}
+  mediaKind={viewerMediaKind}
+  filename={viewerAsset?.filename ?? ""}
+  onRename={viewerAsset ? (name) => handleRenameAsset(viewerAsset!, name) : undefined}
+  onDelete={viewerAsset ? () => confirmRemoveAsset(viewerAsset!) : undefined}
 />
