@@ -1233,6 +1233,9 @@
             </Badge>
           {/if}
         </div>
+        {#if !tokenLedger && mcpPermissions.length === 0}
+          <p class="text-muted">Connect backend to view token limits and MCP permissions.</p>
+        {/if}
         {#if tokenLedger}
           <div class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-sunken px-3 py-2 font-code text-[11px] text-ink-2 tabular-nums">
             <span>Used today: {(tokenLedger.total_in + tokenLedger.total_out).toLocaleString()}</span>
@@ -1269,6 +1272,9 @@
 
       <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
         <h3 class="font-medium text-ink">Universal Bridge &amp; Playbooks</h3>
+        {#if bridgeAdapters.length === 0 && deterministicPlaybooks.length === 0}
+          <p class="text-muted">Connect backend to view bridge adapters and playbooks.</p>
+        {/if}
         {#if bridgeAdapters.length > 0}
           <div class="space-y-1.5">
             <div class="font-code text-[10px] uppercase tracking-wider text-muted">Publisher Adapters</div>

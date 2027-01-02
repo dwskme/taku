@@ -406,4 +406,15 @@ describe("taku api client", () => {
     ]);
     expect(order).toEqual(["first", "second-fail", "third"]);
   });
+
+  test("Phase 2-5 api helpers never emit double /api/api/ prefixes", () => {
+    const src = Bun.file(`${import.meta.dir}/api.ts`);
+    return src.text().then((text) => {
+      const idx = text.indexOf("export interface TonePreset");
+      expect(idx).toBeGreaterThan(0);
+      const tail = text.slice(idx);
+      expect(tail).not.toMatch(/["`]\/api\//);
+      expect(text).toContain('path.startsWith("/api/") ? path.slice(4) : path');
+    });
+  });
 });
