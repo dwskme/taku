@@ -61,6 +61,7 @@ import {
 } from "./labs.ts";
 import { clearLogs, logEvent, readLogs } from "./logger.ts";
 import { MCP_PLAYBOOKS, MCP_TOOLS } from "./mcp-catalog.ts";
+import { buildVoiceoverScript, VIDEO_STYLE_PRESETS } from "./media-kit.ts";
 import { listTomlPlugins, parsePluginToml } from "./plugin-sdk.ts";
 import { checkFileConflict, findBacklinks } from "./obsidian.ts";
 import { type GenerateKitRequest, generateMoodKit } from "./kit.ts";
@@ -1009,6 +1010,18 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/media/styles", (c) => {
+		return c.json(VIDEO_STYLE_PRESETS);
+	});
+
+	app.post("/api/media/voiceover-script", async (c) => {
+		const body = (await c.req.json()) as {
+			title?: string;
+			beats?: Array<{ time: string; label: string; copy: string }>;
+		};
+		return c.json(buildVoiceoverScript(body.title ?? "Product Demo", body.beats ?? []));
 	});
 
 	app.get("/api/visual/presets", (c) => {
