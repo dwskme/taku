@@ -21,6 +21,8 @@
   import {
     type JobRun,
     type MediaAsset,
+    type MediaRenderResult,
+    type ToolStatus,
     type VideoStylePreset,
     createStoryboard,
     deleteMediaFile,
@@ -28,8 +30,10 @@
     fetchMedia,
     fetchMediaFileText,
     fetchMediaStyles,
+    fetchToolsStatus,
     generateVoiceoverScript,
     mediaFileUrl,
+    renderMediaAsset,
     slugifyTitle,
     triggerHook,
   } from "../lib/api";
@@ -42,6 +46,7 @@
     time: string;
     label: string;
     copy: string;
+    cmd?: string;
   }
 
   function isImage(filename: string): boolean {
@@ -76,7 +81,7 @@
       id: "beat-1",
       time: "0:00–0:05",
       label: "Hook",
-      copy: "Plain Markdown vault, Bun + MCP backend, 6-theme Svelte 5 studio.",
+      copy: "Plain Markdown vault, Bun + MCP backend, 2-theme Svelte 5 studio.",
     },
     {
       id: "beat-2",
@@ -119,8 +124,10 @@
       time: b.time,
       label: b.label,
       copy: b.copy,
+      cmd: "cmd" in b && typeof (b as { cmd?: unknown }).cmd === "string" ? (b as { cmd?: string }).cmd : undefined,
     }));
     activeBeat = 0;
+    persistBeats();
     toast.success(`Loaded "${style.name}" beats`);
   }
 
@@ -160,7 +167,16 @@
 
   let assets = $state<MediaAsset[]>([]);
   let jobs = $state<JobRun[]>([]);
+  let tools = $state<ToolStatus[]>([]);
   let offline = $state(false);
+  let renderingTool = $state<"vhs" | "ffmpeg" | null>(null);
+  let renderOutput = $state<MediaRenderResult | null>(null);
+  let vhsInputFile = $state("demo.tape");
+  let vhsOutputFile = $state("demo.gif");
+  let ffmpegInputFile = $state("demo.mp4");
+  let ffmpegOutputFile = $state("demo-out.mp4");
+  const vhsTool = $derived(tools.find((t) => t.name.toLowerCase() === "vhs"));
+  const ffmpegTool = $derived(tools.find((t) => t.name.toLowerCase() === "ffmpeg"));
   let mediaProjectFilter = $state("");
   let confirmDeleteAssetPath = $state<string | null>(null);
   let viewerOpen = $state(false);
@@ -288,7 +304,7 @@
       const c2d = waveCanvas.getContext("2d");
       if (!c2d) return;
       const cs = getComputedStyle(document.documentElement);
-      const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+      const accent = cs.getPropertyValue("--accent").trim() || "#6c96f0";
       c2d.clearRect(0, 0, waveCanvas.width, waveCanvas.height);
       const bars = 96;
       const blockSize = Math.max(1, Math.floor(data.length / bars));
@@ -309,10 +325,15 @@
   }
 
   async function loadMediaLab() {
-    const [mediaRes, jobsRes] = await Promise.all([fetchMedia(), fetchJobs()]);
+    const [mediaRes, jobsRes, toolsRes] = await Promise.all([
+      fetchMedia(),
+      fetchJobs(),
+      fetchToolsStatus(),
+    ]);
     offline = !mediaRes.ok && mediaRes.offline && !jobsRes.ok && jobsRes.offline;
     if (mediaRes.ok) assets = mediaRes.data;
     if (jobsRes.ok) jobs = jobsRes.data;
+    if (toolsRes.ok) tools = toolsRes.data;
   }
 
   $effect(() => {
@@ -328,15 +349,18 @@
         time: `0:${String(Math.min(55, (idx - 1) * 10)).padStart(2, "0")}`,
         label: `Beat ${idx}`,
         copy: "Describe what happens on screen...",
+        cmd: "",
       },
     ];
     activeBeat = beats.length - 1;
+    persistBeats();
   }
 
   function removeBeat(index: number) {
     if (beats.length <= 1) return;
     beats = beats.filter((_, i) => i !== index);
     activeBeat = Math.min(activeBeat, beats.length - 1);
+    persistBeats();
   }
 
   function moveBeat(index: number, delta: -1 | 1) {
@@ -382,6 +406,7 @@
         time: b.time.trim(),
         label: b.label.trim(),
         copy: b.copy.trim(),
+        cmd: b.cmd?.trim() || undefined,
       })),
     });
     generating = false;
@@ -398,6 +423,39 @@
       return;
     }
     toast.error(`Generation failed (${res.status})`);
+  }
+
+  async function handleRenderMedia(tool: "vhs" | "ffmpeg") {
+    if (renderingTool) return;
+    renderingTool = tool;
+    renderOutput = null;
+    const res = await renderMediaAsset({
+      project: slugifyTitle(project || "taku"),
+      tool,
+      input_file:
+        tool === "vhs" ? vhsInputFile.trim() || undefined : ffmpegInputFile.trim() || undefined,
+      output_file:
+        tool === "vhs" ? vhsOutputFile.trim() || undefined : ffmpegOutputFile.trim() || undefined,
+    });
+    renderingTool = null;
+
+    if (res.ok) {
+      renderOutput = res.data;
+      if (res.data.ok) {
+        toast.success(`Rendered ${res.data.output_path}`);
+      } else if (res.data.status === "missing_cli") {
+        toast.error(res.data.install_hint || `Install ${tool}: brew install ${tool}`);
+      } else {
+        toast.error(res.data.error || `${tool} render failed`);
+      }
+      await loadMediaLab();
+      return;
+    }
+    if (res.offline) {
+      toast.info("Backend offline");
+      return;
+    }
+    toast.error(`Render failed (${res.status}): ${res.error}`);
   }
 
   async function handleTriggerHook(e: SubmitEvent) {
@@ -503,7 +561,7 @@
 
     {#if mediaStyles.length > 0}
       <div class="flex flex-wrap items-center gap-2">
-        <span class="font-code text-[10px] uppercase tracking-wider text-muted">30s styles:</span>
+        <span class="font-code text-[11px] text-muted">30s styles:</span>
         {#each mediaStyles as style (style.id)}
           <button
             type="button"
@@ -522,7 +580,7 @@
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class="font-medium text-ink">Voiceover Script</span>
-            <Badge variant="accent">{voiceoverScript.word_count}w · ~{voiceoverScript.estimated_sec}s</Badge>
+            <Badge variant="accent">{voiceoverScript.word_count}w (~{voiceoverScript.estimated_sec}s)</Badge>
           </div>
           <div class="flex items-center gap-2">
             <button
@@ -624,23 +682,34 @@
             <Input
               surface="sunken"
               bind:value={beat.time}
+              oninput={persistBeats}
               aria-label={`Beat ${idx + 1} timestamp`}
               class="h-7 px-2 font-code text-[11px]"
             />
             <Input
               surface="sunken"
               bind:value={beat.label}
+              oninput={persistBeats}
               aria-label={`Beat ${idx + 1} label`}
               class="h-7 px-2 text-xs"
             />
           </div>
           <textarea
-            rows={5}
+            rows={4}
             bind:value={beat.copy}
             onfocus={() => (activeBeat = idx)}
+            oninput={persistBeats}
             aria-label={`Beat ${idx + 1} script`}
-            class="w-full rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 py-2 text-xs leading-relaxed text-ink-2 placeholder:text-muted/75"
+            class="w-full rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 py-2 text-xs leading-relaxed text-ink-2 placeholder:text-muted"
           ></textarea>
+          <Input
+            surface="sunken"
+            bind:value={beat.cmd}
+            oninput={persistBeats}
+            placeholder="Optional CLI cmd (VHS Type)..."
+            aria-label={`Beat ${idx + 1} CLI command`}
+            class="h-7 px-2 font-code text-[11px]"
+          />
         </div>
       {/each}
     </div>
@@ -799,8 +868,113 @@
   </section>
     </Tabs.Content>
 
-    <Tabs.Content value="jobs" class="space-y-4">
+    <Tabs.Content value="jobs" class="space-y-6">
   <section class="space-y-4">
+    <div class="flex flex-wrap items-baseline justify-between gap-2">
+      <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Local Media Renders</h2>
+      <span class="font-code text-xs text-muted">media/{slugifyTitle(project || "taku")}/</span>
+    </div>
+
+    <div class="grid gap-4 md:grid-cols-2">
+      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-code font-medium text-ink">vhs (terminal tape)</span>
+          <Badge variant={!offline && vhsTool?.installed ? "ok" : "muted"}>
+            {offline ? "offline" : vhsTool?.installed ? "installed" : "missing"}
+          </Badge>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <Input
+            surface="sunken"
+            bind:value={vhsInputFile}
+            placeholder="demo.tape"
+            aria-label="VHS input file"
+            class="h-8 font-code text-[11px]"
+          />
+          <Input
+            surface="sunken"
+            bind:value={vhsOutputFile}
+            placeholder="demo.gif"
+            aria-label="VHS output file"
+            class="h-8 font-code text-[11px]"
+          />
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            variant="accent"
+            size="sm"
+            loading={renderingTool === "vhs"}
+            disabled={offline || !vhsTool?.installed || renderingTool !== null}
+            onclick={() => void handleRenderMedia("vhs")}
+          >
+            <Play class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>{renderingTool === "vhs" ? "Rendering..." : "Render VHS"}</span>
+          </Button>
+          {#if !offline && !vhsTool?.installed}
+            <span class="font-code text-[11px] text-muted">brew install vhs</span>
+          {/if}
+        </div>
+      </div>
+
+      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-code font-medium text-ink">ffmpeg (video transcode)</span>
+          <Badge variant={!offline && ffmpegTool?.installed ? "ok" : "muted"}>
+            {offline ? "offline" : ffmpegTool?.installed ? "installed" : "missing"}
+          </Badge>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <Input
+            surface="sunken"
+            bind:value={ffmpegInputFile}
+            placeholder="demo.mp4"
+            aria-label="FFmpeg input file"
+            class="h-8 font-code text-[11px]"
+          />
+          <Input
+            surface="sunken"
+            bind:value={ffmpegOutputFile}
+            placeholder="demo-out.mp4"
+            aria-label="FFmpeg output file"
+            class="h-8 font-code text-[11px]"
+          />
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            variant="accent"
+            size="sm"
+            loading={renderingTool === "ffmpeg"}
+            disabled={offline || !ffmpegTool?.installed || renderingTool !== null}
+            onclick={() => void handleRenderMedia("ffmpeg")}
+          >
+            <Play class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>{renderingTool === "ffmpeg" ? "Rendering..." : "Render FFmpeg"}</span>
+          </Button>
+          {#if !offline && !ffmpegTool?.installed}
+            <span class="font-code text-[11px] text-muted">brew install ffmpeg</span>
+          {/if}
+        </div>
+      </div>
+    </div>
+
+    {#if renderOutput}
+      <div class="space-y-1.5 rounded-[var(--radius-panel)] border border-rule bg-sunken p-3 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-code font-medium text-ink">
+            {renderOutput.tool} ({renderOutput.status})
+          </span>
+          {#if renderOutput.output_path}
+            <span class="font-code text-[11px] text-accent-ink">{renderOutput.output_path}</span>
+          {/if}
+        </div>
+        {#if renderOutput.log_tail}
+          <pre class="max-h-36 overflow-auto whitespace-pre-wrap font-code text-[11px] text-ink-2">{renderOutput.log_tail}</pre>
+        {/if}
+      </div>
+    {/if}
+  </section>
+
+  <section class="space-y-4 border-t border-rule pt-6">
     <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Automation and webhooks</h2>
 
     <form onsubmit={(e) => void handleTriggerHook(e)} class="flex max-w-md items-center gap-2">
