@@ -41,9 +41,9 @@ export function buildMcp2CliCommands(vaultPath: string): Mcp2CliReport {
 	const commands: Mcp2CliCommand[] = [
 		{
 			id: "taku-mcp",
-			label: "Taku Studio MCP (20 tools)",
+			label: "Taku Studio MCP (28 tools)",
 			command: "mcp2cli --stdio 'bun run mcp' --list",
-			token_saving_note: "Lists compact tool names on demand instead of injecting 20 schemas (~96% fewer tokens).",
+			token_saving_note: "Lists compact tool names on demand instead of injecting 28 schemas (~96% fewer tokens).",
 		},
 		{
 			id: "taku-daily",

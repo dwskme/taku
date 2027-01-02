@@ -3,6 +3,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { readDailyBrief, readKirokuStatus, updateDailyFocus } from "./adapters.ts";
+import { loadAiRouting } from "./ai-routing.ts";
+import { queueBridgePublish } from "./bridge.ts";
 import { clipUrlToLibrary } from "./clipper.ts";
 import { resolveConfig } from "./config.ts";
 import {
@@ -12,6 +14,7 @@ import {
 	searchRecords,
 	upsertRecord,
 } from "./db.ts";
+import { runVaultDoctor } from "./doctor.ts";
 import {
 	closeGithubIssue,
 	createGithubIssue,
@@ -20,9 +23,14 @@ import {
 	viewGithubRepo,
 } from "./github.ts";
 import { createDecision, decisionToVaultRecord, listMediaAssets } from "./labs.ts";
+import { readLogs } from "./logger.ts";
+import { runCslPolicyAudit } from "./mcp-guard.ts";
+import { MCP_PERMISSION_SUMMARY } from "./mcp-permissions.ts";
 import { buildWeeklyDigest } from "./projects.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
+import { checkTokenBudget } from "./token-ledger.ts";
+import { listTones } from "./tones.ts";
 import {
 	buildContentRecord,
 	contentToVaultRecord,
@@ -30,6 +38,7 @@ import {
 	deleteVaultFile,
 	ensureVaultDirs,
 	findContentById,
+	getProject,
 	indexSingleVaultFile,
 	listContent,
 	projectToVaultRecord,
@@ -40,6 +49,12 @@ import {
 	writeProject,
 	writeVaultFile,
 } from "./vault.ts";
+import {
+	analyzeLogRootCause,
+	buildLaunchKit,
+	buildMorningTriage,
+	readRecentGitCommits,
+} from "./workflows.ts";
 
 const config = resolveConfig();
 ensureVaultDirs(config.vaultPath);
@@ -510,6 +525,153 @@ server.registerTool(
 			return okJson(buildWeeklyDigest(config.vaultPath));
 		} catch (e) {
 			return errText(`weekly_digest failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 21. tones_list
+server.registerTool(
+	"tones_list",
+	{
+		description: "List writing tone & pre-prompt presets stored in prompts/tones/*.md.",
+		inputSchema: {},
+	},
+	async () => {
+		try {
+			return okJson(listTones(config.vaultPath));
+		} catch (e) {
+			return errText(`tones_list failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 22. launch_kit_generate
+server.registerTool(
+	"launch_kit_generate",
+	{
+		description: "Generate a factual 4-channel launch kit (LinkedIn, X thread, Reddit, changelog) from recent git commits.",
+		inputSchema: {
+			project: z.string().describe("Project slug"),
+			commits: z.array(z.string()).optional().describe("Optional commit subjects; defaults to recent git log"),
+		},
+	},
+	async ({ project, commits }) => {
+		try {
+			const proj = getProject(config.vaultPath, project);
+			const list =
+				commits && commits.length > 0 ? commits : readRecentGitCommits(proj?.repo_path ?? "", 10);
+			return okJson(buildLaunchKit(config.vaultPath, project, list));
+		} catch (e) {
+			return errText(`launch_kit_generate failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 23. morning_triage
+server.registerTool(
+	"morning_triage",
+	{
+		description: "Build a calm max-3 morning plan from pending approvals, daily focus, and high-priority tasks.",
+		inputSchema: {},
+	},
+	async () => {
+		try {
+			return okJson(buildMorningTriage(config, db));
+		} catch (e) {
+			return errText(`morning_triage failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 24. log_analyze
+server.registerTool(
+	"log_analyze",
+	{
+		description: "Analyze recent structured error/warn logs to extract the top root-cause pattern and actions.",
+		inputSchema: {
+			limit: z.number().int().min(10).max(500).optional().describe("Max log entries to inspect (default 100)"),
+		},
+	},
+	async ({ limit }) => {
+		try {
+			const logs = readLogs(config.vaultPath, { limit: limit ?? 100 });
+			return okJson(analyzeLogRootCause(logs.entries));
+		} catch (e) {
+			return errText(`log_analyze failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 25. vault_doctor
+server.registerTool(
+	"vault_doctor",
+	{
+		description: "Run Vault Doctor checks across vault directories, duplicate project titles, and SQLite FTS5 index health.",
+		inputSchema: {},
+	},
+	async () => {
+		try {
+			return okJson(runVaultDoctor(config.vaultPath, db));
+		} catch (e) {
+			return errText(`vault_doctor failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 26. ai_routing_get
+server.registerTool(
+	"ai_routing_get",
+	{
+		description: "Read the configured LLM provider workbench, per-task routing matrix, and threshold policy (no secret values).",
+		inputSchema: {},
+	},
+	async () => {
+		try {
+			return okJson(loadAiRouting(config.vaultPath));
+		} catch (e) {
+			return errText(`ai_routing_get failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 27. security_audit
+server.registerTool(
+	"security_audit",
+	{
+		description: "Run local csl-core policy audit, token budget/kill-switch check, and MCP permission tier summary.",
+		inputSchema: {},
+	},
+	async () => {
+		try {
+			return okJson({
+				csl: runCslPolicyAudit(config.vaultPath, config.configPath),
+				budget: checkTokenBudget(config.vaultPath),
+				permissions: MCP_PERMISSION_SUMMARY,
+			});
+		} catch (e) {
+			return errText(`security_audit failed: ${(e as Error).message}`);
+		}
+	},
+);
+
+// 28. bridge_publish_queue
+server.registerTool(
+	"bridge_publish_queue",
+	{
+		description: "Queue an outbound publish through a Universal Bridge adapter into pending_approvals (requires human approval).",
+		inputSchema: {
+			adapter_id: z.string().describe("Adapter ID (site-mdx, generic-webhook, postzebra, postiz)"),
+			target: z.string().describe("Target path, URL, or channel"),
+			title: z.string().describe("Post or payload title"),
+			body: z.string().describe("Post or payload body"),
+		},
+	},
+	async ({ adapter_id, target, title, body }) => {
+		try {
+			const approval = queueBridgePublish(db, { adapter_id, target, title, body }, "mcp");
+			return okJson({ ok: true, approval });
+		} catch (e) {
+			return errText(`bridge_publish_queue failed: ${(e as Error).message}`);
 		}
 	},
 );

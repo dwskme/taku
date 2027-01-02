@@ -142,6 +142,59 @@ export const MCP_TOOLS: McpToolDescriptor[] = [
 		description: "Generate a Weekly 'What Did I Ship?' digest aggregating done tasks, posts, and commits.",
 		example_args: {},
 	},
+	{
+		name: "tones_list",
+		category: "studio",
+		description: "List writing tone & pre-prompt presets stored in prompts/tones/*.md.",
+		example_args: {},
+	},
+	{
+		name: "launch_kit_generate",
+		category: "workflows",
+		description: "Generate a factual 4-channel launch kit from recent git commits.",
+		example_args: { project: "taku" },
+	},
+	{
+		name: "morning_triage",
+		category: "daily",
+		description: "Build a calm max-3 morning plan from approvals, focus, and high-priority tasks.",
+		example_args: {},
+	},
+	{
+		name: "log_analyze",
+		category: "diagnostics",
+		description: "Analyze recent structured error/warn logs to find the top root-cause pattern.",
+		example_args: { limit: 100 },
+	},
+	{
+		name: "vault_doctor",
+		category: "diagnostics",
+		description: "Check vault directories, duplicate project titles, and SQLite FTS5 index health.",
+		example_args: {},
+	},
+	{
+		name: "ai_routing_get",
+		category: "ai",
+		description: "Read the LLM provider workbench, routing matrix, and threshold policy.",
+		example_args: {},
+	},
+	{
+		name: "security_audit",
+		category: "security",
+		description: "Run csl-core policy audit, token budget check, and MCP permission tier summary.",
+		example_args: {},
+	},
+	{
+		name: "bridge_publish_queue",
+		category: "approvals",
+		description: "Queue an outbound publish via a Universal Bridge adapter into pending_approvals.",
+		example_args: {
+			adapter_id: "generic-webhook",
+			target: "https://example.com/hook",
+			title: "Ship note",
+			body: "Draft summary",
+		},
+	},
 ];
 
 export const MCP_PLAYBOOKS: McpPlaybookDescriptor[] = [
