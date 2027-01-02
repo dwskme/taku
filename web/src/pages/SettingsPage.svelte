@@ -1255,7 +1255,19 @@
                       <span class="font-code text-[10px] text-muted">Default model</span>
                       <input
                         type="text"
-                        bind:value={prov.default_model}
+                        value={prov.default_model}
+                        oninput={(e) => {
+                          const prev = prov.default_model;
+                          const next = (e.currentTarget as HTMLInputElement).value;
+                          prov.default_model = next;
+                          if (aiRouting) {
+                            for (const row of Object.values(aiRouting.matrix)) {
+                              if (row.provider === prov.id && (!row.model.trim() || row.model === prev)) {
+                                row.model = next;
+                              }
+                            }
+                          }
+                        }}
                         class="h-7.5 w-full rounded-[4px] border border-rule bg-surface px-2 font-code text-[11px] text-ink"
                       />
                     </label>
@@ -1301,7 +1313,15 @@
                       <button
                         type="button"
                         onclick={() => {
+                          const prev = prov.default_model;
                           prov.default_model = presetModel;
+                          if (aiRouting) {
+                            for (const row of Object.values(aiRouting.matrix)) {
+                              if (row.provider === prov.id && (!row.model.trim() || row.model === prev)) {
+                                row.model = presetModel;
+                              }
+                            }
+                          }
                         }}
                         class="cursor-pointer rounded-[4px] border px-1.5 py-0.5 font-code text-[10px] transition-colors {prov.default_model === presetModel ? 'border-accent bg-accent-soft text-accent-ink' : 'border-rule bg-surface text-ink-2 hover:border-accent'}"
                       >
@@ -1322,7 +1342,15 @@
                           <button
                             type="button"
                             onclick={() => {
+                              const prev = prov.default_model;
                               prov.default_model = m;
+                              if (aiRouting) {
+                                for (const row of Object.values(aiRouting.matrix)) {
+                                  if (row.provider === prov.id && (!row.model.trim() || row.model === prev)) {
+                                    row.model = m;
+                                  }
+                                }
+                              }
                             }}
                             class="cursor-pointer rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 font-code text-[10px] text-ink-2 hover:border-accent hover:text-accent-ink"
                           >
