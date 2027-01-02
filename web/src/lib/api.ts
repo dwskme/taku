@@ -2033,3 +2033,33 @@ export async function queueBridgePublish(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export interface TakuPluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  kind: string;
+  description: string;
+  command?: string;
+  args?: string[];
+  hints: string[];
+  templates: Array<{ name: string; description: string; prompt: string }>;
+  examples: Array<{ label: string; input: string }>;
+}
+
+export async function fetchPluginManifests(): Promise<ApiResult<TakuPluginManifest[]>> {
+  return requestJson<TakuPluginManifest[]>("/api/plugins/manifests");
+}
+
+export async function validatePluginToml(
+  toml: string,
+): Promise<ApiResult<{ ok: boolean; manifest: TakuPluginManifest }>> {
+  return requestJson<{ ok: boolean; manifest: TakuPluginManifest }>(
+    "/api/plugins/manifests/validate",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ toml }),
+    },
+  );
+}

@@ -61,6 +61,7 @@ import {
 } from "./labs.ts";
 import { clearLogs, logEvent, readLogs } from "./logger.ts";
 import { MCP_PLAYBOOKS, MCP_TOOLS } from "./mcp-catalog.ts";
+import { listTomlPlugins, parsePluginToml } from "./plugin-sdk.ts";
 import { checkFileConflict, findBacklinks } from "./obsidian.ts";
 import { type GenerateKitRequest, generateMoodKit } from "./kit.ts";
 import { createVaultPlugin, deleteVaultPlugin, listPlugins, togglePlugin } from "./plugins.ts";
@@ -1007,6 +1008,16 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/plugins/manifests", (c) => {
+		return c.json(listTomlPlugins(config.vaultPath));
+	});
+
+	app.post("/api/plugins/manifests/validate", async (c) => {
+		const body = (await c.req.json()) as { toml?: string };
+		const manifest = parsePluginToml(body.toml ?? "");
+		return c.json({ ok: true, manifest });
 	});
 
 	app.get("/api/bridge/adapters", (c) => {
