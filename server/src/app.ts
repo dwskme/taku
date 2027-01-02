@@ -20,6 +20,7 @@ import {
 	listRssFeeds,
 } from "./clipper.ts";
 import { loadSettings, resolveEffectiveProfile, saveSettings } from "./config.ts";
+import { exportPortableConfig, lintWithPack, PROSE_LINT_PACKS } from "./customization.ts";
 import {
 	approveItem,
 	countPendingApprovals,
@@ -1015,6 +1016,19 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/customization/lint-packs", (c) => {
+		return c.json(PROSE_LINT_PACKS);
+	});
+
+	app.post("/api/customization/lint", async (c) => {
+		const body = (await c.req.json()) as { text?: string; pack?: string };
+		return c.json(lintWithPack(body.text ?? "", body.pack ?? "strict-devlog"));
+	});
+
+	app.get("/api/customization/export", (c) => {
+		return c.json(exportPortableConfig(config.configPath, config.vaultPath));
 	});
 
 	app.get("/api/library/hybrid-search", (c) => {

@@ -2153,3 +2153,30 @@ export async function ingestLibraryText(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export interface ProseLintPack {
+  id: string;
+  name: string;
+  description: string;
+  banned_phrases: string[];
+  max_sentence_words: number;
+}
+
+export async function fetchLintPacks(): Promise<ApiResult<ProseLintPack[]>> {
+  return requestJson<ProseLintPack[]>("/api/customization/lint-packs");
+}
+
+export async function runPackLint(
+  text: string,
+  pack: string,
+): Promise<ApiResult<{ pack: string; issues: string[]; passed: boolean }>> {
+  return requestJson("/api/customization/lint", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text, pack }),
+  });
+}
+
+export async function exportPortableConfig(): Promise<ApiResult<Record<string, unknown>>> {
+  return requestJson("/api/customization/export");
+}
