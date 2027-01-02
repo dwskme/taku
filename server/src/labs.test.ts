@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openReadyDb } from "./db.ts";
-import { generateStoryboard, renderMediaAsset, renderVisual } from "./labs.ts";
+import { generateStoryboard, renameMediaFile, renderMediaAsset, renderVisual } from "./labs.ts";
 import { ensureVaultDirs } from "./vault.ts";
 
 test("renderVisual saves source and returns structured status/note on invalid CLI source", () => {
@@ -183,5 +183,27 @@ test("renderMediaAsset records missing_cli, missing input, and ok job_runs (#74)
 		whichSpy.mockRestore();
 		db.close();
 		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("renameMediaFile renames safely, rejects collisions and path traversal", () => {
+	const vault = mkdtempSync(join(tmpdir(), "taku-media-rename-"));
+	try {
+		const mediaDir = join(vault, "media", "demo");
+		mkdirSync(mediaDir, { recursive: true });
+		writeFileSync(join(mediaDir, "clip.mp4"), "video-bytes", "utf8");
+		writeFileSync(join(mediaDir, "taken.mp4"), "other-bytes", "utf8");
+
+		const ok = renameMediaFile(vault, "demo", "clip.mp4", "launch-clip.mp4");
+		expect(ok.path).toBe("media/demo/launch-clip.mp4");
+		expect(existsSync(join(mediaDir, "clip.mp4"))).toBe(false);
+		expect(existsSync(join(mediaDir, "launch-clip.mp4"))).toBe(true);
+
+		expect(() => renameMediaFile(vault, "demo", "launch-clip.mp4", "taken.mp4")).toThrow(
+			/already exists/i,
+		);
+		expect(() => renameMediaFile(vault, "demo", "launch-clip.mp4", "../escape.mp4")).toThrow();
+	} finally {
+		rmSync(vault, { recursive: true, force: true });
 	}
 });

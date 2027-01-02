@@ -1,5 +1,13 @@
 import type { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import matter from "gray-matter";
 import { countPendingApprovals, enqueueApproval, upsertRecord } from "./db.ts";
@@ -208,6 +216,33 @@ export function deleteMediaFile(
 	}
 	rmSync(absPath);
 	return { ok: true, path: relPath };
+}
+
+export function renameMediaFile(
+	vaultPath: string,
+	project: string,
+	filename: string,
+	newFilename: string,
+): { ok: true; old_path: string; path: string; filename: string } {
+	validateSlug(project);
+	validateMediaFilename(filename);
+	const cleanNew = newFilename.trim();
+	validateMediaFilename(cleanNew);
+	const oldRel = `media/${project}/${filename}`;
+	const newRel = `media/${project}/${cleanNew}`;
+	const oldAbs = join(vaultPath, oldRel);
+	const newAbs = join(vaultPath, newRel);
+	if (!existsSync(oldAbs)) {
+		throw new NotFoundError(`Media file not found: ${project}/${filename}`);
+	}
+	if (oldRel === newRel) {
+		return { ok: true, old_path: oldRel, path: newRel, filename: cleanNew };
+	}
+	if (existsSync(newAbs)) {
+		throw new BadRequestError(`Target file already exists: ${project}/${cleanNew}`);
+	}
+	renameSync(oldAbs, newAbs);
+	return { ok: true, old_path: oldRel, path: newRel, filename: cleanNew };
 }
 
 export function listMediaAssets(vaultPath: string): MediaAsset[] {
@@ -709,10 +744,10 @@ title: "Taku Studio Engine"
 status: "active"
 updated: "2026-12-30"
 summary: "Local-first personal studio workbench built with Bun, Hono, SQLite FTS5, and Svelte 5."
-repo_path: "~/Development/web/samirkc-studio"
+repo_path: "~/Development/taku"
 repo_url: "https://github.com/dwskme/taku"
 tech: "bun, hono, svelte, sqlite, mcp"
-latest_tag: "v0.9.0-beta"
+latest_tag: "v0.10.0-beta"
 ---
 
 Taku keeps every project card, draft, decision, and storyboard in plain Markdown files with a rebuildable SQLite FTS5 index and a human-gated publishing queue.
@@ -749,7 +784,7 @@ project: "taku"
 
 Most creator dashboards lock your writing behind a SaaS database.
 
-We built Taku to stay 100% local-first: plain Markdown + YAML in your Obsidian vault, indexed by SQLite FTS5, with a human approval gate before anything ever publishes to samirkc.dev.
+We built Taku to stay 100% local-first: plain Markdown + YAML in your Obsidian vault, indexed by SQLite FTS5, with a human approval gate before anything ever publishes externally.
 
 Fast Autopilot keeps local actions instant while gating external site publishing through pending_approvals.
 `,
@@ -759,7 +794,7 @@ Fast Autopilot keeps local actions instant while gating external site publishing
 		vaultPath,
 		"content/x/taku-thread.md",
 		`---
-title: "Taku v0.9.0-beta Architecture Thread"
+title: "Taku v0.10.0-beta Architecture Thread"
 platform: "x"
 status: "draft"
 created: "2026-12-30"
@@ -818,7 +853,7 @@ Keeping all studio records in plain Markdown ensures zero vendor lock-in, effort
 	seeded += writeIfMissing(
 		vaultPath,
 		"media/taku/storyboard.md",
-		`# Taku v0.9.0-beta — 60s Demo Storyboard
+		`# Taku v0.10.0-beta — 60s Demo Storyboard
 
 - **Project:** \`taku\`
 - **Target Runtime:** 45–60s (16:9, 1280x720)

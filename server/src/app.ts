@@ -66,6 +66,7 @@ import {
 	listMediaAssets,
 	probeToolsStatus,
 	readMediaFile,
+	renameMediaFile,
 	renderMediaAsset,
 	renderVisual,
 	seedDemoWorkspace,
@@ -468,7 +469,7 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		return c.json({ ok: true, deleted: removed });
 	});
 
-	// ONLY gated action under Fast Autopilot: publishing to samirkc.dev.
+	// ONLY gated action under Fast Autopilot: external site publishing.
 	app.post("/api/content/:id/publish-site", (c) => {
 		const id = c.req.param("id");
 		const item = findContentById(config.vaultPath, id);
@@ -843,6 +844,15 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const filename = c.req.param("filename");
 		const res = deleteMediaFile(config.vaultPath, project, filename);
 		emitEvent("vault.changed", { event: "delete", path: res.path });
+		return c.json(res);
+	});
+
+	app.patch("/api/media/file/:project/:filename", async (c) => {
+		const project = c.req.param("project");
+		const filename = c.req.param("filename");
+		const body = (await c.req.json()) as { new_filename?: string };
+		const res = renameMediaFile(config.vaultPath, project, filename, body.new_filename ?? "");
+		emitEvent("vault.changed", { event: "rename", path: res.path });
 		return c.json(res);
 	});
 
