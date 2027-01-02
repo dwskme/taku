@@ -22,7 +22,12 @@ import {
 	fetchRssItems,
 	listRssFeeds,
 } from "./clipper.ts";
-import { loadSettings, resolveEffectiveProfile, saveSettings } from "./config.ts";
+import {
+	loadSettings,
+	refreshRuntimeConfig,
+	resolveEffectiveProfile,
+	saveSettings,
+} from "./config.ts";
 import { exportPortableConfig, lintWithPack, PROSE_LINT_PACKS } from "./customization.ts";
 import { runVaultDoctor } from "./doctor.ts";
 import {
@@ -61,6 +66,7 @@ import {
 	listMediaAssets,
 	probeToolsStatus,
 	readMediaFile,
+	renderMediaAsset,
 	renderVisual,
 	seedDemoWorkspace,
 } from "./labs.ts";
@@ -87,10 +93,11 @@ import {
 	getProjectWorkspace,
 } from "./projects.ts";
 import { cancelQueueJob, clearQueue, finishQueueJob, listQueue, startQueueJob } from "./queue.ts";
-import { radarRepoToProject, scanDevRoots } from "./radar.ts";
+import { pruneStaleScannedProjects, scanDevRoots, upsertScannedProject } from "./radar.ts";
 import {
 	addIgnoredRepos,
 	annotateDiscoveredRepos,
+	isProjectIgnored,
 	loadIgnoredRepos,
 	removeIgnoredRepo,
 } from "./radar-prefs.ts";
@@ -121,6 +128,7 @@ import type {
 	FocusUpdateRequest,
 	LibraryNote,
 	LibraryNoteUpsert,
+	MediaRenderRequest,
 	ProjectUpsert,
 	StoryboardRequest,
 	TakuConfig,
@@ -144,12 +152,10 @@ import {
 	listLibraryNotes,
 	listProjects,
 	NotFoundError,
-	projectToVaultRecord,
 	reindexVault,
 	validateSlug,
 	writeContent,
 	writeLibraryNote,
-	writeProject,
 } from "./vault.ts";
 
 export function createApp(config: TakuConfig, db: Database): Hono {
@@ -216,7 +222,8 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.get("/api/projects", (c) => {
-		return c.json(listProjects(config.vaultPath));
+		const ignoredSet = new Set(loadIgnoredRepos(config.vaultPath));
+		return c.json(listProjects(config.vaultPath).filter((p) => !isProjectIgnored(ignoredSet, p)));
 	});
 
 	app.post("/api/projects", async (c) => {
@@ -278,7 +285,8 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.get("/api/radar", (c) => {
-		return c.json(listProjects(config.vaultPath));
+		const ignoredSet = new Set(loadIgnoredRepos(config.vaultPath));
+		return c.json(listProjects(config.vaultPath).filter((p) => !isProjectIgnored(ignoredSet, p)));
 	});
 
 	app.post("/api/projects/import-git", async (c) => {
@@ -326,6 +334,7 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.post("/api/radar/discover", (c) => {
+		refreshRuntimeConfig(config);
 		const discovered = scanDevRoots(config.devRoots, config.ignoreDirs);
 		const existing = listProjects(config.vaultPath);
 		const ignored = loadIgnoredRepos(config.vaultPath);
@@ -336,30 +345,22 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.post("/api/radar/import-selected", async (c) => {
+		refreshRuntimeConfig(config);
 		const body = (await c.req.json()) as { slugs?: string[]; ignore_slugs?: string[] };
 		const selected = new Set((body.slugs ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean));
 		const ignored =
 			Array.isArray(body.ignore_slugs) && body.ignore_slugs.length > 0
 				? addIgnoredRepos(config.vaultPath, body.ignore_slugs)
 				: loadIgnoredRepos(config.vaultPath);
+		const ignoredSet = new Set(ignored);
 		const discovered = scanDevRoots(config.devRoots, config.ignoreDirs);
 		let imported = 0;
 
 		for (const repo of discovered) {
 			if (!selected.has(repo.slug.toLowerCase())) continue;
-			const proj = radarRepoToProject(repo);
+			if (isProjectIgnored(ignoredSet, repo)) continue;
 			try {
-				const existing = getProject(config.vaultPath, proj.slug);
-				if (existing) {
-					proj.pinned = existing.pinned;
-					if (existing.status === "archived") proj.status = existing.status;
-				}
-			} catch {
-				// New project card.
-			}
-			try {
-				writeProject(config.vaultPath, proj);
-				upsertRecord(db, projectToVaultRecord(proj));
+				upsertScannedProject(config.vaultPath, db, repo);
 				imported += 1;
 			} catch {
 				// Skip invalid slugs.
@@ -370,32 +371,27 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.post("/api/radar/scan", (c) => {
+		refreshRuntimeConfig(config);
 		const job = startQueueJob({ kind: "sync", title: "Project Radar scan" });
 		const ignoredSet = new Set(loadIgnoredRepos(config.vaultPath));
 		const repos = scanDevRoots(config.devRoots, config.ignoreDirs).filter(
-			(r) => !ignoredSet.has(r.slug.toLowerCase()),
+			(r) => !isProjectIgnored(ignoredSet, r),
 		);
 		for (const repo of repos) {
-			const proj = radarRepoToProject(repo);
 			try {
-				const existing = getProject(config.vaultPath, proj.slug);
-				if (existing) {
-					proj.pinned = existing.pinned;
-					if (existing.status === "archived") proj.status = existing.status;
-				}
-			} catch {
-				// New project card.
-			}
-			try {
-				writeProject(config.vaultPath, proj);
-				upsertRecord(db, projectToVaultRecord(proj));
+				upsertScannedProject(config.vaultPath, db, repo);
 			} catch {
 				// Skip repos with invalid slugs.
 			}
 		}
-		finishQueueJob(job.id, `scanned ${repos.length} repos`);
-		emitEvent("vault.changed", { event: "radar_scan", scanned: repos.length });
-		return c.json({ scanned: repos.length, repos });
+		const pruned = pruneStaleScannedProjects(config.vaultPath, db, config.devRoots);
+		finishQueueJob(job.id, `scanned ${repos.length} repos, pruned ${pruned.length}`);
+		emitEvent("vault.changed", {
+			event: "radar_scan",
+			scanned: repos.length,
+			pruned: pruned.length,
+		});
+		return c.json({ scanned: repos.length, pruned, repos });
 	});
 
 	app.get("/api/content", (c) => {
@@ -864,6 +860,21 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		return c.json(res);
 	});
 
+	app.post("/api/media/render", async (c) => {
+		const body = (await c.req.json()) as MediaRenderRequest;
+		const res = renderMediaAsset(config.vaultPath, db, body);
+		emitEvent("job.status", {
+			id: res.job.id,
+			job_name: res.job.job_name,
+			status: res.job.status,
+		});
+		emitEvent("vault.changed", {
+			event: "media_render",
+			path: res.output_path || `media/${body.project}`,
+		});
+		return c.json(res);
+	});
+
 	app.post("/api/hooks/:name", (c) => {
 		const name = c.req.param("name");
 		const job = recordHookJob(db, name);
@@ -913,6 +924,7 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	app.put("/api/settings", async (c) => {
 		const incoming = (await c.req.json()) as Partial<TakuTomlSettings>;
 		const saved = saveSettings(incoming, config.configPath);
+		refreshRuntimeConfig(config);
 		emitEvent("settings.updated", { path: saved.path });
 		return c.json({ ok: true, ...saved });
 	});
@@ -1021,7 +1033,17 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const policy = loadAiRouting(config.vaultPath);
 		const profile = policy.providers.find((p) => p.id === id);
 		if (!profile) return c.json({ error: `Provider '${id}' not found` }, 404);
-		return c.json(await testProviderCompletion(profile));
+		const rawBody = await c.req.json().catch(() => ({}));
+		const body =
+			rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+				? (rawBody as { model?: unknown; base_url?: unknown })
+				: {};
+		return c.json(
+			await testProviderCompletion(profile, "Reply with OK", {
+				model: typeof body.model === "string" ? body.model : undefined,
+				base_url: typeof body.base_url === "string" ? body.base_url : undefined,
+			}),
+		);
 	});
 
 	app.post("/api/tasks/:id/run-tree", async (c) => {
