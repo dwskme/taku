@@ -1873,3 +1873,83 @@ export async function probeAiProviders(): Promise<
     method: "POST",
   });
 }
+
+export interface LaunchKitResult {
+  project: string;
+  title: string;
+  commits: string[];
+  linkedin: string;
+  x_thread: string[];
+  reddit: string;
+  changelog: string[];
+}
+
+export interface AutoAdrResult {
+  project: string;
+  title: string;
+  markdown: string;
+  saved?: DecisionRecord;
+}
+
+export interface LogAnalysisResult {
+  total_entries: number;
+  error_count: number;
+  warn_count: number;
+  top_source: string;
+  top_pattern: string;
+  summary: string;
+  actions: string[];
+  ai_prompt: string;
+}
+
+export interface MorningTriageResult {
+  date: string;
+  pending_approvals: number;
+  top_three: Array<{ source: "focus" | "task" | "approval"; title: string; project?: string }>;
+  note: string;
+}
+
+export interface CampaignBundleResult {
+  project: string;
+  filename: string;
+  markdown: string;
+  counts: { drafts: number; decisions: number; tasks: number };
+}
+
+export async function generateLaunchKit(payload: {
+  project: string;
+  commits?: string[];
+}): Promise<ApiResult<LaunchKitResult>> {
+  return requestJson<LaunchKitResult>("/api/workflows/launch-kit", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function generateAutoAdr(payload: {
+  project: string;
+  title?: string;
+  context?: string;
+  save?: boolean;
+}): Promise<ApiResult<AutoAdrResult>> {
+  return requestJson<AutoAdrResult>("/api/workflows/auto-adr", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchLogAnalysis(): Promise<ApiResult<LogAnalysisResult>> {
+  return requestJson<LogAnalysisResult>("/api/workflows/log-analysis");
+}
+
+export async function fetchMorningTriage(): Promise<ApiResult<MorningTriageResult>> {
+  return requestJson<MorningTriageResult>("/api/workflows/morning-triage");
+}
+
+export async function fetchCampaignBundle(slug: string): Promise<ApiResult<CampaignBundleResult>> {
+  return requestJson<CampaignBundleResult>(
+    `/api/workflows/campaign-bundle/${encodeURIComponent(slug)}`,
+  );
+}

@@ -27,6 +27,7 @@
   import {
     type ContentRecord,
     type GitHubIssue,
+    type LaunchKitResult,
     type ProjectGitDiffResponse,
     type ProjectLink,
     type ProjectWorkspaceResponse,
@@ -37,9 +38,12 @@
     createGitHubIssue,
     createTask,
     deleteTask,
+    fetchCampaignBundle,
     fetchGitHubIssues,
     fetchProjectGitDiff,
     fetchProjectWorkspace,
+    generateAutoAdr,
+    generateLaunchKit,
     updateProject,
     updateTask,
   } from "../lib/api";
@@ -94,6 +98,64 @@
   let gitDiff = $state<ProjectGitDiffResponse | null>(null);
   let newIssueTitle = $state("");
   let creatingIssue = $state(false);
+  let launchKit = $state<LaunchKitResult | null>(null);
+  let runningWorkflow = $state<string | null>(null);
+
+  async function handleLaunchKit() {
+    runningWorkflow = "kit";
+    const res = await generateLaunchKit({ project: slug });
+    runningWorkflow = null;
+    if (res.ok) {
+      launchKit = res.data;
+      toast.success("Launch kit generated");
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Launch kit failed (${res.status})`);
+    }
+  }
+
+  async function handleAutoAdr() {
+    runningWorkflow = "adr";
+    const title = `Architecture note — ${workspace?.project.title || slug}`;
+    const res = await generateAutoAdr({ project: slug, title, save: true });
+    runningWorkflow = null;
+    if (res.ok) {
+      toast.success("ADR drafted and saved");
+      await loadWorkspace();
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Auto-ADR failed (${res.status})`);
+    }
+  }
+
+  async function handleCampaignBundle() {
+    runningWorkflow = "bundle";
+    const res = await fetchCampaignBundle(slug);
+    runningWorkflow = null;
+    if (res.ok) {
+      const blob = new Blob([res.data.markdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.data.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(`Downloaded ${res.data.filename}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Bundle export failed (${res.status})`);
+    }
+  }
+
+  function openKitInStudio(platform: "linkedin" | "x" | "reddit", body: string) {
+    const title = (workspace?.project.title || slug).replace(/"/g, '\\"');
+    app.activeDraftId = undefined;
+    app.studioDraft = `---\ntitle: "${title} Launch"\nplatform: "${platform}"\nstatus: "draft"\nproject: "${slug}"\n---\n\n${body}`;
+    app.navigate("/studio");
+  }
 
   async function loadWorkspace() {
     loading = true;
@@ -325,7 +387,96 @@
       {#if workspace.project.summary}
         <p class="max-w-[72ch] text-sm text-ink-2">{cleanSummary(workspace.project.summary)}</p>
       {/if}
+      <div class="flex flex-wrap items-center gap-1.5 pt-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          loading={runningWorkflow === "kit"}
+          onclick={() => void handleLaunchKit()}
+        >
+          <Sparkles class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+          <span>Launch Kit</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          loading={runningWorkflow === "adr"}
+          onclick={() => void handleAutoAdr()}
+        >
+          <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Auto-ADR</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          loading={runningWorkflow === "bundle"}
+          onclick={() => void handleCampaignBundle()}
+        >
+          <ExternalLink class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Campaign Bundle</span>
+        </Button>
+      </div>
     </header>
+
+    {#if launchKit}
+      <div class="space-y-3 rounded-[var(--radius-panel)] border border-accent/40 bg-surface p-4 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="font-medium text-ink">Launch Kit ({launchKit.commits.length} commits)</span>
+            <Badge variant="accent">ready</Badge>
+          </div>
+          <button
+            type="button"
+            onclick={() => (launchKit = null)}
+            class="cursor-pointer font-code text-[11px] text-muted hover:text-ink"
+          >
+            dismiss
+          </button>
+        </div>
+        <div class="grid gap-3 md:grid-cols-3">
+          <div class="space-y-2 rounded-[var(--radius-control)] border border-rule bg-sunken p-3">
+            <div class="flex items-center justify-between">
+              <span class="font-code text-[11px] font-medium text-ink">LinkedIn</span>
+              <button
+                type="button"
+                onclick={() => launchKit && openKitInStudio("linkedin", launchKit.linkedin)}
+                class="cursor-pointer font-code text-[10px] text-accent-ink hover:underline"
+              >
+                Open in Studio
+              </button>
+            </div>
+            <pre class="max-h-36 overflow-y-auto whitespace-pre-wrap text-[11px] text-ink-2">{launchKit.linkedin}</pre>
+          </div>
+          <div class="space-y-2 rounded-[var(--radius-control)] border border-rule bg-sunken p-3">
+            <div class="flex items-center justify-between">
+              <span class="font-code text-[11px] font-medium text-ink">X Thread</span>
+              <button
+                type="button"
+                onclick={() =>
+                  launchKit && openKitInStudio("x", launchKit.x_thread.join("\n\n"))}
+                class="cursor-pointer font-code text-[10px] text-accent-ink hover:underline"
+              >
+                Open in Studio
+              </button>
+            </div>
+            <pre class="max-h-36 overflow-y-auto whitespace-pre-wrap text-[11px] text-ink-2">{launchKit.x_thread.join("\n\n")}</pre>
+          </div>
+          <div class="space-y-2 rounded-[var(--radius-control)] border border-rule bg-sunken p-3">
+            <div class="flex items-center justify-between">
+              <span class="font-code text-[11px] font-medium text-ink">Reddit</span>
+              <button
+                type="button"
+                onclick={() => launchKit && openKitInStudio("reddit", launchKit.reddit)}
+                class="cursor-pointer font-code text-[10px] text-accent-ink hover:underline"
+              >
+                Open in Studio
+              </button>
+            </div>
+            <pre class="max-h-36 overflow-y-auto whitespace-pre-wrap text-[11px] text-ink-2">{launchKit.reddit}</pre>
+          </div>
+        </div>
+      </div>
+    {/if}
 
     <Tabs.Root bind:value={activeTab} class="space-y-6">
       <Tabs.List class="inline-flex flex-wrap gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-1">
