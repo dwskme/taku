@@ -69,6 +69,42 @@
   let statusNote = $state("");
   let notes = $state<LibraryNote[]>([]);
   let notesOffline = $state(false);
+  let showAllProjects = $state(false);
+
+  $effect(() => {
+    void app.activeProject;
+    showAllProjects = false;
+  });
+
+  const isProjectScoped = $derived(Boolean(app.activeProject.trim()) && !showAllProjects);
+
+  function noteMatchesProject(note: LibraryNote, projLower: string): boolean {
+    if ((note.tags ?? []).some((t) => t.trim().toLowerCase() === projLower)) return true;
+    if (note.slug.toLowerCase().includes(projLower)) return true;
+    if ((note.title ?? "").toLowerCase().includes(projLower)) return true;
+    if ((note.body ?? "").toLowerCase().includes(`[[${projLower}]]`)) return true;
+    return false;
+  }
+
+  const visibleNotes = $derived.by(() => {
+    const proj = app.activeProject.trim().toLowerCase();
+    if (!proj || showAllProjects) return notes;
+    return notes.filter((note) => noteMatchesProject(note, proj));
+  });
+
+  const visibleHits = $derived.by(() => {
+    const proj = app.activeProject.trim().toLowerCase();
+    if (!proj || showAllProjects) return hits;
+    return hits.filter((hit) => {
+      const path = hit.path.toLowerCase();
+      return (
+        path === `projects/${proj}.md` ||
+        path.includes(proj) ||
+        (hit.title ?? "").toLowerCase().includes(proj) ||
+        (hit.snippet ?? "").toLowerCase().includes(proj)
+      );
+    });
+  });
 
   // Local PDF / Screenshot preview state
   let localFileUrl = $state<string | null>(null);
@@ -175,7 +211,36 @@
   });
 
   const graphLayout = $derived.by(() => {
-    const nodes = graph.nodes.slice(0, 36);
+    const proj = app.activeProject.trim().toLowerCase();
+    const scoped = Boolean(proj) && !showAllProjects;
+    const primaryIds = new Set<string>();
+    const neighborIds = new Set<string>();
+
+    if (scoped) {
+      for (const n of graph.nodes) {
+        const idLower = n.id.toLowerCase();
+        const pathLower = n.path.toLowerCase();
+        const titleLower = (n.title ?? "").toLowerCase();
+        if (
+          idLower === proj ||
+          pathLower === `projects/${proj}.md` ||
+          idLower === `projects/${proj}.md` ||
+          titleLower === proj ||
+          idLower.includes(proj)
+        ) {
+          primaryIds.add(n.id);
+        }
+      }
+      for (const e of graph.edges) {
+        if (primaryIds.has(e.source)) neighborIds.add(e.target);
+        if (primaryIds.has(e.target)) neighborIds.add(e.source);
+      }
+    }
+
+    const baseNodes = scoped
+      ? graph.nodes.filter((n) => primaryIds.has(n.id) || neighborIds.has(n.id))
+      : graph.nodes;
+    const nodes = baseNodes.slice(0, 36);
     const cx = 360;
     const cy = 200;
     const r = 148;
@@ -183,6 +248,7 @@
       const angle = (i / Math.max(1, nodes.length)) * Math.PI * 2 - Math.PI / 2;
       return {
         ...n,
+        isPrimary: scoped && primaryIds.has(n.id),
         x: cx + Math.cos(angle) * r,
         y: cy + Math.sin(angle) * r,
       };
@@ -192,7 +258,15 @@
       .map((e) => {
         const s = byId.get(e.source);
         const t = byId.get(e.target);
-        return s && t ? { ...e, x1: s.x, y1: s.y, x2: t.x, y2: t.y } : null;
+        if (!s || !t) return null;
+        return {
+          ...e,
+          highlighted: scoped && (primaryIds.has(e.source) || primaryIds.has(e.target)),
+          x1: s.x,
+          y1: s.y,
+          x2: t.x,
+          y2: t.y,
+        };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
     return { nodes: positioned, edges };
@@ -355,7 +429,7 @@
     editingSlug = null;
     noteTitle = "";
     noteUrl = "";
-    noteTags = "";
+    noteTags = app.activeProject || "";
     noteBody = "";
     editorOpen = true;
   }
@@ -497,10 +571,21 @@
       </p>
     </div>
 
-    <Button variant="accent" onclick={openNewNote}>
-      <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
-      <span>New Note</span>
-    </Button>
+    <div class="flex flex-wrap items-center gap-2">
+      {#if app.activeProject.trim()}
+        <Button
+          variant={showAllProjects ? "default" : "ghost"}
+          size="sm"
+          onclick={() => (showAllProjects = !showAllProjects)}
+        >
+          <span>{showAllProjects ? `Filter: ${app.activeProject}` : "Show all"}</span>
+        </Button>
+      {/if}
+      <Button variant="accent" onclick={openNewNote}>
+        <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+        <span>New Note</span>
+      </Button>
+    </div>
   </header>
 
   <form
@@ -545,7 +630,7 @@
         class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
       >
         <BookOpen class="h-3.5 w-3.5" strokeWidth={1.85} />
-        <span>Notes ({notes.length})</span>
+        <span>Notes ({visibleNotes.length})</span>
       </Tabs.Trigger>
       <Tabs.Trigger
         value="rss"
@@ -567,7 +652,7 @@
       >
         <Network class="h-3.5 w-3.5" strokeWidth={1.85} />
         <span>
-          Knowledge Graph ({graphStats ? `${graphStats.nodes}·${graphStats.edges}` : graph.nodes.length})
+          Knowledge Graph ({graphStats ? `${graphStats.nodes} / ${graphStats.edges}` : graph.nodes.length})
         </span>
       </Tabs.Trigger>
     </Tabs.List>
@@ -642,15 +727,25 @@
         {#if statusNote}
           <p class="text-xs text-muted">{statusNote}</p>
         {:else if searchedQuery}
-          <p class="text-xs text-muted">
-            <span class="font-code text-ink tabular-nums"><NumberFlow value={hits.length} /></span>
-            {hits.length === 1 ? "result" : "results"} for "{searchedQuery}"
-          </p>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+            <p>
+              <span class="font-code text-ink tabular-nums"><NumberFlow value={visibleHits.length} /></span>
+              {visibleHits.length === 1 ? "result" : "results"} for "{searchedQuery}"
+              {#if isProjectScoped}
+                <span>in {app.activeProject}</span>
+              {/if}
+            </p>
+            {#if isProjectScoped && visibleHits.length < hits.length}
+              <Button variant="ghost" size="sm" onclick={() => (showAllProjects = true)}>
+                <span>Show all</span>
+              </Button>
+            {/if}
+          </div>
         {/if}
 
-        {#if hits.length > 0}
+        {#if visibleHits.length > 0}
           <ul class="divide-y divide-rule border-t border-b border-rule">
-            {#each hits as hit (hit.id)}
+            {#each visibleHits as hit (hit.id)}
               <li>
                 <button
                   type="button"
@@ -679,13 +774,29 @@
       {#if !searchedQuery}
         <section class="space-y-4">
           <div class="flex items-baseline justify-between gap-2">
-            <h2 class="text-sm font-medium text-ink">Vault notes</h2>
-            <span class="font-code text-[11px] text-muted tabular-nums">{notes.length} notes</span>
+            <div class="flex items-baseline gap-2">
+              <h2 class="text-sm font-medium text-ink">Vault notes</h2>
+              {#if isProjectScoped}
+                <Badge variant="accent">{app.activeProject}</Badge>
+              {/if}
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="font-code text-[11px] text-muted tabular-nums">{visibleNotes.length} notes</span>
+              {#if isProjectScoped && visibleNotes.length < notes.length}
+                <button
+                  type="button"
+                  onclick={() => (showAllProjects = true)}
+                  class="cursor-pointer font-code text-[11px] text-accent-ink hover:underline"
+                >
+                  Show all
+                </button>
+              {/if}
+            </div>
           </div>
 
-          {#if notes.length > 0}
+          {#if visibleNotes.length > 0}
             <ul class="divide-y divide-rule border-t border-b border-rule">
-              {#each notes as note (note.slug)}
+              {#each visibleNotes as note (note.slug)}
                 <li>
                   <button
                     type="button"
@@ -717,12 +828,21 @@
               <p class="text-sm text-muted">
                 {notesOffline
                   ? "Start taku-backend to browse and edit notes in ~/StudioVault/library."
-                  : "No library notes yet. Clip a URL or capture your first reference note."}
+                  : isProjectScoped && notes.length > 0
+                    ? `No notes matched "${app.activeProject}".`
+                    : "No library notes yet. Clip a URL or capture your first reference note."}
               </p>
-              <Button variant="ghost" size="sm" onclick={openNewNote}>
-                <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
-                <span>New Note</span>
-              </Button>
+              <div class="flex items-center gap-2">
+                {#if isProjectScoped && notes.length > 0}
+                  <Button variant="default" size="sm" onclick={() => (showAllProjects = true)}>
+                    <span>Show all</span>
+                  </Button>
+                {/if}
+                <Button variant="ghost" size="sm" onclick={openNewNote}>
+                  <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+                  <span>New Note</span>
+                </Button>
+              </div>
             </div>
           {/if}
         </section>
@@ -932,9 +1052,18 @@
     <Tabs.Content value="graph" class="space-y-4">
       <div class="canvas-dots rounded-[var(--radius-panel)] border border-rule p-4">
         {#if graphLayout.nodes.length === 0}
-          <p class="py-12 text-center text-sm text-muted">
-            No vault nodes indexed yet. Add notes with [[wikilinks]] to visualize connections.
-          </p>
+          <div class="flex flex-col items-center gap-3 py-12 text-center">
+            <p class="text-sm text-muted">
+              {isProjectScoped && graph.nodes.length > 0
+                ? `No graph connections match "${app.activeProject}".`
+                : "No vault nodes indexed yet. Add notes with [[wikilinks]] to visualize connections."}
+            </p>
+            {#if isProjectScoped && graph.nodes.length > 0}
+              <Button variant="default" size="sm" onclick={() => (showAllProjects = true)}>
+                <span>Show all</span>
+              </Button>
+            {/if}
+          </div>
         {:else}
           <svg viewBox="0 0 720 400" class="h-[400px] w-full" role="img" aria-label="Vault knowledge graph">
             {#each graphLayout.edges as edge, i (i)}
@@ -943,8 +1072,8 @@
                 y1={edge.y1}
                 x2={edge.x2}
                 y2={edge.y2}
-                stroke="var(--rule-strong)"
-                stroke-width="1.25"
+                stroke={edge.highlighted ? "var(--accent)" : "var(--rule-strong)"}
+                stroke-width={edge.highlighted ? "1.75" : "1.25"}
               />
             {/each}
             {#each graphLayout.nodes as node (node.id)}
@@ -960,7 +1089,7 @@
                 <circle
                   cx={node.x}
                   cy={node.y}
-                  r="8"
+                  r={node.isPrimary ? 11 : 8}
                   fill={node.kind === "project"
                     ? "var(--accent)"
                     : node.kind === "library"
