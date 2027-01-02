@@ -946,7 +946,7 @@
             {backlogOpen ? "Hide" : "Show"} daily backlog ({backlogFocusItems.length})
           </button>
           {#if backlogOpen}
-            <ul class="divide-y divide-rule border-t border-b border-rule">
+            <ul class="max-h-[280px] divide-y divide-rule overflow-y-auto border-t border-b border-rule">
               {#each backlogFocusItems as item (item.text)}
                 <li class="flex items-center justify-between gap-2 px-1.5 py-2.5 text-sm">
                   <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
@@ -1068,7 +1068,7 @@
             </button>
           </div>
           {#if recentDocs.length > 0}
-            <ul class="divide-y divide-rule border-t border-b border-rule text-xs">
+            <ul class="max-h-[280px] divide-y divide-rule overflow-y-auto border-t border-b border-rule text-xs">
               {#each recentDocs as doc (doc.id)}
                 <li class="flex items-center justify-between gap-2 px-1.5 py-2.5">
                   <span class="truncate font-medium text-ink">{doc.title || doc.slug}</span>

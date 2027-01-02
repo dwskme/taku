@@ -656,7 +656,19 @@ async function runHttpSmoke(vaultDir: string) {
 			})
 		).json()) as { ok: boolean; item: { status: string } };
 		assert(cancelRes.ok && cancelRes.item.status === "canceled", "cancel queue item");
-		check(`PATCH /api/projects + POST /api/ai/generate-kit + GET/cancel /api/queue (${queue.items.length} jobs)`);
+		const clearQueueRes = (await (
+			await fetch(`${baseUrl}/api/queue`, { method: "DELETE" })
+		).json()) as { ok: boolean; cleared: number };
+		assert(clearQueueRes.ok && clearQueueRes.cleared >= 1, "clear queue");
+		const impRes = (await (
+			await fetch(`${baseUrl}/api/projects/import-git`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ git_url: "https://github.com/example/imported-demo.git" }),
+			})
+		).json()) as { slug: string; repo_url: string };
+		assert(impRes.slug === "imported-demo" && impRes.repo_url.includes("imported-demo"), "import git project");
+		check(`PATCH /api/projects + import-git + POST /api/ai/generate-kit + GET/cancel/clear /api/queue (${queue.items.length} jobs)`);
 
 		console.log(`HTTP E2E passed: ${passed}/31 checks`);
 	} finally {

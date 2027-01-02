@@ -58,7 +58,7 @@ import {
 	getProjectGitDiff,
 	getProjectWorkspace,
 } from "./projects.ts";
-import { cancelQueueJob, finishQueueJob, listQueue, startQueueJob } from "./queue.ts";
+import { cancelQueueJob, clearQueue, finishQueueJob, listQueue, startQueueJob } from "./queue.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
 import { createSnippet, deleteSnippet, listSnippets, type SnippetCreate } from "./snippets.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
@@ -236,11 +236,49 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		return c.json(listProjects(config.vaultPath));
 	});
 
+	app.post("/api/projects/import-git", async (c) => {
+		const body = (await c.req.json()) as {
+			git_url?: string;
+			title?: string;
+			slug?: string;
+			summary?: string;
+		};
+		const gitUrl = body?.git_url?.trim() ?? "";
+		if (!gitUrl || !/^(https?:\/\/|git@|ssh:\/\/)/i.test(gitUrl)) {
+			throw new BadRequestError("Valid git_url (https://, ssh://, or git@) is required");
+		}
+		const cleaned = gitUrl.replace(/\.git$/i, "").replace(/\/+$/, "");
+		const lastSegment = cleaned.split(/[/:]/).filter(Boolean).pop() ?? "imported-repo";
+		const slug = (body.slug?.trim() || lastSegment)
+			.toLowerCase()
+			.replace(/[^a-z0-9-_]+/g, "-")
+			.replace(/^-+|-+$/g, "");
+		if (!slug) throw new BadRequestError("Could not derive project slug from git_url");
+		const record = createOrUpdateProject(config.vaultPath, db, slug, {
+			slug,
+			title: body.title?.trim() || lastSegment,
+			summary: body.summary?.trim() || `Imported from ${gitUrl}`,
+			repo_url: gitUrl,
+			status: "active",
+		});
+		emitEvent("vault.changed", { event: "import_git", path: `projects/${record.slug}.md` });
+		return c.json(record);
+	});
+
 	app.post("/api/radar/scan", (c) => {
 		const job = startQueueJob({ kind: "sync", title: "Project Radar scan" });
 		const repos = scanDevRoots(config.devRoots, config.ignoreDirs);
 		for (const repo of repos) {
 			const proj = radarRepoToProject(repo);
+			try {
+				const existing = getProject(config.vaultPath, proj.slug);
+				if (existing) {
+					proj.pinned = existing.pinned;
+					if (existing.status === "archived") proj.status = existing.status;
+				}
+			} catch {
+				// New project card.
+			}
 			try {
 				writeProject(config.vaultPath, proj);
 				upsertRecord(db, projectToVaultRecord(proj));
@@ -809,6 +847,10 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 
 	app.get("/api/queue", (c) => {
 		return c.json(listQueue());
+	});
+
+	app.delete("/api/queue", (c) => {
+		return c.json(clearQueue());
 	});
 
 	app.post("/api/queue/:id/cancel", (c) => {

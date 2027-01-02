@@ -1608,6 +1608,31 @@ export function cancelQueueJobApi(
   );
 }
 
+export function clearQueueApi(
+  fetcher?: Fetcher,
+): Promise<ApiResult<{ ok: boolean; cleared: number; remaining: number }>> {
+  return requestJson<{ ok: boolean; cleared: number; remaining: number }>(
+    "/queue",
+    { method: "DELETE" },
+    fetcher,
+  );
+}
+
+export function importGitProject(
+  input: { git_url: string; title?: string; slug?: string; summary?: string },
+  fetcher?: Fetcher,
+): Promise<ApiResult<ProjectRecord>> {
+  return requestJson<ProjectRecord>(
+    "/projects/import-git",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+    fetcher,
+  );
+}
+
 export function deleteDecision(
   slug: string,
   fetcher?: Fetcher,
