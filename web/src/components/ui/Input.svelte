@@ -26,7 +26,7 @@
 <input
   bind:value
   class={cn(
-    "h-9 w-full rounded-[var(--radius-control)] border border-rule px-3 text-[13px] text-ink placeholder:text-muted/75",
+    "h-9 w-full rounded-[var(--radius-control)] border border-rule px-3 text-[13px] text-ink placeholder:text-muted",
     "transition-[background-color,border-color,color] duration-120 ease-out",
     "hover:border-rule-strong",
     "disabled:opacity-45 disabled:cursor-not-allowed",

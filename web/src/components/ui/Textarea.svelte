@@ -26,7 +26,7 @@
 <textarea
   bind:value
   class={cn(
-    "w-full rounded-[var(--radius-control)] border border-rule px-3 py-2 text-[13px] leading-relaxed text-ink placeholder:text-muted/75",
+    "w-full rounded-[var(--radius-control)] border border-rule px-3 py-2 text-[13px] leading-relaxed text-ink placeholder:text-muted",
     "transition-[background-color,border-color,color] duration-120 ease-out",
     "hover:border-rule-strong",
     "disabled:opacity-45 disabled:cursor-not-allowed",

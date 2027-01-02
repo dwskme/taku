@@ -52,6 +52,7 @@
   import ApprovalsDrawer from "./ui/ApprovalsDrawer.svelte";
   import AskAntigravitySheet from "./ui/AskAntigravitySheet.svelte";
   import Badge from "./ui/Badge.svelte";
+  import Button from "./ui/Button.svelte";
   import CommandPalette from "./ui/CommandPalette.svelte";
   import ShortcutsModal from "./ui/ShortcutsModal.svelte";
   import Kbd from "./ui/Kbd.svelte";
@@ -250,6 +251,20 @@
   function handleNav(e: MouseEvent, to: string) {
     e.preventDefault();
     app.navigate(to);
+  }
+
+  let retryingConnection = $state(false);
+  async function handleRetryConnection() {
+    if (retryingConnection) return;
+    retryingConnection = true;
+    await app.refreshHealth();
+    if (app.healthStatus === "online") {
+      void app.refreshApprovals();
+      void app.refreshProjectsList();
+      void app.refreshProfile();
+      void app.refreshQueue();
+    }
+    retryingConnection = false;
   }
 </script>
 
@@ -581,6 +596,13 @@
 {/snippet}
 
 <div class="flex min-h-screen w-full bg-canvas text-ink">
+  <a
+    href="#main-content"
+    class="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-[var(--radius-control)] focus:border focus:border-accent focus:bg-surface focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-ink focus:shadow-[var(--shadow-overlay)]"
+  >
+    Skip to main content
+  </a>
+
   <aside
     id="taku-sidebar-nav"
     class={cn(
@@ -715,7 +737,31 @@
       </div>
     </header>
 
-    <main class={mainClass}>
+    {#if app.healthStatus === "offline"}
+      <div
+        role="status"
+        aria-live="polite"
+        class="flex flex-wrap items-center justify-between gap-3 border-b border-warn/35 bg-warn-soft/55 px-4 py-2 text-xs text-ink sm:px-6 lg:px-8"
+      >
+        <div class="flex flex-wrap items-center gap-2">
+          <AlertTriangle class="h-3.5 w-3.5 shrink-0 text-warn" strokeWidth={1.85} />
+          <span class="font-medium text-ink">Backend offline.</span>
+          <span class="text-ink-2">
+            Start backend: <code class="rounded bg-surface px-1.5 py-0.5 font-code text-[11px] text-ink">bun run studio</code>
+          </span>
+        </div>
+        <Button
+          size="sm"
+          loading={retryingConnection}
+          onclick={() => void handleRetryConnection()}
+        >
+          <RefreshCw class={cn("h-3 w-3", retryingConnection && "animate-spin")} strokeWidth={1.85} />
+          <span>Retry</span>
+        </Button>
+      </div>
+    {/if}
+
+    <main id="main-content" tabindex="-1" class={mainClass}>
       {@render children()}
     </main>
   </div>

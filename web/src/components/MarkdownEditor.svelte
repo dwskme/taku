@@ -8,9 +8,10 @@
   interface Props {
     value: string;
     onchange: (next: string) => void;
+    ariaLabel?: string;
   }
 
-  let { value, onchange }: Props = $props();
+  let { value, onchange, ariaLabel = "Markdown draft editor" }: Props = $props();
   let hostEl: HTMLDivElement | undefined = $state();
   let view: EditorView | undefined;
   let ignoreExternal = false;
@@ -23,6 +24,7 @@
         markdown(),
         yaml(),
         EditorView.lineWrapping,
+        EditorView.contentAttributes.of({ "aria-label": ariaLabel }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             ignoreExternal = true;
