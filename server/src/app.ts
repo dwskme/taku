@@ -84,6 +84,7 @@ import {
 } from "./templates.ts";
 import { deleteTone, listTones, saveTone, type TonePresetInput } from "./tones.ts";
 import { handleToolInstall } from "./tools.ts";
+import { renderVisualPreset, VISUAL_PRESETS } from "./visual-presets.ts";
 import {
 	analyzeLogRootCause,
 	buildCampaignBundle,
@@ -1008,6 +1009,27 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/visual/presets", (c) => {
+		return c.json(VISUAL_PRESETS);
+	});
+
+	app.post("/api/visual/presets/render", async (c) => {
+		const body = (await c.req.json()) as {
+			preset_id: string;
+			title: string;
+			subtitle?: string;
+			theme?: "ink" | "paper";
+		};
+		return c.json(
+			renderVisualPreset(
+				body.preset_id ?? "",
+				body.title ?? "",
+				body.subtitle ?? "",
+				body.theme === "paper" ? "paper" : "ink",
+			),
+		);
 	});
 
 	app.get("/api/plugins/manifests", (c) => {
