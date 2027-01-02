@@ -60,6 +60,7 @@
     slugifyTitle,
   } from "../lib/api";
   import { cn } from "../lib/cn";
+  import { generateHookVariations, scoreDraft } from "../lib/critic";
   import { obsidianUrl } from "../lib/obsidian";
   import { lintLinkedIn, parseFrontmatter, splitXThread } from "../lib/preview";
   import { app } from "../lib/state.svelte";
@@ -151,6 +152,7 @@
 
   let linting = $state(false);
   let lintResult = $state<ContentLintResult | null>(null);
+  let showCritique = $state(false);
 
   let newTplName = $state("");
   let newTplPlatform = $state("newsletter");
@@ -163,6 +165,24 @@
   const draftTitle = $derived(String(parsed.frontmatter.title ?? "Untitled"));
   const draftStatus = $derived(String(parsed.frontmatter.status ?? "draft"));
   const draftProject = $derived(String(parsed.frontmatter.project ?? ""));
+  const scorecard = $derived(scoreDraft(parsed.body, platform));
+  const hookVariations = $derived(generateHookVariations(draftTitle, parsed.body));
+
+  function applyHook(hook: string) {
+    const raw = app.studioDraft;
+    const fmMatch = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/);
+    const fm = fmMatch ? fmMatch[0] : "";
+    const rest = fmMatch ? raw.slice(fm.length) : raw;
+    const trimmed = rest.trimStart();
+    const lines = trimmed.split(/\r?\n/);
+    if (lines.length === 0 || (lines.length === 1 && !lines[0].trim())) {
+      app.studioDraft = `${fm}${hook}\n`;
+    } else {
+      lines[0] = hook;
+      app.studioDraft = `${fm}${lines.join("\n")}`;
+    }
+    toast.success("Hook applied to draft");
+  }
 
   const localWordCount = $derived(
     cleanBody ? cleanBody.split(/\s+/).filter(Boolean).length : 0,
@@ -1175,10 +1195,105 @@
                 <span><NumberFlow value={liLint.chars} /> chars</span>
                 <span>{localWordCount}w</span>
                 <span>{localReadMins}m read</span>
+                <button
+                  type="button"
+                  onclick={() => {
+                    showCritique = !showCritique;
+                  }}
+                  class={cn(
+                    "cursor-pointer rounded-[4px] border px-2 py-0.5 font-code text-[11px] font-medium transition-colors duration-100",
+                    showCritique
+                      ? "border-accent bg-accent-soft text-accent-ink"
+                      : "border-rule bg-surface text-ink-2 hover:border-rule-strong hover:text-ink",
+                  )}
+                >
+                  Critique {scorecard.total}
+                </button>
               </div>
             </div>
 
             <div class="flex-1 space-y-4 overflow-y-auto p-6">
+              {#if showCritique}
+                <div class="mx-auto max-w-[520px] space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <span class="font-medium text-ink">Critique &amp; A/B Tester</span>
+                      <Badge variant={scorecard.total >= 75 ? "ok" : scorecard.total >= 55 ? "warn" : "danger"}>
+                        {scorecard.total}/100
+                      </Badge>
+                    </div>
+                    <button
+                      type="button"
+                      onclick={() => (showCritique = false)}
+                      class="cursor-pointer font-code text-[11px] text-muted hover:text-ink"
+                    >
+                      hide
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-5 gap-2">
+                    {#each scorecard.axes as axis (axis.name)}
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between font-code text-[10px] text-muted tabular-nums">
+                          <span>{axis.name}</span>
+                          <span class="text-ink">{axis.score}</span>
+                        </div>
+                        <div class="h-1.5 overflow-hidden rounded-full bg-sunken">
+                          <div
+                            class={cn(
+                              "h-full rounded-full transition-all duration-150",
+                              axis.score >= 75 ? "bg-ok" : axis.score >= 55 ? "bg-warn" : "bg-danger",
+                            )}
+                            style="width: {axis.score}%"
+                          ></div>
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+
+                  <div class="grid gap-2 sm:grid-cols-3">
+                    {#each scorecard.personas as p (p.persona)}
+                      <div class="rounded-[var(--radius-control)] border border-rule bg-sunken p-2.5">
+                        <div class="flex items-center justify-between gap-1">
+                          <span class="text-[11px] font-medium text-ink">{p.persona}</span>
+                          <span class="font-code text-[11px] text-muted tabular-nums">{p.score}</span>
+                        </div>
+                        <div class="mt-0.5 text-[11px] text-ink-2">{p.verdict}</div>
+                        <div class="mt-1 text-[10px] leading-snug text-muted">{p.issue}</div>
+                      </div>
+                    {/each}
+                  </div>
+
+                  {#if scorecard.findings.length > 0}
+                    <ul class="space-y-1 rounded-[var(--radius-control)] bg-warn-soft px-3 py-2 font-code text-[11px] text-warn">
+                      {#each scorecard.findings as finding (finding)}
+                        <li>{finding}</li>
+                      {/each}
+                    </ul>
+                  {/if}
+
+                  <div class="space-y-1.5 border-t border-rule pt-3">
+                    <div class="font-code text-[10px] uppercase tracking-wider text-muted">
+                      A/B Hooks (1-click replace line 1)
+                    </div>
+                    {#each hookVariations as v (v.id)}
+                      <div class="flex items-start justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-canvas px-2.5 py-2">
+                        <div class="min-w-0">
+                          <div class="font-code text-[10px] text-muted">{v.label}</div>
+                          <div class="mt-0.5 text-[11px] leading-snug text-ink">{v.hook}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onclick={() => applyHook(v.hook)}
+                          class="shrink-0 cursor-pointer rounded-[4px] border border-accent/40 bg-accent-soft px-2 py-1 font-code text-[10px] font-medium text-accent-ink hover:opacity-90"
+                        >
+                          Apply hook
+                        </button>
+                      </div>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
               {#if lintResult && (lintResult.warnings.length > 0 || lintResult.ai_cliches.length > 0)}
                 <div class="mx-auto max-w-[520px] space-y-1.5 rounded-[var(--radius-control)] bg-warn-soft px-3.5 py-2.5 font-code text-[11px] text-warn">
                   <div class="flex items-center justify-between">
