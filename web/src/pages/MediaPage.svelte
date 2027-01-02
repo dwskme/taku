@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Tabs } from "bits-ui";
   import {
     ArrowDown,
     ArrowUp,
@@ -97,6 +98,7 @@
     },
   ]);
 
+  let activeTab = $state("storyboard");
   let activeBeat = $state(0);
   let draggingBeatIdx = $state<number | null>(null);
   let generating = $state(false);
@@ -429,6 +431,29 @@
     </p>
   </header>
 
+  <Tabs.Root bind:value={activeTab} class="space-y-6">
+    <Tabs.List class="inline-flex flex-wrap gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-1">
+      <Tabs.Trigger
+        value="storyboard"
+        class="cursor-pointer rounded-[6px] px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+      >
+        Storyboard &amp; Voice ({beats.length})
+      </Tabs.Trigger>
+      <Tabs.Trigger
+        value="assets"
+        class="cursor-pointer rounded-[6px] px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+      >
+        Assets ({assets.length})
+      </Tabs.Trigger>
+      <Tabs.Trigger
+        value="jobs"
+        class="cursor-pointer rounded-[6px] px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+      >
+        Render Jobs ({jobs.length})
+      </Tabs.Trigger>
+    </Tabs.List>
+
+    <Tabs.Content value="storyboard" class="space-y-6">
   <section class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-baseline gap-2.5">
@@ -667,8 +692,10 @@
       class="h-20 w-full rounded-[var(--radius-panel)] border border-rule bg-sunken"
     ></canvas>
   </section>
+    </Tabs.Content>
 
-  <section class="space-y-4 border-t border-rule pt-8">
+    <Tabs.Content value="assets" class="space-y-4">
+  <section class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-baseline gap-2.5">
         <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Vault Media Contact Sheet</h2>
@@ -770,8 +797,10 @@
       </div>
     {/if}
   </section>
+    </Tabs.Content>
 
-  <section class="space-y-4 border-t border-rule pt-8">
+    <Tabs.Content value="jobs" class="space-y-4">
+  <section class="space-y-4">
     <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Automation and webhooks</h2>
 
     <form onsubmit={(e) => void handleTriggerHook(e)} class="flex max-w-md items-center gap-2">
@@ -824,6 +853,8 @@
       </div>
     {/if}
   </section>
+    </Tabs.Content>
+  </Tabs.Root>
 </div>
 
 <FileViewerModal

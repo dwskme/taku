@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Tabs } from "bits-ui";
   import {
     Check,
     Copy,
@@ -230,6 +231,14 @@
     { id: "log_fix", label: "Log Fix" },
     { id: "research", label: "Research" },
   ];
+
+  let settingsTab = $state("plugins");
+
+  const CLI_MODEL_PRESETS: Record<string, string[]> = {
+    agy: ["default", "gemini-2.5-pro", "gemini-2.5-flash", "claude-sonnet-4"],
+    claude: ["default", "claude-sonnet-4", "claude-haiku-3.5"],
+    codex: ["default", "o4-mini", "gpt-4.1"],
+  };
 
   let aiRouting = $state<AiRoutingPolicy | null>(null);
   let savingRouting = $state(false);
@@ -683,22 +692,35 @@
     </Button>
   </header>
 
-  <nav class="flex flex-wrap items-center gap-1.5" aria-label="Settings sections">
-    {#each [
-      { href: "#settings-theme", label: "Theme" },
-      { href: "#settings-workspace", label: "Workspace" },
-      { href: "#settings-toolbelt", label: "Toolbelt" },
-      { href: "#settings-plugins", label: "Plugins & MCP" },
-    ] as link (link.href)}
-      <a
-        href={link.href}
-        class="rounded-[4px] border border-rule bg-surface px-2.5 py-1 text-xs font-medium text-muted transition-colors duration-110 hover:border-rule-strong hover:text-ink"
+  <Tabs.Root bind:value={settingsTab} class="space-y-6">
+    <Tabs.List class="inline-flex flex-wrap gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-1">
+      <Tabs.Trigger
+        value="plugins"
+        class="cursor-pointer rounded-[6px] px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
       >
-        {link.label}
-      </a>
-    {/each}
-  </nav>
+        AI &amp; Plugins
+      </Tabs.Trigger>
+      <Tabs.Trigger
+        value="general"
+        class="cursor-pointer rounded-[6px] px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+      >
+        General &amp; Theme
+      </Tabs.Trigger>
+      <Tabs.Trigger
+        value="tools"
+        class="cursor-pointer rounded-[6px] px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+      >
+        Tools &amp; CLI
+      </Tabs.Trigger>
+      <Tabs.Trigger
+        value="security"
+        class="cursor-pointer rounded-[6px] px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-ink data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
+      >
+        Security &amp; Doctor
+      </Tabs.Trigger>
+    </Tabs.List>
 
+    <Tabs.Content value="general" class="space-y-6">
   <section id="settings-theme" class="space-y-4">
     <div class="flex items-center gap-2">
       <Palette class="h-4 w-4 text-accent" strokeWidth={1.85} />
@@ -909,8 +931,10 @@
       </div>
     </form>
   </section>
+    </Tabs.Content>
 
-  <section id="settings-toolbelt" class="space-y-4 border-t border-rule pt-8">
+    <Tabs.Content value="tools" class="space-y-4">
+  <section id="settings-toolbelt" class="space-y-4">
     <div class="flex items-baseline justify-between gap-2">
       <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Native toolbelt</h2>
       <span class="font-code text-[11px] text-muted">1-click local CLI install</span>
@@ -957,8 +981,10 @@
       <pre class="max-h-48 overflow-auto rounded-[var(--radius-panel)] border border-rule bg-sunken p-4 font-code text-[11px] leading-relaxed text-ink-2">{installLog}</pre>
     {/if}
   </section>
+    </Tabs.Content>
 
-  <section id="settings-plugins" class="space-y-6 border-t border-rule pt-8">
+    <Tabs.Content value="plugins" class="space-y-6">
+  <section id="settings-plugins" class="space-y-6">
     <div class="flex flex-wrap items-baseline justify-between gap-3">
       <div class="space-y-1">
         <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Plugins & MCP Hub</h2>
@@ -1245,6 +1271,23 @@
                   </div>
                 {/if}
 
+                {#if CLI_MODEL_PRESETS[prov.id]}
+                  <div class="flex flex-wrap items-center gap-1 pt-0.5">
+                    <span class="font-code text-[10px] text-muted">presets:</span>
+                    {#each CLI_MODEL_PRESETS[prov.id] as presetModel (presetModel)}
+                      <button
+                        type="button"
+                        onclick={() => {
+                          prov.default_model = presetModel;
+                        }}
+                        class="cursor-pointer rounded-[4px] border px-1.5 py-0.5 font-code text-[10px] transition-colors {prov.default_model === presetModel ? 'border-accent bg-accent-soft text-accent-ink' : 'border-rule bg-surface text-ink-2 hover:border-accent'}"
+                      >
+                        {presetModel}
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+
                 {#if providerModels[prov.id]}
                   <div class="space-y-1">
                     <div class="font-code text-[10px] text-muted">
@@ -1427,8 +1470,10 @@
       </div>
     {/if}
   </section>
+    </Tabs.Content>
 
-  <section class="space-y-5 border-t border-rule pt-8">
+    <Tabs.Content value="security" class="space-y-5">
+  <section class="space-y-5">
     <div class="space-y-1">
       <h2 class="font-editorial text-xl font-medium tracking-[-0.01em] text-ink">
         System, Onboarding &amp; Governance
@@ -1657,4 +1702,6 @@
       {/if}
     </div>
   </section>
+    </Tabs.Content>
+  </Tabs.Root>
 </div>
