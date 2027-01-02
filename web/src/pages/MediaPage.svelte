@@ -46,7 +46,7 @@
     time: string;
     label: string;
     copy: string;
-    cmd?: string;
+    cmd: string;
   }
 
   function isImage(filename: string): boolean {
@@ -82,24 +82,28 @@
       time: "0:00–0:05",
       label: "Hook",
       copy: "Plain Markdown vault, Bun + MCP backend, 2-theme Svelte 5 studio.",
+      cmd: "",
     },
     {
       id: "beat-2",
       time: "0:05–0:25",
       label: "Core Flow",
       copy: "Toggle Desk focus, open Project Workspace README, and drag Kanban tasks.",
+      cmd: "",
     },
     {
       id: "beat-3",
       time: "0:25–0:45",
       label: "Proof",
       copy: "Export an SVG social card in Visual Lab and preview a LinkedIn post in Studio.",
+      cmd: "",
     },
     {
       id: "beat-4",
       time: "0:45–0:60",
       label: "CTA",
       copy: "Clone locally — zero cloud lock-in.",
+      cmd: "",
     },
   ]);
 
@@ -124,7 +128,7 @@
       time: b.time,
       label: b.label,
       copy: b.copy,
-      cmd: "cmd" in b && typeof (b as { cmd?: unknown }).cmd === "string" ? (b as { cmd?: string }).cmd : undefined,
+      cmd: "cmd" in b && typeof (b as { cmd?: unknown }).cmd === "string" ? ((b as { cmd?: string }).cmd ?? "") : "",
     }));
     activeBeat = 0;
     persistBeats();
@@ -159,8 +163,16 @@
     try {
       const raw = window.localStorage.getItem(beatsStorageKey());
       if (raw) {
-        const parsed = JSON.parse(raw) as StoryBeat[];
-        if (Array.isArray(parsed) && parsed.length > 0) beats = parsed;
+        const parsed = JSON.parse(raw) as Array<Partial<StoryBeat>>;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          beats = parsed.map((b, i) => ({
+            id: typeof b.id === "string" ? b.id : `beat-${i + 1}`,
+            time: typeof b.time === "string" ? b.time : "",
+            label: typeof b.label === "string" ? b.label : `Beat ${i + 1}`,
+            copy: typeof b.copy === "string" ? b.copy : "",
+            cmd: typeof b.cmd === "string" ? b.cmd : "",
+          }));
+        }
       }
     } catch {}
   });
