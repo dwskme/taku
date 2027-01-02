@@ -1,7 +1,15 @@
 #!/usr/bin/env bun
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const rootDir = resolve(import.meta.dir, "..");
+if (
+	!existsSync(join(rootDir, "server", "node_modules")) ||
+	!existsSync(join(rootDir, "web", "node_modules"))
+) {
+	process.stderr.write("[studio] Missing dependencies. Run: bun run setup\n");
+	process.exit(1);
+}
 const serverEntry = join(rootDir, "server", "src", "index.ts");
 const port = process.env.TAKU_PORT || "4177";
 const apiBase = `http://127.0.0.1:${port}`;
@@ -61,6 +69,7 @@ let apiProc: ReturnType<typeof Bun.spawn> | null = null;
 if (reuseApi) {
 	process.stdout.write(`[studio] reusing running taku-server on ${apiBase}\n`);
 } else {
+	process.stdout.write(`[studio] starting API (${apiBase}) + Web (http://localhost:5173)\n`);
 	apiProc = Bun.spawn(["bun", serverEntry], {
 		cwd: rootDir,
 		env: childEnv,

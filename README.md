@@ -2,7 +2,7 @@
 
 Local-first personal engineering & creative studio — backed by plain Markdown + YAML in Obsidian (`~/StudioVault`), a rebuildable SQLite FTS5 index, and bidirectional Antigravity Pro / MCP control.
 
-> **Public Beta (`v0.9.0-beta`):** Ready for daily dogfooding and beta testing. Engine stays in your local checkout (`/path/to/taku`); your personal content, tasks, and media stay separate in `~/StudioVault` (auto-bootstrapped on startup).
+> **Public Beta (`v0.10.0-beta`):** Ready for daily dogfooding and beta testing. Engine stays in your local checkout (`/path/to/taku`); your personal content, tasks, and media stay separate in `~/StudioVault` (auto-bootstrapped on startup).
 
 ## Why Taku (Motivation)
 
@@ -14,7 +14,7 @@ Taku pulls those threads into one calm, local-first workbench:
 - **Zero paid AI API keys:** Connects bidirectionally to Antigravity Pro using your cached login via headless `agy -p` SSE and a local stdio MCP server.
 - **Fast Autopilot with a real safety gate:** Local vault edits, Library saves, Kanban moves, and diagram/media outputs execute immediately. Only publishing to `your-site.dev` waits in the Human Approval Queue (`pending_approvals`).
 
-## What's Shipped in `v0.9.0-beta`
+## What's Shipped in `v0.10.0-beta`
 
 - **Backend (`server/`):** Bun + Hono + `bun:sqlite` (WAL + FTS5) + `@modelcontextprotocol/sdk` + `chokidar` live vault watcher.
 - **Bidirectional MCP:** 28 single-shot stdio MCP tools + 4 playbooks (`vault_search`, `vault_read`, `vault_write`, `clip_url`, `daily_brief`, `focus_manage`, `projects_scan`, `content_manage`, `gh_issue_manage`, and more).
@@ -34,17 +34,15 @@ Taku pulls those threads into one calm, local-first workbench:
 ## Quick Start
 
 ```bash
-# 1. Install dependencies
-bun install
-bun install --cwd server
-bun install --cwd web
+# 1. Install dependencies & check optional CLI tools
+bun run setup
 
 # 2. Optional: copy portable config template (auto-bootstraps with defaults otherwise)
 # cp taku.example.toml taku.toml
 # Optional sandbox vault: TAKU_VAULT_DIR=/tmp/taku-sandbox bun run studio
 
 # 3. Start API (127.0.0.1:4177) + Svelte 5 studio (http://localhost:5173)
-bun run studio
+bun run dev
 ```
 
 Open `http://localhost:5173` and click **Load Demo Workspace** on Desk (or press `⌘K` → *Load Demo Workspace*) to non-destructively seed sample projects, drafts, an architecture SVG, a storyboard + VHS `.tape`, and a pending approval.
@@ -137,7 +135,7 @@ bun run qa
 bun run web:build
 ```
 
-## Thorough Testing Playbook (`v0.9.0-beta`)
+## Thorough Testing Playbook (`v0.10.0-beta`)
 
 Always test against an isolated sandbox vault so your real `~/StudioVault` stays untouched:
 

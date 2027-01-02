@@ -27,8 +27,10 @@ jobs:
           bun install --cwd server
           bun install --cwd web
 
-      - name: Server typecheck
-        run: bun run --cwd server typecheck
+      - name: Server typecheck & unit tests
+        run: |
+          bun run --cwd server typecheck
+          bun run --cwd server test
 
       - name: Web check (typecheck, svelte-check, unit tests)
         run: bun run web:check

@@ -1,22 +1,27 @@
 {
-	"name": "samirkc-studio",
-	"version": "0.9.0-beta",
+	"name": "taku",
+	"version": "0.10.0-beta",
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"brand": "bun -e 'const { homedir } = await import(\"node:os\"); const p = process.env.TAKU_BRAND_KIT_PATH || `${homedir()}/Development/web/samirkc.dev/src/data/brand-kit.json`; console.log(await Bun.file(p).text())'",
-		"new": "bun scripts/new-draft.ts",
-		"publish": "bun scripts/publish.ts",
+		"setup": "bun install --cwd server && bun install --cwd web && bun scripts/setup-tools.ts",
 		"setup:tools": "bun scripts/setup-tools.ts",
+		"dev": "bun scripts/studio.ts",
+		"start": "bun scripts/studio.ts",
 		"studio": "bun scripts/studio.ts",
+		"server:dev": "bun --watch server/src/index.ts",
+		"web:dev": "bun run --cwd web dev",
+		"build": "bun run --cwd web build",
+		"web:build": "bun run --cwd web build",
 		"mcp": "bun server/src/mcp.ts",
 		"taku": "bun scripts/taku-cli.ts",
-		"server:dev": "bun --watch server/src/index.ts",
+		"new": "bun scripts/new-draft.ts",
+		"publish": "bun scripts/publish.ts",
+		"test": "bun run --cwd server test && bun run --cwd web test",
+		"check": "bun run --cwd server typecheck && bun run --cwd web typecheck && bun run --cwd web check",
+		"web:check": "bun run --cwd web typecheck && bun run --cwd web check && bun run --cwd web test",
 		"test:e2e": "bun scripts/e2e-smoke.ts",
 		"qa": "bun scripts/qa-audit.ts",
-		"test:all": "bun run --cwd server typecheck && bun run test:e2e && bun run web:check",
-		"web:dev": "bun run --cwd web dev",
-		"web:build": "bun run --cwd web build",
-		"web:check": "bun run --cwd web typecheck && bun run --cwd web check && bun run --cwd web test"
+		"test:all": "bun run check && bun run test && bun run build && bun run test:e2e"
 	}
 }
