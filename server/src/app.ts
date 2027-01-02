@@ -63,6 +63,8 @@ import {
 } from "./labs.ts";
 import { clearLogs, logEvent, readLogs } from "./logger.ts";
 import { MCP_PLAYBOOKS, MCP_TOOLS } from "./mcp-catalog.ts";
+import { MCP_PERMISSION_SUMMARY } from "./mcp-permissions.ts";
+import { loadTokenLedger, setTokenLimits } from "./token-ledger.ts";
 import { evaluatePlaybookDecision, PLAYBOOK_CATALOG } from "./playbooks.ts";
 import { buildVoiceoverScript, VIDEO_STYLE_PRESETS } from "./media-kit.ts";
 import { listTomlPlugins, parsePluginToml } from "./plugin-sdk.ts";
@@ -1019,6 +1021,19 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/security/tokens", (c) => {
+		return c.json(loadTokenLedger(config.vaultPath));
+	});
+
+	app.put("/api/security/tokens/limits", async (c) => {
+		const body = (await c.req.json()) as { daily_token_cap?: number; kill_switch?: boolean };
+		return c.json(setTokenLimits(config.vaultPath, body));
+	});
+
+	app.get("/api/security/mcp-permissions", (c) => {
+		return c.json(MCP_PERMISSION_SUMMARY);
 	});
 
 	app.get("/api/onboarding/status", (c) => {

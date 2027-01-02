@@ -2243,3 +2243,36 @@ export async function createBackupSnapshot(): Promise<
 > {
   return requestJson("/api/backup/snapshot", { method: "POST" });
 }
+
+export interface TokenLedger {
+  date: string;
+  daily_token_cap: number;
+  kill_switch: boolean;
+  total_in: number;
+  total_out: number;
+  calls: number;
+  recent: Array<{ ts: string; provider: string; tokens_in: number; tokens_out: number }>;
+}
+
+export async function fetchTokenLedger(): Promise<ApiResult<TokenLedger>> {
+  return requestJson<TokenLedger>("/api/security/tokens");
+}
+
+export async function updateTokenLimits(limits: {
+  daily_token_cap?: number;
+  kill_switch?: boolean;
+}): Promise<ApiResult<TokenLedger>> {
+  return requestJson<TokenLedger>("/api/security/tokens/limits", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(limits),
+  });
+}
+
+export async function fetchMcpPermissions(): Promise<
+  ApiResult<
+    Array<{ name: string; category: string; tier: "read" | "local-write" | "external-gated" }>
+  >
+> {
+  return requestJson("/api/security/mcp-permissions");
+}
