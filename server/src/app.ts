@@ -21,6 +21,7 @@ import {
 } from "./clipper.ts";
 import { loadSettings, resolveEffectiveProfile, saveSettings } from "./config.ts";
 import { exportPortableConfig, lintWithPack, PROSE_LINT_PACKS } from "./customization.ts";
+import { runVaultDoctor } from "./doctor.ts";
 import {
 	approveItem,
 	countPendingApprovals,
@@ -1016,6 +1017,10 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/doctor", (c) => {
+		return c.json(runVaultDoctor(config.vaultPath, db));
 	});
 
 	app.get("/api/customization/lint-packs", (c) => {

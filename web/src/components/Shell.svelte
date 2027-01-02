@@ -53,6 +53,7 @@
   import AskAntigravitySheet from "./ui/AskAntigravitySheet.svelte";
   import Badge from "./ui/Badge.svelte";
   import CommandPalette from "./ui/CommandPalette.svelte";
+  import ShortcutsModal from "./ui/ShortcutsModal.svelte";
   import Kbd from "./ui/Kbd.svelte";
   import LogsDrawer from "./ui/LogsDrawer.svelte";
   import QueueDrawer from "./ui/QueueDrawer.svelte";
@@ -139,6 +140,29 @@
       return "index";
     }
     return "editorial";
+  });
+
+  let shortcutsOpen = $state(false);
+
+  $effect(() => {
+    if (typeof window === "undefined") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      shortcutsOpen = !shortcutsOpen;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   const mainClass = $derived.by(() => {
@@ -704,3 +728,4 @@
 <LogsDrawer />
 <QueueDrawer />
 <QuickComposerModal />
+<ShortcutsModal bind:open={shortcutsOpen} />
