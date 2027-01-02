@@ -70,6 +70,8 @@ engine -> vault: Read / Write + FTS5`;
 
   let labMode = $state<"card" | "code" | "chart" | "canvas" | "sketch" | "diagram" | "decisions">("card");
   let savingVault = $state(false);
+  let zoomAsset = $state<MediaAsset | null>(null);
+  let zoomScale = $state<1 | 1.5>(1);
 
   // 5. Interactive Node Canvas state
   interface CanvasNode {
@@ -1247,7 +1249,8 @@ engine -> vault: Read / Write + FTS5`;
               onclick={() => {
                 previewSrc = mediaFileUrl(asset.project, asset.filename);
                 previewLabel = `${asset.project}/${asset.filename}`;
-                labMode = "diagram";
+                zoomAsset = asset;
+                zoomScale = 1;
               }}
               class="flex h-14 w-full cursor-pointer items-center justify-center"
             >
@@ -1293,6 +1296,59 @@ engine -> vault: Read / Write + FTS5`;
       </div>
     </section>
   {/if}
+
+  <Dialog.Root
+    open={zoomAsset !== null}
+    onOpenChange={(open) => {
+      if (!open) zoomAsset = null;
+    }}
+  >
+    <Dialog.Portal>
+      <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
+      <Dialog.Content
+        class="taku-overlay-anim fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-[min(92vw,920px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[var(--radius-overlay)] border border-rule-strong bg-overlay text-ink shadow-[var(--shadow-overlay)]"
+      >
+        {#if zoomAsset}
+          <div class="flex items-center justify-between border-b border-rule px-4 py-3 text-xs">
+            <span class="truncate font-code text-ink">{zoomAsset.project}/{zoomAsset.filename}</span>
+            <div class="flex items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                onclick={() => {
+                  zoomScale = zoomScale === 1 ? 1.5 : 1;
+                }}
+              >
+                {zoomScale === 1 ? "Zoom 150%" : "Fit 100%"}
+              </Button>
+              <a
+                href={mediaFileUrl(zoomAsset.project, zoomAsset.filename)}
+                download={zoomAsset.filename}
+                class="inline-flex h-7 items-center gap-1 rounded-[var(--radius-control)] border border-rule bg-surface px-2 text-xs text-ink hover:bg-raised"
+              >
+                <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+                <span>Download</span>
+              </a>
+              <Dialog.Close
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+                aria-label="Close lightbox"
+              >
+                <X class="h-4 w-4" strokeWidth={1.85} />
+              </Dialog.Close>
+            </div>
+          </div>
+          <div class="flex flex-1 items-center justify-center overflow-auto bg-canvas p-6">
+            <img
+              src={mediaFileUrl(zoomAsset.project, zoomAsset.filename)}
+              alt={`${zoomAsset.project}/${zoomAsset.filename}`}
+              style="transform: scale({zoomScale}); transform-origin: center;"
+              class="max-h-[70vh] max-w-full object-contain transition-transform duration-150"
+            />
+          </div>
+        {/if}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
 </div>
 
 <Dialog.Root bind:open={decisionDrawerOpen}>
