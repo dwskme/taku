@@ -52,6 +52,35 @@ function escapeXml(value: string): string {
 		.replace(/"/g, "&quot;");
 }
 
+function wrapSvgLines(text: string, maxChars: number, maxLines = 4): string[] {
+	const words = text.trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return [""];
+	const lines: string[] = [];
+	let current = "";
+	for (const word of words) {
+		const candidate = current ? `${current} ${word}` : word;
+		if (candidate.length <= maxChars) {
+			current = candidate;
+		} else {
+			if (current) lines.push(current);
+			current = word;
+			if (lines.length >= maxLines) break;
+		}
+	}
+	if (current && lines.length < maxLines) {
+		lines.push(current);
+	} else if (current && lines.length === maxLines) {
+		const last = lines[maxLines - 1];
+		if (!last.endsWith("...")) {
+			lines[maxLines - 1] =
+				last.length > maxChars - 3
+					? `${last.slice(0, Math.max(1, maxChars - 3)).trim()}...`
+					: `${last}...`;
+		}
+	}
+	return lines;
+}
+
 export function renderVisualPreset(
 	presetId: string,
 	titleInput: string,
@@ -71,12 +100,28 @@ export function renderVisualPreset(
 
 	let source = "";
 	if (preset.id === "og-1200x630") {
+		const titleLines = wrapSvgLines(title, 26, 3);
+		const subtitleLines = wrapSvgLines(subtitle, 52, 3);
+		const titleStartY = titleLines.length >= 3 ? 190 : 230;
+		const titleLineHeight = 72;
+		const subtitleStartY = titleStartY + titleLines.length * titleLineHeight + 24;
+		const titleTspans = titleLines
+			.map(
+				(line, idx) =>
+					`<tspan x="120" dy="${idx === 0 ? 0 : titleLineHeight}">${escapeXml(line)}</tspan>`,
+			)
+			.join("");
+		const subtitleTspans = subtitleLines
+			.map(
+				(line, idx) =>
+					`<tspan x="120" dy="${idx === 0 ? 0 : 42}">${escapeXml(line)}</tspan>`,
+			)
+			.join("");
 		source = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <rect width="1200" height="630" fill="${bg}" />
   <rect x="72" y="72" width="1056" height="486" rx="16" fill="none" stroke="${accent}" stroke-opacity="0.35" stroke-width="2" />
-  <text x="120" y="290" fill="${fg}" font-family="Georgia, serif" font-size="60" font-weight="600">${escapeXml(title)}</text>
-  <text x="120" y="365" fill="${muted}" font-family="system-ui, sans-serif" font-size="30">${escapeXml(subtitle)}</text>
-  <text x="120" y="500" fill="${accent}" font-family="monospace" font-size="22">theme: ${theme}</text>
+  <text x="120" y="${titleStartY}" fill="${fg}" font-family="Georgia, serif" font-size="60" font-weight="600">${titleTspans}</text>
+  <text x="120" y="${subtitleStartY}" fill="${muted}" font-family="system-ui, sans-serif" font-size="30">${subtitleTspans}</text>
 </svg>`;
 	} else if (preset.id === "typst-carousel") {
 		source = `#set page(width: 1080pt, height: 1350pt, margin: 84pt, fill: rgb("${bg}"))

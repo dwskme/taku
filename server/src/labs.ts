@@ -3,13 +3,16 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join } from "node:path";
 import matter from "gray-matter";
 import { countPendingApprovals, enqueueApproval, upsertRecord } from "./db.ts";
-import { finishQueueJob, startQueueJob } from "./queue.ts";
+import { failQueueJob, finishQueueJob, startQueueJob } from "./queue.ts";
 import { probeAllTools } from "./tools.ts";
 import type {
 	DecisionCreate,
 	DecisionRecord,
 	DemoSeedResult,
+	JobRun,
 	MediaAsset,
+	MediaRenderRequest,
+	MediaRenderResult,
 	StoryboardRequest,
 	StoryboardResult,
 	ToolStatus,
@@ -250,10 +253,17 @@ function extractErrorLine(stderr: string): number | undefined {
 	return undefined;
 }
 
-function runVisualCli(tool: string, srcAbs: string, outAbs: string): VisualCliResult {
+function runVisualCli(
+	tool: string,
+	srcAbs: string,
+	outAbs: string,
+	theme?: "ink" | "paper",
+): VisualCliResult {
 	const args =
 		tool === "d2"
-			? [srcAbs, outAbs]
+			? theme === "ink"
+				? ["--theme=200", srcAbs, outAbs]
+				: [srcAbs, outAbs]
 			: tool === "typst"
 				? ["compile", srcAbs, outAbs]
 				: tool === "freeze"
@@ -362,7 +372,7 @@ export function renderVisual(vaultPath: string, req: VisualRenderRequest): Visua
 		};
 	}
 
-	const cli = runVisualCli(req.tool, srcAbs, outAbs);
+	const cli = runVisualCli(req.tool, srcAbs, outAbs, req.theme);
 	if (cli.ok && existsSync(outAbs)) {
 		finishQueueJob(job.id, outRel);
 		return {
@@ -459,18 +469,32 @@ export function generateStoryboard(vaultPath: string, req: StoryboardRequest): S
 	}
 	tape += "Sleep 500ms\n";
 
-	const tapeCmds =
-		customBeats.length > 0
-			? customBeats.map((b) => b.cmd?.trim() || b.copy.trim())
-			: steps;
-
-	if (tapeCmds.length === 0) {
-		tape += `Type "echo '${title.replace(/"/g, '\\"')}'"\nEnter\nSleep 1s\n`;
-	} else {
-		for (const cmd of tapeCmds) {
-			const escaped = cmd.replace(/"/g, '\\"').replace(/\n/g, " ");
+	const safeEchoTitle = title.replace(/"/g, '\\"').replace(/'/g, "");
+	if (customBeats.length > 0) {
+		let emittedCmd = false;
+		customBeats.forEach((beat, idx) => {
+			const meta =
+				[beat.time?.trim(), beat.label?.trim()].filter(Boolean).join(" ") ||
+				`Beat ${idx + 1}`;
+			const copyLine = beat.copy.trim().replace(/\r?\n+/g, " ");
+			tape += `# [${meta}] ${copyLine}\n`;
+			const cmd = beat.cmd?.trim();
+			if (cmd) {
+				const escaped = cmd.replace(/"/g, '\\"').replace(/\r?\n/g, " ");
+				tape += `Type "${escaped}"\nEnter\nSleep 1500ms\n`;
+				emittedCmd = true;
+			}
+		});
+		if (!emittedCmd) {
+			tape += `Type "echo '${safeEchoTitle}'"\nEnter\nSleep 1s\n`;
+		}
+	} else if (steps.length > 0) {
+		for (const step of steps) {
+			const escaped = step.replace(/"/g, '\\"').replace(/\r?\n/g, " ");
 			tape += `Type "${escaped}"\nEnter\nSleep 1500ms\n`;
 		}
+	} else {
+		tape += `Type "echo '${safeEchoTitle}'"\nEnter\nSleep 1s\n`;
 	}
 	tape += "Sleep 1s\n";
 
@@ -484,6 +508,185 @@ export function generateStoryboard(vaultPath: string, req: StoryboardRequest): S
 		storyboard_path: sbRel,
 		tape_path: tapeRel,
 	};
+}
+
+function insertMediaJobRun(
+	db: Database,
+	jobName: string,
+	status: "ok" | "failed",
+	logTail: string,
+): JobRun {
+	const row = db.query("SELECT COUNT(*) as cnt FROM job_runs;").get() as { cnt: number } | null;
+	const nextNum = (row?.cnt ?? 0) + 1;
+	const id = `job-${nextNum}`;
+
+	db.query(
+		`INSERT INTO job_runs (id, job_name, status, log_tail, started_at, finished_at)
+		VALUES (?, ?, ?, ?, datetime('now'), datetime('now'));`,
+	).run(id, jobName, status, logTail);
+
+	const job = db
+		.query(
+			`SELECT id, job_name, status, COALESCE(log_tail, '') as log_tail, started_at, COALESCE(finished_at, '') as finished_at
+			FROM job_runs WHERE id = ?;`,
+		)
+		.get(id) as JobRun | null;
+
+	return (
+		job ?? {
+			id,
+			job_name: jobName,
+			status,
+			log_tail: logTail,
+			started_at: "",
+			finished_at: "",
+		}
+	);
+}
+
+export function renderMediaAsset(
+	vaultPath: string,
+	db: Database,
+	req: MediaRenderRequest,
+): MediaRenderResult {
+	if (!req?.project?.trim()) {
+		throw new BadRequestError("project is required for media render");
+	}
+	const project = req.project.trim();
+	validateSlug(project);
+
+	if (req.tool !== "vhs" && req.tool !== "ffmpeg") {
+		throw new BadRequestError(`Unsupported media tool: ${String(req?.tool ?? "")}`);
+	}
+	const tool = req.tool;
+
+	const inputFile = req.input_file?.trim() || (tool === "vhs" ? "demo.tape" : "demo.mp4");
+	validateMediaFilename(inputFile);
+
+	const requestedOutput = req.output_file?.trim() || "";
+	if (requestedOutput) {
+		validateMediaFilename(requestedOutput);
+	}
+	const outputFile = tool === "ffmpeg" ? requestedOutput || "demo-out.mp4" : requestedOutput;
+
+	const relDir = `media/${project}`;
+	const absDir = join(vaultPath, relDir);
+	const inputAbs = join(absDir, inputFile);
+	const jobName = `media:${tool}:${project}`;
+
+	if (!Bun.which(tool)) {
+		const installHint = `brew install ${tool}`;
+		const errorMsg = `${tool} CLI not installed`;
+		const logTail = `${errorMsg}. Install with: ${installHint}`;
+		const job = insertMediaJobRun(db, jobName, "failed", logTail);
+		return {
+			ok: false,
+			status: "missing_cli",
+			tool,
+			output_path: "",
+			log_tail: logTail,
+			job,
+			install_hint: installHint,
+			error: errorMsg,
+		};
+	}
+
+	if (!existsSync(inputAbs)) {
+		const logTail = `Missing input file: ${relDir}/${inputFile}`;
+		const job = insertMediaJobRun(db, jobName, "failed", logTail);
+		return {
+			ok: false,
+			status: "failed",
+			tool,
+			output_path: "",
+			log_tail: logTail,
+			job,
+			error: `Input file not found: ${inputFile}`,
+		};
+	}
+
+	let tapeOutputHint = "";
+	if (tool === "vhs" && !outputFile) {
+		try {
+			const tapeContent = readFileSync(inputAbs, "utf8");
+			const match = tapeContent.match(/^\s*Output\s+([^\s#]+)/im);
+			if (match?.[1]) tapeOutputHint = match[1].trim();
+		} catch {}
+	}
+
+	const qJob = startQueueJob({
+		kind: "media",
+		title: `Render ${tool}: ${inputFile}`,
+		project,
+	});
+
+	const args =
+		tool === "vhs"
+			? outputFile
+				? [inputFile, "-o", outputFile]
+				: [inputFile]
+			: ["-y", "-i", inputFile, outputFile];
+
+	try {
+		const proc = Bun.spawnSync([tool, ...args], {
+			cwd: absDir,
+			stdout: "pipe",
+			stderr: "pipe",
+			timeout: 60_000,
+		});
+		const stderr = new TextDecoder().decode(proc.stderr).trim();
+		const stdout = new TextDecoder().decode(proc.stdout).trim();
+		const combinedLog = [stderr, stdout].filter(Boolean).join("\n").slice(-1000);
+
+		if (!proc.signalCode && proc.exitCode === 0) {
+			const resolvedOutFile =
+				outputFile ||
+				(tapeOutputHint && existsSync(join(absDir, tapeOutputHint)) ? tapeOutputHint : "") ||
+				(existsSync(join(absDir, "demo.gif")) ? "demo.gif" : "") ||
+				(existsSync(join(absDir, "demo.mp4")) ? "demo.mp4" : "") ||
+				tapeOutputHint;
+			const outRel = resolvedOutFile ? `${relDir}/${resolvedOutFile}` : "";
+			const logTail = combinedLog || `Rendered ${outRel || inputFile}`;
+			const job = insertMediaJobRun(db, jobName, "ok", logTail);
+			finishQueueJob(qJob.id, outRel || inputFile);
+			return {
+				ok: true,
+				status: "rendered",
+				tool,
+				output_path: outRel,
+				log_tail: logTail,
+				job,
+			};
+		}
+
+		const errorMsg = proc.signalCode
+			? `${tool} timed out (${proc.signalCode})`
+			: combinedLog || `${tool} exited with code ${proc.exitCode ?? 1}`;
+		const job = insertMediaJobRun(db, jobName, "failed", errorMsg.slice(-1000));
+		failQueueJob(qJob.id, errorMsg);
+		return {
+			ok: false,
+			status: "failed",
+			tool,
+			output_path: "",
+			log_tail: combinedLog || errorMsg,
+			job,
+			error: errorMsg,
+		};
+	} catch (err) {
+		const errorMsg = err instanceof Error ? err.message : String(err);
+		const job = insertMediaJobRun(db, jobName, "failed", errorMsg.slice(-1000));
+		failQueueJob(qJob.id, errorMsg);
+		return {
+			ok: false,
+			status: "failed",
+			tool,
+			output_path: "",
+			log_tail: errorMsg,
+			job,
+			error: errorMsg,
+		};
+	}
 }
 
 function writeIfMissing(vaultPath: string, relPath: string, content: string): number {
