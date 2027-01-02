@@ -1,13 +1,15 @@
 import fs from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 
-const SITE_ROOT =
-	process.env.TAKU_SITE_ROOT || path.join(homedir(), "Development", "web", "samirkc.dev");
+const SITE_ROOT = process.env.TAKU_SITE_ROOT?.trim() || "";
 const draftArg = process.argv[2];
 
 if (!draftArg) {
-	console.error("Usage: bun run publish -- <draft-file.mdx>");
+	console.error("Usage: TAKU_SITE_ROOT=/path/to/site bun run publish -- <draft-file.mdx>");
+	process.exit(1);
+}
+if (!SITE_ROOT) {
+	console.error("Missing TAKU_SITE_ROOT env var (target static site directory).");
 	process.exit(1);
 }
 

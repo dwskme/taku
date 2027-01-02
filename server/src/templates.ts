@@ -64,7 +64,7 @@ const BUILTIN_TEMPLATES: ContentTemplate[] = [
 		slug: "blog",
 		name: "Engineering Case Study",
 		platform: "blog",
-		description: "Long-form article or samirkc.dev MDX case study.",
+		description: "Long-form article or MDX case study.",
 		builtin: true,
 		frontmatter: { platform: "blog", status: "draft" },
 		body: `> **Core problem:** \n\n## Architecture\n\n## Decisions & Trade-offs\n\n## Validation`,

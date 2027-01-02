@@ -75,7 +75,7 @@ function errText(message: string) {
 
 const server = new McpServer({
 	name: "taku",
-	version: "0.9.0-beta",
+	version: "0.10.0-beta",
 });
 
 // 1. vault_search
@@ -256,7 +256,7 @@ server.registerTool(
 server.registerTool(
 	"content_publish_site",
 	{
-		description: "Queue a vault content item for human-approved publish to samirkc.dev (never publishes autonomously).",
+		description: "Queue a vault content item for human-approved external site publish (never publishes autonomously).",
 		inputSchema: {
 			id: z.string().describe("Content id (e.g. blog--my-post) or slug"),
 		},
@@ -711,7 +711,7 @@ server.registerPrompt(
 				role: "user",
 				content: {
 					type: "text",
-					text: `Read \`projects/${project}.md\` via \`vault_read\`. Draft a concise, zero-AI-slop ${platform || "linkedin"} post grounded strictly in real facts from the project card, then save it immediately with \`content_create\`. Do NOT publish to samirkc.dev unless asked.`,
+					text: `Read \`projects/${project}.md\` via \`vault_read\`. Draft a concise, zero-AI-slop ${platform || "linkedin"} post grounded strictly in real facts from the project card, then save it immediately with \`content_create\`. Do NOT publish externally unless asked.`,
 				},
 			},
 		],

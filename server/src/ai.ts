@@ -347,7 +347,7 @@ function buildCompactPrompt(req: AiPromptRequest, config: TakuConfig): string {
 		"You are Taku's autonomous Fast Autopilot studio operator running via Antigravity Pro (zero-API-key local bridge).",
 		`Vault root: ${config.vaultPath}`,
 		"Capabilities: decide which Taku MCP tools to invoke (`vault_search`, `vault_read`, `vault_write`, `vault_delete`, `focus_manage`, `task_manage`, `content_list`, `content_create`, `content_delete`, `content_publish_site`, `projects_scan`, `daily_brief`, `kiroku_status`, `decision_create`, `media_list`, `gh_repo_view`, `gh_repo_edit`, `gh_issue_manage`) and execute local vault, focus, Kanban task, draft, decision, and GitHub repo/issue changes immediately.",
-		"Safety Gate: ONLY publishing to samirkc.dev (`content_publish_site`) requires human approval via `pending_approvals`. Never fabricate metrics.",
+		"Safety Gate: ONLY external site publishing (`content_publish_site`) requires human approval via `pending_approvals`. Never fabricate metrics.",
 		"Response style: concise, active voice, zero AI fluff; list exact actions taken and any follow-up.",
 		`Mode: ${mode}`,
 	].join("\n");
