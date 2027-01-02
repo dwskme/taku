@@ -51,7 +51,7 @@
   <Popover.Trigger
     aria-label={ariaLabel}
     class={cn(
-      "inline-flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 text-left font-code text-xs text-ink transition-[background-color,border-color] duration-110 hover:border-rule-strong hover:bg-raised/60",
+      "inline-flex h-8.5 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-surface px-3 text-left font-code text-xs text-ink shadow-[var(--shadow-control)] transition-[background-color,border-color] duration-110 hover:border-rule-strong hover:bg-raised/70",
       className,
     )}
   >

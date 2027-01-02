@@ -75,14 +75,16 @@
     { label: "Divider", insert: "\n---\n" },
   ] as const;
 
-  const MOOD_PRESETS: ReadonlyArray<{ id: GenerateKitMood; label: string }> = [
-    { id: "ship-log", label: "Ship Log" },
-    { id: "story", label: "Story" },
-    { id: "contrarian", label: "Sharp Contrarian" },
-    { id: "technical", label: "Deep Tech" },
-    { id: "calm", label: "Calm Minimal" },
-    { id: "show-hn", label: "Show HN" },
+  const MOOD_PRESETS: ReadonlyArray<{ id: GenerateKitMood; label: string; when: string }> = [
+    { id: "ship-log", label: "Ship Log", when: "Factual changelog of what shipped + honest limit" },
+    { id: "story", label: "Story", when: "Start from a tiny friction point → pivot → lesson" },
+    { id: "contrarian", label: "Sharp Contrarian", when: "Challenge a default habit + where your take breaks" },
+    { id: "technical", label: "Deep Tech", when: "Architecture, numbers, trade-offs for engineers" },
+    { id: "calm", label: "Calm Minimal", when: "Quiet editorial tone, zero hype or exclamation marks" },
+    { id: "show-hn", label: "Show HN", when: "Dry builder-to-builder pitch with clear limits" },
   ];
+
+  let showAssistant = $state(false);
 
   let studioView = $state<"editor" | "calendar">("editor");
   let mobilePane = $state<"drafts" | "write" | "preview">("write");
@@ -659,68 +661,110 @@
       </div>
     </div>
   {:else}
-    <div class="mt-3 flex flex-wrap items-center gap-2 rounded-[var(--radius-panel)] border border-rule bg-surface px-3.5 py-2">
-      <ProjectPill />
-      <Input
-        surface="sunken"
-        bind:value={moodThought}
-        placeholder="Drop a raw thought, then pick a mood to draft with Humanizer..."
-        aria-label="Thought for mood generator"
-        class="h-7.5 min-w-[200px] flex-1 text-xs"
-      />
-      <div class="flex flex-wrap items-center gap-1">
-        {#each MOOD_PRESETS as m (m.id)}
-          <button
-            type="button"
-            disabled={generatingMood !== null}
-            onclick={() => void handleGenerateMood(m.id)}
-            class="cursor-pointer rounded-[4px] border border-rule bg-canvas px-2 py-1 text-[11px] font-medium text-ink-2 transition-colors duration-100 hover:border-accent hover:text-accent-ink disabled:opacity-50"
-          >
-            {generatingMood === m.id ? "..." : m.label}
-          </button>
-        {/each}
+    <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <ProjectPill />
+        <Button
+          variant={showAssistant ? "accent" : "default"}
+          size="sm"
+          onclick={() => {
+            showAssistant = !showAssistant;
+          }}
+        >
+          <Sparkles class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>{showAssistant ? "Hide Draft Assistant" : "Draft Assistant"}</span>
+        </Button>
+        {#if activeTone}
+          <Badge variant="muted">{activeTone.name}</Badge>
+        {/if}
       </div>
-      <label class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-muted">
-        <input type="checkbox" bind:checked={moodCreateTasks} class="h-3.5 w-3.5 accent-accent" />
-        <span>+ tasks</span>
-      </label>
-      {#if tones.length > 0}
-        <div class="flex flex-wrap items-center gap-1.5 border-l border-rule pl-2">
-          <div class="w-44">
-            <SelectMenu
-              value={activeToneSlug}
-              options={toneOptions}
-              ariaLabel="Tone preset"
-              onchange={(v) => {
-                activeToneSlug = v;
-              }}
-            />
-          </div>
-          {#if activeTone}
-            <Badge variant={activeTone.visual_theme === "paper" ? "muted" : "accent"}>
-              {activeTone.visual_theme === "paper" ? "Paper visual" : "Ink visual"}
-            </Badge>
-            <button
-              type="button"
-              onclick={() => {
-                showPrePrompt = !showPrePrompt;
-              }}
-              class="cursor-pointer rounded-[4px] border border-rule bg-canvas px-2 py-1 text-[11px] font-medium text-ink-2 hover:border-rule-strong hover:text-ink"
-            >
-              {showPrePrompt ? "Hide prompt" : "Pre-prompt"}
-            </button>
-            <button
-              type="button"
-              onclick={() =>
-                app.openAsk(`${composedPrePrompt}\n\n---\n\n${app.studioDraft}`)}
-              class="cursor-pointer rounded-[4px] border border-accent/40 bg-accent-soft px-2 py-1 text-[11px] font-medium text-accent-ink hover:opacity-90"
-            >
-              Ask w/ tone
-            </button>
-          {/if}
-        </div>
+      {#if !showAssistant && activeTone}
+        <button
+          type="button"
+          onclick={() => app.openAsk(`${composedPrePrompt}\n\n---\n\n${app.studioDraft}`)}
+          class="cursor-pointer font-code text-[11px] text-accent-ink hover:underline"
+        >
+          Ask AI w/ {activeTone.name} →
+        </button>
       {/if}
     </div>
+
+    {#if showAssistant}
+      <div class="mt-2.5 space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs shadow-[var(--shadow-panel)]">
+        <div class="flex flex-wrap items-center gap-2">
+          <Input
+            surface="sunken"
+            bind:value={moodThought}
+            placeholder="Drop a raw thought, then pick a style below..."
+            aria-label="Thought for mood generator"
+            class="h-8.5 min-w-[220px] flex-1 text-xs"
+          />
+          <label class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-muted">
+            <input type="checkbox" bind:checked={moodCreateTasks} class="h-3.5 w-3.5 accent-accent" />
+            <span>+ tasks</span>
+          </label>
+        </div>
+
+        <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {#each MOOD_PRESETS as m (m.id)}
+            <button
+              type="button"
+              disabled={generatingMood !== null}
+              onclick={() => void handleGenerateMood(m.id)}
+              class="flex cursor-pointer flex-col items-start gap-0.5 rounded-[var(--radius-control)] border border-rule bg-sunken/70 px-3 py-2 text-left transition-colors hover:border-accent hover:bg-raised disabled:opacity-50"
+            >
+              <span class="font-medium text-ink">
+                {generatingMood === m.id ? "Drafting..." : m.label}
+              </span>
+              <span class="text-[11px] leading-snug text-muted">{m.when}</span>
+            </button>
+          {/each}
+        </div>
+
+        {#if tones.length > 0}
+          <div class="flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-code text-[10px] uppercase tracking-wider text-muted">Voice Preset</span>
+              <div class="w-48">
+                <SelectMenu
+                  value={activeToneSlug}
+                  options={toneOptions}
+                  ariaLabel="Tone preset"
+                  onchange={(v) => {
+                    activeToneSlug = v;
+                  }}
+                />
+              </div>
+              {#if activeTone}
+                <Badge variant={activeTone.visual_theme === "paper" ? "muted" : "accent"}>
+                  {activeTone.visual_theme === "paper" ? "Paper visual" : "Ink visual"}
+                </Badge>
+              {/if}
+            </div>
+            {#if activeTone}
+              <div class="flex items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onclick={() => {
+                    showPrePrompt = !showPrePrompt;
+                  }}
+                >
+                  {showPrePrompt ? "Hide prompt" : "Inspect prompt"}
+                </Button>
+                <Button
+                  variant="accent"
+                  size="sm"
+                  onclick={() => app.openAsk(`${composedPrePrompt}\n\n---\n\n${app.studioDraft}`)}
+                >
+                  Ask w/ tone
+                </Button>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
 
     {#if showPrePrompt && activeTone}
       <div class="mt-2 rounded-[var(--radius-panel)] border border-rule bg-sunken px-3.5 py-2.5 text-xs">
