@@ -22,26 +22,40 @@
     type AiProviderKind,
     type AiRoutingPolicy,
     type AiTaskKind,
+    type DoctorReport,
     type McpPlaybookDescriptor,
     type McpToolDescriptor,
+    type OnboardingStatus,
+    type PlaybookDefinition,
     type PluginCatalogEntry,
     type PluginDescriptor,
     type ProfileConfig,
+    type PublisherAdapter,
     type TakuTomlSettings,
+    type TokenLedger,
     type ToolStatus,
+    createBackupSnapshot,
     createPlugin,
     deletePlugin,
+    exportPortableConfig,
     fetchAiRouting,
+    fetchBridgeAdapters,
     fetchMcpCatalog,
+    fetchMcpPermissions,
+    fetchOnboardingStatus,
+    fetchPlaybooks,
     fetchPlugins,
     fetchSettings,
+    fetchTokenLedger,
     fetchToolsStatus,
+    fetchVaultDoctor,
     probeAiProviders,
     saveAiRouting,
     saveSettings,
     slugifyTitle,
     streamToolInstall,
     togglePlugin,
+    updateTokenLimits,
   } from "../lib/api";
   import { cn } from "../lib/cn";
   import { DEFAULT_PROFILE, THEMES, app } from "../lib/state.svelte";
@@ -213,6 +227,98 @@
   let probingAi = $state(false);
   let aiProbes = $state<AiProbeResult[]>([]);
 
+  let onboarding = $state<OnboardingStatus | null>(null);
+  let doctorReport = $state<DoctorReport | null>(null);
+  let runningDoctor = $state(false);
+  let backingUp = $state(false);
+  let exportingCfg = $state(false);
+  let tokenLedger = $state<TokenLedger | null>(null);
+  let tokenCapInput = $state(200000);
+  let savingTokenCap = $state(false);
+  let mcpPermissions = $state<
+    Array<{ name: string; category: string; tier: "read" | "local-write" | "external-gated" }>
+  >([]);
+  let bridgeAdapters = $state<PublisherAdapter[]>([]);
+  let deterministicPlaybooks = $state<PlaybookDefinition[]>([]);
+
+  const mcpTierCounts = $derived({
+    read: mcpPermissions.filter((p) => p.tier === "read").length,
+    localWrite: mcpPermissions.filter((p) => p.tier === "local-write").length,
+    externalGated: mcpPermissions.filter((p) => p.tier === "external-gated").length,
+  });
+
+  async function handleRunDoctor() {
+    runningDoctor = true;
+    const res = await fetchVaultDoctor();
+    runningDoctor = false;
+    if (res.ok) {
+      doctorReport = res.data;
+      toast.success(`Vault Doctor: ${res.data.summary}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Doctor failed (${res.status})`);
+    }
+  }
+
+  async function handleBackupSnapshot() {
+    backingUp = true;
+    const res = await createBackupSnapshot();
+    backingUp = false;
+    if (res.ok) {
+      toast.success(`Snapshot saved (${res.data.file_count} files)`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Backup failed (${res.status})`);
+    }
+  }
+
+  async function handleExportConfig() {
+    exportingCfg = true;
+    const res = await exportPortableConfig();
+    exportingCfg = false;
+    if (res.ok) {
+      const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "taku-config-export.json";
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success("Exported redacted taku-config-export.json");
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Export failed (${res.status})`);
+    }
+  }
+
+  async function handleSaveTokenCap() {
+    savingTokenCap = true;
+    const res = await updateTokenLimits({ daily_token_cap: Math.max(0, Number(tokenCapInput) || 0) });
+    savingTokenCap = false;
+    if (res.ok) {
+      tokenLedger = res.data;
+      tokenCapInput = res.data.daily_token_cap;
+      toast.success(`Daily token cap updated (${res.data.daily_token_cap.toLocaleString()})`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
+
+  async function handleToggleKillSwitch() {
+    if (!tokenLedger) return;
+    const next = !tokenLedger.kill_switch;
+    const res = await updateTokenLimits({ kill_switch: next });
+    if (res.ok) {
+      tokenLedger = res.data;
+      toast.success(next ? "AI kill-switch ENABLED" : "AI kill-switch disabled");
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
+
   async function handleSaveRouting() {
     if (!aiRouting) return;
     savingRouting = true;
@@ -244,16 +350,38 @@
   }
 
   async function loadAll() {
-    const [settingsRes, toolsRes, pluginsRes, mcpRes, routingRes] = await Promise.all([
+    const [
+      settingsRes,
+      toolsRes,
+      pluginsRes,
+      mcpRes,
+      routingRes,
+      onboardRes,
+      tokenRes,
+      permRes,
+      adapterRes,
+      playbookRes,
+    ] = await Promise.all([
       fetchSettings(),
       fetchToolsStatus(),
       fetchPlugins(),
       fetchMcpCatalog(),
       fetchAiRouting(),
+      fetchOnboardingStatus(),
+      fetchTokenLedger(),
+      fetchMcpPermissions(),
+      fetchBridgeAdapters(),
+      fetchPlaybooks(),
     ]);
-    if (routingRes.ok) {
-      aiRouting = routingRes.data;
+    if (routingRes.ok) aiRouting = routingRes.data;
+    if (onboardRes.ok) onboarding = onboardRes.data;
+    if (tokenRes.ok) {
+      tokenLedger = tokenRes.data;
+      tokenCapInput = tokenRes.data.daily_token_cap;
     }
+    if (permRes.ok) mcpPermissions = permRes.data;
+    if (adapterRes.ok) bridgeAdapters = adapterRes.data;
+    if (playbookRes.ok) deterministicPlaybooks = playbookRes.data;
 
     offline = !settingsRes.ok && settingsRes.offline;
     if (settingsRes.ok) {
@@ -1010,5 +1138,167 @@
         </ul>
       </div>
     {/if}
+  </section>
+
+  <section class="space-y-5 border-t border-rule pt-8">
+    <div class="space-y-1">
+      <h2 class="font-editorial text-xl font-medium tracking-[-0.01em] text-ink">
+        System, Onboarding &amp; Governance
+      </h2>
+      <p class="text-xs text-muted">
+        Local readiness checks, versioned backups, Vault Doctor, AI token limits, MCP permission tiers, and bridge adapters.
+      </p>
+    </div>
+
+    <div class="grid gap-4 lg:grid-cols-2">
+      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h3 class="font-medium text-ink">Onboarding &amp; Backups</h3>
+            {#if onboarding}
+              <Badge variant={onboarding.ready ? "ok" : "warn"}>
+                {onboarding.ready ? "ready" : "setup needed"}
+              </Badge>
+            {/if}
+          </div>
+          <div class="flex items-center gap-1.5">
+            <Button variant="ghost" size="sm" loading={backingUp} onclick={() => void handleBackupSnapshot()}>
+              <Save class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Backup Snapshot</span>
+            </Button>
+            <Button variant="ghost" size="sm" loading={exportingCfg} onclick={() => void handleExportConfig()}>
+              <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Export Config</span>
+            </Button>
+          </div>
+        </div>
+        {#if onboarding}
+          <ul class="divide-y divide-rule border-t border-rule">
+            {#each onboarding.steps as step (step.id)}
+              <li class="flex items-start justify-between gap-2 py-2">
+                <div class="min-w-0">
+                  <div class="font-medium text-ink">{step.label}</div>
+                  <div class="font-code text-[10px] text-muted">{step.detail}</div>
+                  {#if !step.ok}
+                    <div class="mt-0.5 text-[10px] text-warn">{step.fallback}</div>
+                  {/if}
+                </div>
+                <Badge variant={step.ok ? "ok" : "muted"}>{step.ok ? "ok" : "opt"}</Badge>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="text-muted">Connect backend to inspect local readiness.</p>
+        {/if}
+      </div>
+
+      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h3 class="font-medium text-ink">Vault Doctor</h3>
+            {#if doctorReport}
+              <Badge variant={doctorReport.ok ? "ok" : "danger"}>{doctorReport.summary}</Badge>
+            {/if}
+          </div>
+          <Button variant="default" size="sm" loading={runningDoctor} onclick={() => void handleRunDoctor()}>
+            <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Run Doctor</span>
+          </Button>
+        </div>
+        {#if doctorReport}
+          <ul class="divide-y divide-rule border-t border-rule">
+            {#each doctorReport.checks as chk (chk.id)}
+              <li class="flex items-start justify-between gap-2 py-2">
+                <div class="min-w-0">
+                  <div class="font-medium text-ink">{chk.label}</div>
+                  <div class="truncate font-code text-[10px] text-muted">{chk.detail}</div>
+                </div>
+                <Badge variant={chk.status === "ok" ? "ok" : chk.status === "warn" ? "warn" : "danger"}>
+                  {chk.status}
+                </Badge>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="text-muted">Click Run Doctor to check vault folders, duplicate titles, and FTS5 index health.</p>
+        {/if}
+      </div>
+
+      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-medium text-ink">Token Limits &amp; MCP Security</h3>
+          {#if tokenLedger}
+            <Badge variant={tokenLedger.kill_switch ? "danger" : "ok"}>
+              {tokenLedger.kill_switch ? "kill-switch ON" : "active"}
+            </Badge>
+          {/if}
+        </div>
+        {#if tokenLedger}
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-sunken px-3 py-2 font-code text-[11px] text-ink-2 tabular-nums">
+            <span>Used today: {(tokenLedger.total_in + tokenLedger.total_out).toLocaleString()}</span>
+            <span>Cap: {tokenLedger.daily_token_cap.toLocaleString()}</span>
+            <span>Calls: {tokenLedger.calls}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              type="number"
+              bind:value={tokenCapInput}
+              aria-label="Daily token cap"
+              class="h-8 w-36 rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 text-xs text-ink"
+            />
+            <Button variant="default" size="sm" loading={savingTokenCap} onclick={() => void handleSaveTokenCap()}>
+              Save Cap
+            </Button>
+            <Button
+              variant={tokenLedger.kill_switch ? "accent" : "danger"}
+              size="sm"
+              onclick={() => void handleToggleKillSwitch()}
+            >
+              {tokenLedger.kill_switch ? "Resume AI" : "Kill-Switch"}
+            </Button>
+          </div>
+        {/if}
+        {#if mcpPermissions.length > 0}
+          <div class="flex flex-wrap gap-2 border-t border-rule pt-2.5 font-code text-[10px]">
+            <Badge variant="ok">read: {mcpTierCounts.read}</Badge>
+            <Badge variant="warn">local-write: {mcpTierCounts.localWrite}</Badge>
+            <Badge variant="danger">external-gated: {mcpTierCounts.externalGated}</Badge>
+          </div>
+        {/if}
+      </div>
+
+      <div class="space-y-3 rounded-[var(--radius-panel)] border border-rule bg-surface p-4 text-xs">
+        <h3 class="font-medium text-ink">Universal Bridge &amp; Playbooks</h3>
+        {#if bridgeAdapters.length > 0}
+          <div class="space-y-1.5">
+            <div class="font-code text-[10px] uppercase tracking-wider text-muted">Publisher Adapters</div>
+            <ul class="space-y-1">
+              {#each bridgeAdapters as adapter (adapter.id)}
+                <li class="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 py-1.5">
+                  <div class="min-w-0">
+                    <span class="font-medium text-ink">{adapter.name}</span>
+                    <span class="ml-1.5 text-[10px] text-muted">{adapter.hint}</span>
+                  </div>
+                  <Badge variant="warn">approval-gated</Badge>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+        {#if deterministicPlaybooks.length > 0}
+          <div class="space-y-1.5 border-t border-rule pt-2.5">
+            <div class="font-code text-[10px] uppercase tracking-wider text-muted">Deterministic Playbooks</div>
+            <ul class="space-y-1">
+              {#each deterministicPlaybooks as pb (pb.id)}
+                <li class="flex items-center justify-between gap-2 text-[11px]">
+                  <span class="font-medium text-ink">{pb.name}</span>
+                  <span class="truncate text-muted">{pb.description}</span>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+      </div>
+    </div>
   </section>
 </div>
