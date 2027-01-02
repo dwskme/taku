@@ -28,6 +28,7 @@
     type DecisionRecord,
     type MediaAsset,
     type ToolStatus,
+    type VisualPresetSummary,
     type VisualRenderResult,
     type VisualTool,
     createDecision,
@@ -36,9 +37,11 @@
     fetchDecisions,
     fetchMedia,
     fetchToolsStatus,
+    fetchVisualPresets,
     mediaFileUrl,
     mediaFileUrlFromPath,
     renderVisual,
+    renderVisualPreset,
     slugifyTitle,
   } from "../lib/api";
   import { cn } from "../lib/cn";
@@ -72,6 +75,34 @@ engine -> vault: Read / Write + FTS5`;
   let savingVault = $state(false);
   let zoomAsset = $state<MediaAsset | null>(null);
   let zoomScale = $state<1 | 1.5>(1);
+  let visualPresets = $state<VisualPresetSummary[]>([]);
+  let presetOutput = $state<{ filename: string; tool: string; source: string } | null>(null);
+
+  $effect(() => {
+    void fetchVisualPresets().then((res) => {
+      if (res.ok) visualPresets = res.data;
+    });
+  });
+
+  async function applyVisualPreset(preset: VisualPresetSummary) {
+    const res = await renderVisualPreset({
+      preset_id: preset.id,
+      title: app.activeProject ? `${app.activeProject} overview` : "Taku Studio",
+      subtitle: "Local-first engineering note",
+      theme: app.isDark ? "ink" : "paper",
+    });
+    if (res.ok) {
+      presetOutput = { filename: res.data.filename, tool: res.data.tool, source: res.data.source };
+      try {
+        await navigator.clipboard.writeText(res.data.source);
+        toast.success(`Generated ${res.data.filename} & copied source`);
+      } catch {
+        toast.success(`Generated ${res.data.filename}`);
+      }
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
 
   // 5. Interactive Node Canvas state
   interface CanvasNode {
@@ -1234,6 +1265,43 @@ engine -> vault: Read / Write + FTS5`;
       {/if}
     </Tabs.Content>
   </Tabs.Root>
+
+  {#if visualPresets.length > 0 && labMode !== "decisions"}
+    <section class="space-y-2.5 border-t border-rule pt-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-medium text-ink">Starter Export Presets</h2>
+        <span class="font-code text-[11px] text-muted">1-click source generation ({app.isDark ? "ink" : "paper"} theme)</span>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        {#each visualPresets as preset (preset.id)}
+          <button
+            type="button"
+            onclick={() => void applyVisualPreset(preset)}
+            title={preset.hint}
+            class="cursor-pointer rounded-[var(--radius-control)] border border-rule bg-surface px-3 py-1.5 text-left text-xs text-ink-2 transition-colors hover:border-accent hover:text-ink"
+          >
+            <span class="font-medium text-ink">{preset.name}</span>
+            <span class="ml-1.5 font-code text-[10px] text-muted">{preset.dimensions}</span>
+          </button>
+        {/each}
+      </div>
+      {#if presetOutput}
+        <div class="space-y-1.5 rounded-[var(--radius-panel)] border border-rule bg-sunken p-3 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-code font-medium text-ink">{presetOutput.filename} ({presetOutput.tool})</span>
+            <button
+              type="button"
+              onclick={() => (presetOutput = null)}
+              class="cursor-pointer font-code text-[11px] text-muted hover:text-ink"
+            >
+              dismiss
+            </button>
+          </div>
+          <pre class="max-h-40 overflow-auto whitespace-pre-wrap font-code text-[11px] text-ink-2">{presetOutput.source}</pre>
+        </div>
+      {/if}
+    </section>
+  {/if}
 
   {#if imageAssets.length > 0 && labMode !== "decisions"}
     <section class="space-y-3 pt-2">

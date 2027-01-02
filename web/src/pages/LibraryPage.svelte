@@ -38,12 +38,14 @@
     deleteLibraryNote,
     deleteRssFeed,
     deleteSnippet,
+    fetchGraphStats,
     fetchLibrary,
     fetchLibraryNote,
     fetchRssFeeds,
     fetchRssItems,
     fetchSnippets,
     fetchVaultGraph,
+    ingestLibraryText,
     saveLibraryNote,
     saveSnippet,
     searchVault,
@@ -88,6 +90,40 @@
 
   // Knowledge Graph state
   let graph = $state<VaultGraphResponse>({ nodes: [], edges: [], backlinks: {} });
+  let graphStats = $state<{ nodes: number; edges: number } | null>(null);
+  let ingestTitle = $state("");
+  let ingestUrl = $state("");
+  let ingestText = $state("");
+  let ingesting = $state(false);
+
+  $effect(() => {
+    void fetchGraphStats().then((res) => {
+      if (res.ok) graphStats = { nodes: res.data.nodes, edges: res.data.edges };
+    });
+  });
+
+  async function handleQuickIngest(e: SubmitEvent) {
+    e.preventDefault();
+    if (!ingestTitle.trim() || !ingestText.trim()) return;
+    ingesting = true;
+    const res = await ingestLibraryText({
+      title: ingestTitle.trim(),
+      source_url: ingestUrl.trim() || undefined,
+      text: ingestText.trim(),
+    });
+    ingesting = false;
+    if (res.ok) {
+      ingestTitle = "";
+      ingestUrl = "";
+      ingestText = "";
+      toast.success(`Ingested "${res.data.note.title}"`);
+      await loadAll();
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Ingest failed (${res.status})`);
+    }
+  }
 
   // Slide-over note editor
   let editorOpen = $state(false);
@@ -530,11 +566,45 @@
         class="inline-flex cursor-pointer items-center gap-2 rounded-[4px] px-3 py-1.5 text-xs font-medium text-muted data-[state=active]:bg-surface data-[state=active]:text-ink data-[state=active]:shadow-[var(--shadow-control)]"
       >
         <Network class="h-3.5 w-3.5" strokeWidth={1.85} />
-        <span>Knowledge Graph ({graph.nodes.length})</span>
+        <span>
+          Knowledge Graph ({graphStats ? `${graphStats.nodes}·${graphStats.edges}` : graph.nodes.length})
+        </span>
       </Tabs.Trigger>
     </Tabs.List>
 
     <Tabs.Content value="notes" class="space-y-8">
+      <form
+        onsubmit={(e) => void handleQuickIngest(e)}
+        class="space-y-2 rounded-[var(--radius-panel)] border border-rule bg-surface p-3.5 text-xs"
+      >
+        <div class="flex flex-wrap items-center gap-2">
+          <Input
+            surface="sunken"
+            bind:value={ingestTitle}
+            placeholder="Quick ingest note title..."
+            aria-label="Ingest note title"
+            class="h-8 min-w-[180px] flex-1 text-xs"
+          />
+          <Input
+            surface="sunken"
+            bind:value={ingestUrl}
+            placeholder="Optional source URL"
+            aria-label="Ingest source URL"
+            class="h-8 min-w-[180px] flex-1 text-xs"
+          />
+          <Button type="submit" variant="default" size="sm" loading={ingesting}>
+            <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Ingest</span>
+          </Button>
+        </div>
+        <Textarea
+          rows={2}
+          surface="sunken"
+          bind:value={ingestText}
+          placeholder="Paste raw text or Markdown excerpt to save straight into library/ + FTS5..."
+          aria-label="Ingest note body"
+        />
+      </form>
       <section class="space-y-5">
         <form onsubmit={(e) => void handleSearch(e)} class="flex items-center gap-2">
           <div class="relative flex-1">

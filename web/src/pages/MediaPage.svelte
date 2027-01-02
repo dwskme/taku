@@ -20,11 +20,14 @@
   import {
     type JobRun,
     type MediaAsset,
+    type VideoStylePreset,
     createStoryboard,
     deleteMediaFile,
     fetchJobs,
     fetchMedia,
     fetchMediaFileText,
+    fetchMediaStyles,
+    generateVoiceoverScript,
     mediaFileUrl,
     slugifyTitle,
     triggerHook,
@@ -98,6 +101,38 @@
   let draggingBeatIdx = $state<number | null>(null);
   let generating = $state(false);
   let storyPaths = $state<{ storyboard_path: string; tape_path: string } | null>(null);
+  let mediaStyles = $state<VideoStylePreset[]>([]);
+  let voiceoverScript = $state<{ markdown: string; estimated_sec: number; word_count: number } | null>(null);
+  let generatingVo = $state(false);
+
+  $effect(() => {
+    void fetchMediaStyles().then((res) => {
+      if (res.ok) mediaStyles = res.data;
+    });
+  });
+
+  function applyMediaStyle(style: VideoStylePreset) {
+    beats = style.beats.map((b, i) => ({
+      id: `beat-${Date.now()}-${i}`,
+      time: b.time,
+      label: b.label,
+      copy: b.copy,
+    }));
+    activeBeat = 0;
+    toast.success(`Loaded "${style.name}" beats`);
+  }
+
+  async function handleVoiceoverScript() {
+    generatingVo = true;
+    const res = await generateVoiceoverScript({ title, beats });
+    generatingVo = false;
+    if (res.ok) {
+      voiceoverScript = res.data;
+      toast.success(`Voiceover script ready (~${res.data.estimated_sec}s)`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    }
+  }
 
   function beatsStorageKey(): string {
     return `taku-media-beats:${slugifyTitle(project || "default")}`;
@@ -430,12 +465,64 @@
             <span>Open storyboard</span>
           </a>
         {/if}
+        <Button variant="ghost" size="sm" loading={generatingVo} onclick={() => void handleVoiceoverScript()}>
+          <AudioLines class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Voiceover Script</span>
+        </Button>
         <Button variant="default" size="sm" onclick={addBeat}>
           <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
           <span>Add Beat</span>
         </Button>
       </div>
     </div>
+
+    {#if mediaStyles.length > 0}
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-code text-[10px] uppercase tracking-wider text-muted">30s styles:</span>
+        {#each mediaStyles as style (style.id)}
+          <button
+            type="button"
+            onclick={() => applyMediaStyle(style)}
+            title={style.hint}
+            class="cursor-pointer rounded-[var(--radius-control)] border border-rule bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-2 transition-colors hover:border-accent hover:text-ink"
+          >
+            {style.name}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if voiceoverScript}
+      <div class="space-y-1.5 rounded-[var(--radius-panel)] border border-accent/40 bg-surface p-3.5 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="font-medium text-ink">Voiceover Script</span>
+            <Badge variant="accent">{voiceoverScript.word_count}w · ~{voiceoverScript.estimated_sec}s</Badge>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              onclick={() => {
+                if (!voiceoverScript) return;
+                void navigator.clipboard?.writeText(voiceoverScript.markdown);
+                toast.success("Copied voiceover script");
+              }}
+              class="cursor-pointer font-code text-[11px] text-accent-ink hover:underline"
+            >
+              copy
+            </button>
+            <button
+              type="button"
+              onclick={() => (voiceoverScript = null)}
+              class="cursor-pointer font-code text-[11px] text-muted hover:text-ink"
+            >
+              dismiss
+            </button>
+          </div>
+        </div>
+        <pre class="max-h-40 overflow-auto whitespace-pre-wrap font-code text-[11px] text-ink-2">{voiceoverScript.markdown}</pre>
+      </div>
+    {/if}
 
     <div class="grid gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))] lg:grid-cols-[repeat(4,minmax(0,1fr))]">
       {#each beats as beat, idx (beat.id)}

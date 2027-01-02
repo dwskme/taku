@@ -13,5 +13,15 @@ export default defineConfig({
   build: {
     target: "es2022",
     outDir: "dist",
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("@codemirror") || id.includes("codemirror")) return "codemirror";
+          if (id.includes("lucide-svelte")) return "icons";
+          if (id.includes("bits-ui") || id.includes("paneforge")) return "ui-primitives";
+          if (id.includes("@humanspeak/svelte-markdown")) return "markdown";
+        },
+      },
+    },
   },
 });
