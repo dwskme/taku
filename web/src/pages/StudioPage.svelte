@@ -2,6 +2,7 @@
   import SvelteMarkdown from "@humanspeak/svelte-markdown";
   import NumberFlow from "@number-flow/svelte";
   import { Tabs } from "bits-ui";
+  import { untrack } from "svelte";
   import {
     Calendar,
     Check,
@@ -64,7 +65,7 @@
   import { generateHookVariations, scoreDraft } from "../lib/critic";
   import { obsidianUrl } from "../lib/obsidian";
   import { lintLinkedIn, parseFrontmatter, splitXThread } from "../lib/preview";
-  import { app } from "../lib/state.svelte";
+  import { NEW_DRAFT_TEMPLATE, app } from "../lib/state.svelte";
 
   const SLASH_BLOCKS = [
     { label: "Heading 1", insert: "\n# Heading\n" },
@@ -101,12 +102,15 @@
     body: string;
     mood: string;
     taskCount: number;
+    used_ai: boolean;
   } | null>(null);
   let generatingMood = $state<GenerateKitMood | null>(null);
 
   let platform = $state<string>("linkedin");
   let filter = $state<string>("all");
   let drafts = $state<ContentRecord[]>([]);
+  let draftsLoaded = $state(false);
+  let lastScopedProject = $state("");
   let linkedTasks = $state<TaskRecord[]>([]);
   let linkedDecisions = $state<DecisionRecord[]>([]);
 
@@ -182,6 +186,11 @@
   const draftTitle = $derived(String(parsed.frontmatter.title ?? "Untitled"));
   const draftStatus = $derived(String(parsed.frontmatter.status ?? "draft"));
   const draftProject = $derived(String(parsed.frontmatter.project ?? ""));
+  const visibleDrafts = $derived.by(() => {
+    const proj = app.activeProject.trim().toLowerCase();
+    if (!proj) return drafts;
+    return drafts.filter((item) => (item.project ?? "").trim().toLowerCase() === proj);
+  });
   const scorecard = $derived(scoreDraft(parsed.body, platform));
   const hookVariations = $derived(generateHookVariations(draftTitle, parsed.body));
 
@@ -216,14 +225,17 @@
     if (res.ok) {
       drafts = res.data;
       vaultNote = res.data.length === 0 ? "No saved drafts yet." : "";
+      draftsLoaded = true;
       return;
     }
     if (res.offline) {
       drafts = [];
       vaultNote = "Backend offline. Local editor active.";
+      draftsLoaded = true;
       return;
     }
     vaultNote = `Error (${res.status})`;
+    draftsLoaded = true;
   }
 
   async function loadAux() {
@@ -258,6 +270,47 @@
   });
 
   $effect(() => {
+    const proj = app.activeProject.trim();
+    if (!proj) {
+      lastScopedProject = "";
+      return;
+    }
+    if (!draftsLoaded || proj === lastScopedProject) return;
+    lastScopedProject = proj;
+
+    const currentProject = untrack(() => draftProject.trim());
+    if (currentProject.toLowerCase() === proj.toLowerCase()) {
+      return;
+    }
+
+    const dirty = untrack(() => isDirty);
+    if (
+      dirty &&
+      typeof window !== "undefined" &&
+      !window.confirm(`Switch Studio draft to project "${proj}"? Unsaved edits will be discarded.`)
+    ) {
+      return;
+    }
+
+    const match = untrack(() =>
+      drafts.find((item) => (item.project ?? "").trim().toLowerCase() === proj.toLowerCase()),
+    );
+    if (match) {
+      selectDraft(match);
+      return;
+    }
+
+    const escaped = proj.replace(/"/g, '\\"');
+    app.activeDraftId = undefined;
+    app.studioDraft = NEW_DRAFT_TEMPLATE.replace('project: ""', `project: "${escaped}"`);
+    savedSnapshot = app.studioDraft;
+    loadedAtMs = Date.now();
+    externalConflict = false;
+    platform = "linkedin";
+    liExpanded = false;
+  });
+
+  $effect(() => {
     const fmPlatform = parsed.frontmatter.platform;
     if (typeof fmPlatform === "string" && fmPlatform.trim()) {
       platform = fmPlatform.trim();
@@ -282,6 +335,7 @@
       mood,
       platform: platform || "linkedin",
       create_tasks: moodCreateTasks,
+      use_ai: true,
     });
     generatingMood = null;
     if (res.ok) {
@@ -296,6 +350,7 @@
         body: res.data.body,
         mood,
         taskCount: res.data.created_tasks?.length ?? 0,
+        used_ai: Boolean((res.data as { used_ai?: boolean }).used_ai),
       };
       moodThought = "";
       toast.success("Humanizer preview ready — apply or discard");
@@ -327,7 +382,7 @@
     for (let i = 0; i < firstDay; i++) cells.push({ day: null, iso: "", items: [] });
     for (let d = 1; d <= daysInMonth; d++) {
       const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      const items = drafts.filter((item) => (item.updated ?? "").startsWith(iso));
+      const items = visibleDrafts.filter((item) => (item.updated ?? "").startsWith(iso));
       cells.push({ day: d, iso, items });
     }
     return { monthLabel, cells };
@@ -345,8 +400,9 @@
   }
 
   function applyTemplate(tpl: TemplateRecord) {
+    const proj = (app.activeProject || "").trim().replace(/"/g, '\\"');
     app.activeDraftId = undefined;
-    app.studioDraft = `---\ntitle: "${tpl.name}"\nplatform: "${tpl.platform}"\nstatus: "draft"\nproject: ""\n---\n\n${tpl.body.trim()}\n`;
+    app.studioDraft = `---\ntitle: "${tpl.name}"\nplatform: "${tpl.platform}"\nstatus: "draft"\nproject: "${proj}"\n---\n\n${tpl.body.trim()}\n`;
     platform = tpl.platform || "linkedin";
     toast.success(`Loaded ${tpl.name} template`);
   }
@@ -509,6 +565,7 @@
     if (res.ok) {
       toast.success("Deleted draft");
       app.startNewDraft();
+      savedSnapshot = app.studioDraft;
       await loadDrafts(filter);
       return;
     }
@@ -634,7 +691,7 @@
     <div class="flex-1 overflow-y-auto pt-5">
       <div class="mb-4 flex items-baseline justify-between">
         <h2 class="font-editorial text-xl font-medium text-ink">{calendarDays.monthLabel}</h2>
-        <span class="font-code text-xs text-muted tabular-nums">{drafts.length} drafts indexed</span>
+        <span class="font-code text-xs text-muted tabular-nums">{visibleDrafts.length} drafts indexed</span>
       </div>
       <div class="grid grid-cols-7 gap-2">
         {#each ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as dow (dow)}
@@ -684,7 +741,7 @@
           onclick={() => app.openAsk(`${composedPrePrompt}\n\n---\n\n${app.studioDraft}`)}
           class="cursor-pointer font-code text-[11px] text-accent-ink hover:underline"
         >
-          Ask AI w/ {activeTone.name} →
+          Ask AI with {activeTone.name}
         </button>
       {/if}
     </div>
@@ -724,7 +781,7 @@
         {#if tones.length > 0}
           <div class="flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="font-code text-[10px] uppercase tracking-wider text-muted">Voice Preset</span>
+              <span class="font-code text-[10px] text-muted">Voice Preset</span>
               <div class="w-48">
                 <SelectMenu
                   value={activeToneSlug}
@@ -771,7 +828,7 @@
         <div class="mb-1 flex items-center justify-between gap-2">
           <span class="font-medium text-ink">{activeTone.name}</span>
           <span class="font-code text-[11px] text-muted">
-            prompts/tones/{activeTone.slug}.md · paired theme: {activeTone.visual_theme}
+            prompts/tones/{activeTone.slug}.md — paired theme: {activeTone.visual_theme}
           </span>
         </div>
         <pre class="whitespace-pre-wrap font-code text-[11px] leading-relaxed text-ink-2">{composedPrePrompt}</pre>
@@ -812,6 +869,9 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <Badge variant="accent">Humanizer preview ({pendingHumanizerDraft.mood})</Badge>
+            <Badge variant={pendingHumanizerDraft.used_ai ? "ok" : "muted"}>
+              {pendingHumanizerDraft.used_ai ? "AI" : "Template (no AI)"}
+            </Badge>
             <span class="font-medium text-ink">{pendingHumanizerDraft.title}</span>
             {#if pendingHumanizerDraft.taskCount > 0}
               <Badge variant="muted">+{pendingHumanizerDraft.taskCount} tasks</Badge>
@@ -873,7 +933,7 @@
             </Button>
           </div>
           <ul class="divide-y divide-rule">
-            {#each drafts as item (item.id)}
+            {#each visibleDrafts as item (item.id)}
               <li>
                 <button
                   type="button"
@@ -926,7 +986,11 @@
                 {/each}
               </div>
             {/if}
-            <MarkdownEditor value={app.studioDraft} onchange={(next) => (app.studioDraft = next)} />
+            <MarkdownEditor
+              value={app.studioDraft}
+              ariaLabel="Markdown draft editor"
+              onchange={(next) => (app.studioDraft = next)}
+            />
           </div>
         </div>
       {:else}
@@ -1000,9 +1064,9 @@
             </div>
 
             <div class="flex-1 overflow-y-auto">
-              {#if drafts.length > 0}
+              {#if visibleDrafts.length > 0}
                 <ul class="divide-y divide-rule">
-                  {#each drafts as item (item.id)}
+                  {#each visibleDrafts as item (item.id)}
                     <li>
                       <button
                         type="button"
@@ -1031,7 +1095,7 @@
                 </ul>
               {:else}
                 <p class="px-3.5 py-4 text-xs text-muted">
-                  {vaultNote || "No drafts."}
+                  {vaultNote || (app.activeProject ? `No drafts for ${app.activeProject}.` : "No drafts.")}
                 </p>
               {/if}
             </div>
@@ -1095,7 +1159,7 @@
               onchange={(e) => updateFrontmatterField("title", e.currentTarget.value)}
               placeholder="Draft title"
               aria-label="Draft title"
-              class="h-8 w-full rounded-[var(--radius-control)] border border-transparent bg-transparent px-2 text-base font-medium text-ink placeholder:text-muted/75 hover:bg-sunken/70 focus-visible:bg-canvas"
+              class="h-8 w-full rounded-[var(--radius-control)] border border-transparent bg-transparent px-2 text-base font-medium text-ink placeholder:text-muted hover:bg-sunken/70 focus-visible:bg-canvas"
             />
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2">
@@ -1252,7 +1316,11 @@
                 {/each}
               </div>
             {/if}
-            <MarkdownEditor value={app.studioDraft} onchange={(next) => (app.studioDraft = next)} />
+            <MarkdownEditor
+              value={app.studioDraft}
+              ariaLabel="Markdown draft editor"
+              onchange={(next) => (app.studioDraft = next)}
+            />
           </div>
         </Pane>
 
@@ -1340,7 +1408,7 @@
                         <div class="h-1.5 overflow-hidden rounded-full bg-sunken">
                           <div
                             class={cn(
-                              "h-full rounded-full transition-all duration-150",
+                              "h-full rounded-full transition-[width] duration-150",
                               axis.score >= 75 ? "bg-ok" : axis.score >= 55 ? "bg-warn" : "bg-danger",
                             )}
                             style="width: {axis.score}%"
@@ -1372,7 +1440,7 @@
                   {/if}
 
                   <div class="space-y-1.5 border-t border-rule pt-3">
-                    <div class="font-code text-[10px] uppercase tracking-wider text-muted">
+                    <div class="font-code text-[10px] text-muted">
                       A/B Hooks (1-click replace line 1)
                     </div>
                     {#each hookVariations as v (v.id)}

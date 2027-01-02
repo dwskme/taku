@@ -88,6 +88,7 @@
       mood,
       platform: "linkedin",
       create_tasks: false,
+      use_ai: true,
     });
     generatingMood = null;
     if (res.ok) {
@@ -370,9 +371,9 @@
     }
     if (kirokuRes.ok) kiroku = kirokuRes.data;
     if (contentRes.ok) {
-      recentDocs = [...contentRes.data]
-        .sort((a, b) => (b.updated || "").localeCompare(a.updated || ""))
-        .slice(0, 5);
+      recentDocs = [...contentRes.data].sort((a, b) =>
+        (b.updated || "").localeCompare(a.updated || ""),
+      );
     }
   }
 
@@ -476,6 +477,13 @@
   }
 
   const reminders = $derived((daily?.reminders ?? []).slice(0, 3));
+  const scopedRecentDocs = $derived.by(() => {
+    const proj = app.activeProject.trim().toLowerCase();
+    const filtered = proj
+      ? recentDocs.filter((doc) => (doc.project ?? "").trim().toLowerCase() === proj)
+      : recentDocs;
+    return filtered.slice(0, 5);
+  });
 </script>
 
 <div class="space-y-12">
@@ -1067,9 +1075,9 @@
               Open Studio
             </button>
           </div>
-          {#if recentDocs.length > 0}
+          {#if scopedRecentDocs.length > 0}
             <ul class="max-h-[280px] divide-y divide-rule overflow-y-auto border-t border-b border-rule text-xs">
-              {#each recentDocs as doc (doc.id)}
+              {#each scopedRecentDocs as doc (doc.id)}
                 <li class="flex items-center justify-between gap-2 px-1.5 py-2.5">
                   <span class="truncate font-medium text-ink">{doc.title || doc.slug}</span>
                   <div class="flex shrink-0 items-center gap-2">
@@ -1083,20 +1091,44 @@
             </ul>
           {:else}
             <p class="border-t border-b border-rule py-3 text-xs text-muted">
-              No recent drafts yet.
+              {app.activeProject ? `No recent drafts for ${app.activeProject}.` : "No recent drafts yet."}
             </p>
           {/if}
         </div>
       {/if}
 
-      {#if widgets.reminders && reminders.length > 0}
+      {#if widgets.reminders}
         <div class="space-y-3">
-          <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Apple Reminders</h2>
-          <ul class="divide-y divide-rule border-t border-b border-rule text-sm text-ink-2">
-            {#each reminders as rem (rem)}
-              <li class="px-1.5 py-3">{rem}</li>
-            {/each}
-          </ul>
+          <div class="flex items-baseline justify-between gap-2">
+            <h2 class="text-sm font-medium tracking-[-0.006em] text-ink">Apple Reminders</h2>
+            <button
+              type="button"
+              onclick={() => toggleWidget("reminders")}
+              class="cursor-pointer font-code text-[11px] text-muted hover:text-ink"
+            >
+              Hide
+            </button>
+          </div>
+          {#if reminders.length > 0}
+            <ul class="divide-y divide-rule border-t border-b border-rule text-sm text-ink-2">
+              {#each reminders as rem (rem)}
+                <li class="px-1.5 py-3">{rem}</li>
+              {/each}
+            </ul>
+          {:else}
+            <div class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-rule bg-surface px-4 py-3 text-xs text-muted">
+              <span>
+                {offline
+                  ? "Start taku-backend to load Apple Reminders."
+                  : "No open Apple Reminders right now."}
+              </span>
+              {#if !offline}
+                <Button variant="ghost" size="sm" onclick={() => void loadDesk()}>
+                  <span>Refresh</span>
+                </Button>
+              {/if}
+            </div>
+          {/if}
         </div>
       {/if}
     </section>

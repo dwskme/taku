@@ -216,9 +216,132 @@ export function runPersonaCritiques(
   ];
 }
 
+type SubjectKind = "noun" | "verb" | "sentence";
+
+const LEADING_QUESTION_CLAUSE =
+  /^(?:(?:why|how|what|when|where|who|which)\s+(?:do|does|did|can|could|should|would|will)\s+(?:(?:we|you|i|they|it|teams?|people|builders?|devs?|developers?|engineers?)\s+)?|(?:(?:why|how|what|when|where|who|which)\s+to\s+)|(?:(?:what|who)\s+(?:is|are|was|were)\s+)|(?:(?:why|how|what|when|where|who|which)\s+)|(?:(?:do|does|did|can|could|should|would|will)\s+(?:(?:we|you|i|they|it|teams?|people|builders?|devs?|developers?|engineers?)\s+)?)|(?:(?:is|are|was|were)\s+(?:(?:we|you|i|they|it)\s+)?))/i;
+
+const LEADING_BASE_VERB =
+  /^(?:avoid|automate|build|create|cut|debug|deploy|design|draft|fix|handle|improve|index|keep|make|manage|migrate|optimize|publish|refactor|replace|run|scale|search|ship|split|start|stop|sync|test|use|write)\b/i;
+
+const CLAUSE_VERB =
+  /\b(?:is|are|was|were|has|have|had|will|can|could|should|would|must|might|splits|builds|makes|keeps|runs|uses|works|replaces|cuts|ships|needs|helps|breaks|scales|writes|reads|syncs|stores|indexes|built|made|kept|ran|used|worked|replaced|shipped|wrote)\b/i;
+
+function lowerFirst(text: string): string {
+  if (!text) return text;
+  if (/^[A-Z]{2,}\b/.test(text)) return text;
+  return text[0].toLowerCase() + text.slice(1);
+}
+
+function upperFirst(text: string): string {
+  if (!text) return text;
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+function normalizeHookSubject(raw: string): { text: string; kind: SubjectKind } {
+  let cleaned = raw
+    .trim()
+    .replace(/^#+\s*/, "")
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/\?+/g, "")
+    .replace(/[!.]+\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let hadVerbAuxPrefix = false;
+  const prefixMatch = cleaned.match(LEADING_QUESTION_CLAUSE);
+  if (prefixMatch) {
+    const prefix = prefixMatch[0];
+    hadVerbAuxPrefix =
+      /\b(?:do|does|did|can|could|should|would|will|to)\s+(?:(?:we|you|i|they|it|teams?|people|builders?|devs?|developers?|engineers?)\s+)?$/i.test(
+        prefix,
+      );
+    const stripped = cleaned.slice(prefix.length).trim();
+    if (stripped.length > 0) {
+      cleaned = stripped;
+    }
+  }
+
+  cleaned = cleaned
+    .replace(/\?+/g, "")
+    .replace(/[!.]+\s*$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) {
+    return { text: "this local workflow", kind: "noun" };
+  }
+
+  const short =
+    cleaned.length > 72
+      ? `${
+          cleaned
+            .slice(0, 69)
+            .replace(/\s+\S*$/, "")
+            .trim() || cleaned.slice(0, 69).trim()
+        }...`
+      : cleaned;
+
+  let kind: SubjectKind = "noun";
+  if (hadVerbAuxPrefix || LEADING_BASE_VERB.test(short)) {
+    kind = "verb";
+  } else if (/^(?:i|we|you|they|it)\s+/i.test(short) || CLAUSE_VERB.test(short)) {
+    kind = "sentence";
+  }
+
+  return { text: short, kind };
+}
+
 export function generateHookVariations(title: string, body: string): HookVariation[] {
-  const subject = title.trim() || firstLine(body) || "this local workflow";
-  const shortSubject = subject.length > 72 ? `${subject.slice(0, 69).trim()}...` : subject;
+  const rawSubject = title.trim() || firstLine(body) || "this local workflow";
+  const { text: shortSubject, kind } = normalizeHookSubject(rawSubject);
+
+  if (kind === "verb") {
+    const lower = lowerFirst(shortSubject);
+    return [
+      {
+        id: "direct",
+        label: "Direct proof",
+        hook: `Shipped a local way to ${lower} without adding another SaaS dependency.`,
+        rationale: "Leads with the outcome and constraint in one tight line.",
+      },
+      {
+        id: "friction",
+        label: "Friction first",
+        hook: `I got tired of struggling to ${lower} by hand, so I replaced it with one local script.`,
+        rationale: "Opens on relatable developer pain before the solution.",
+      },
+      {
+        id: "limit",
+        label: "Honest limit",
+        hook: `This way to ${lower} is not for every team — here is why it works solo and where it breaks.`,
+        rationale: "Disarms skeptical readers by naming the boundary upfront.",
+      },
+    ];
+  }
+
+  if (kind === "sentence") {
+    const cap = upperFirst(shortSubject);
+    return [
+      {
+        id: "direct",
+        label: "Direct proof",
+        hook: `${cap} — shipped without adding another SaaS dependency.`,
+        rationale: "Leads with the outcome and constraint in one tight line.",
+      },
+      {
+        id: "friction",
+        label: "Friction first",
+        hook: `I got tired of manual workarounds: ${cap} — so I replaced the steps with one local script.`,
+        rationale: "Opens on relatable developer pain before the solution.",
+      },
+      {
+        id: "limit",
+        label: "Honest limit",
+        hook: `${cap}, though it is not for every team — here is why it works solo and where it breaks.`,
+        rationale: "Disarms skeptical readers by naming the boundary upfront.",
+      },
+    ];
+  }
 
   return [
     {
@@ -236,7 +359,7 @@ export function generateHookVariations(title: string, body: string): HookVariati
     {
       id: "limit",
       label: "Honest limit",
-      hook: `${shortSubject} is not for every team — here is why it works solo and where it breaks.`,
+      hook: `${upperFirst(shortSubject)} is not for every team — here is why it works solo and where it breaks.`,
       rationale: "Disarms skeptical readers by naming the boundary upfront.",
     },
   ];

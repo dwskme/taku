@@ -43,7 +43,7 @@
   let adding = $state(false);
 
   let newTitle = $state("");
-  let newProject = $state(app.activeProject || "taku");
+  let newProject = $state(app.activeProject || "");
   let newPriority = $state<TaskPriority>("medium");
   let newStatus = $state<TaskStatus>("todo");
   let newDue = $state("");
@@ -54,6 +54,7 @@
       newProject = app.activeProject;
     } else {
       projectFilter = "all";
+      newProject = "";
     }
   });
 
