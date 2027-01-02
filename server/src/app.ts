@@ -88,6 +88,12 @@ import {
 } from "./projects.ts";
 import { cancelQueueJob, clearQueue, finishQueueJob, listQueue, startQueueJob } from "./queue.ts";
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
+import {
+	addIgnoredRepos,
+	annotateDiscoveredRepos,
+	loadIgnoredRepos,
+	removeIgnoredRepo,
+} from "./radar-prefs.ts";
 import { createSnippet, deleteSnippet, listSnippets, type SnippetCreate } from "./snippets.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
 import { runTaskDecisionTree } from "./task-runner.ts";
@@ -304,9 +310,71 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		return c.json(record);
 	});
 
+	app.get("/api/radar/ignored", (c) => {
+		return c.json({ ignored: loadIgnoredRepos(config.vaultPath) });
+	});
+
+	app.post("/api/radar/ignored", async (c) => {
+		const body = (await c.req.json()) as { slugs?: string[] };
+		const next = addIgnoredRepos(config.vaultPath, Array.isArray(body.slugs) ? body.slugs : []);
+		return c.json({ ignored: next });
+	});
+
+	app.delete("/api/radar/ignored/:slug", (c) => {
+		const slug = c.req.param("slug");
+		return c.json({ ignored: removeIgnoredRepo(config.vaultPath, slug) });
+	});
+
+	app.post("/api/radar/discover", (c) => {
+		const discovered = scanDevRoots(config.devRoots, config.ignoreDirs);
+		const existing = listProjects(config.vaultPath);
+		const ignored = loadIgnoredRepos(config.vaultPath);
+		return c.json({
+			candidates: annotateDiscoveredRepos(discovered, existing, ignored),
+			ignored,
+		});
+	});
+
+	app.post("/api/radar/import-selected", async (c) => {
+		const body = (await c.req.json()) as { slugs?: string[]; ignore_slugs?: string[] };
+		const selected = new Set((body.slugs ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean));
+		const ignored =
+			Array.isArray(body.ignore_slugs) && body.ignore_slugs.length > 0
+				? addIgnoredRepos(config.vaultPath, body.ignore_slugs)
+				: loadIgnoredRepos(config.vaultPath);
+		const discovered = scanDevRoots(config.devRoots, config.ignoreDirs);
+		let imported = 0;
+
+		for (const repo of discovered) {
+			if (!selected.has(repo.slug.toLowerCase())) continue;
+			const proj = radarRepoToProject(repo);
+			try {
+				const existing = getProject(config.vaultPath, proj.slug);
+				if (existing) {
+					proj.pinned = existing.pinned;
+					if (existing.status === "archived") proj.status = existing.status;
+				}
+			} catch {
+				// New project card.
+			}
+			try {
+				writeProject(config.vaultPath, proj);
+				upsertRecord(db, projectToVaultRecord(proj));
+				imported += 1;
+			} catch {
+				// Skip invalid slugs.
+			}
+		}
+		emitEvent("vault.changed", { event: "radar_import", imported });
+		return c.json({ ok: true, imported, ignored });
+	});
+
 	app.post("/api/radar/scan", (c) => {
 		const job = startQueueJob({ kind: "sync", title: "Project Radar scan" });
-		const repos = scanDevRoots(config.devRoots, config.ignoreDirs);
+		const ignoredSet = new Set(loadIgnoredRepos(config.vaultPath));
+		const repos = scanDevRoots(config.devRoots, config.ignoreDirs).filter(
+			(r) => !ignoredSet.has(r.slug.toLowerCase()),
+		);
 		for (const repo of repos) {
 			const proj = radarRepoToProject(repo);
 			try {

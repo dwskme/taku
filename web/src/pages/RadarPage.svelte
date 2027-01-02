@@ -32,17 +32,23 @@
   import {
     type GitHubIssue,
     type GitHubRepoInfo,
+    type RadarCandidate,
     type RadarRepo,
     type WeeklyDigestResponse,
     closeGitHubIssue,
     createGitHubIssue,
     createProject,
     deleteProject,
+    discoverRadarCandidates,
     fetchGitHubIssues,
     fetchGitHubRepo,
+    fetchIgnoredRadar,
     fetchProjects,
     fetchWeeklyDigest,
+    ignoreRadarRepos,
     importGitProject,
+    importSelectedRadar,
+    unignoreRadarRepo,
     patchGitHubRepo,
     repoDisplayName,
     repoLatestCommit,
@@ -170,6 +176,93 @@
   let newProjGitUrl = $state("");
   let creatingProj = $state(false);
   let visibleLimit = $state(25);
+  let pickerOpen = $state(false);
+  let discovering = $state(false);
+  let importingSelected = $state(false);
+  let candidates = $state<RadarCandidate[]>([]);
+  let ignoredSlugs = $state<string[]>([]);
+  let pickerQuery = $state("");
+  let selectedImportSlugs = $state<string[]>([]);
+
+  const filteredCandidates = $derived.by(() => {
+    const q = pickerQuery.trim().toLowerCase();
+    if (!q) return candidates;
+    return candidates.filter(
+      (c) =>
+        c.repo.slug.toLowerCase().includes(q) ||
+        (c.repo.name || "").toLowerCase().includes(q) ||
+        (c.repo.repo_path || "").toLowerCase().includes(q),
+    );
+  });
+
+  $effect(() => {
+    void fetchIgnoredRadar().then((res) => {
+      if (res.ok) ignoredSlugs = res.data.ignored;
+    });
+  });
+
+  async function openImportPicker() {
+    discovering = true;
+    pickerOpen = true;
+    const res = await discoverRadarCandidates();
+    discovering = false;
+    if (res.ok) {
+      candidates = res.data.candidates;
+      ignoredSlugs = res.data.ignored;
+      selectedImportSlugs = candidates
+        .filter((c) => !c.already_imported && !c.duplicate_of && !c.ignored)
+        .map((c) => c.repo.slug);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Discover failed (${res.status})`);
+    }
+  }
+
+  function toggleImportSlug(slug: string) {
+    selectedImportSlugs = selectedImportSlugs.includes(slug)
+      ? selectedImportSlugs.filter((s) => s !== slug)
+      : [...selectedImportSlugs, slug];
+  }
+
+  async function toggleIgnoreCandidate(cand: RadarCandidate) {
+    const slug = cand.repo.slug;
+    const res = cand.ignored ? await unignoreRadarRepo(slug) : await ignoreRadarRepos([slug]);
+    if (res.ok) {
+      ignoredSlugs = res.data.ignored;
+      candidates = candidates.map((c) =>
+        c.repo.slug === slug ? { ...c, ignored: !cand.ignored } : c,
+      );
+      if (!cand.ignored) {
+        selectedImportSlugs = selectedImportSlugs.filter((s) => s !== slug);
+      }
+      toast.success(cand.ignored ? `Unignored ${slug}` : `Ignored ${slug}`);
+    }
+  }
+
+  async function handleImportSelected() {
+    importingSelected = true;
+    const res = await importSelectedRadar({ slugs: selectedImportSlugs });
+    importingSelected = false;
+    if (res.ok) {
+      ignoredSlugs = res.data.ignored;
+      pickerOpen = false;
+      toast.success(`Imported ${res.data.imported} project(s)`);
+      const next = await fetchProjects();
+      if (next.ok) repos = next.data.map((p) => ({ ...p, tech: p.tech ?? [] }));
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Import failed (${res.status})`);
+    }
+  }
+
+  async function removeAllDuplicates() {
+    const extras = duplicateGroups.flatMap((g) => g.list.slice(1));
+    for (const dup of extras) {
+      await handleDeleteProject(dup);
+    }
+  }
 
   const duplicateGroups = $derived.by(() => {
     const byKey = new Map<string, RadarRepo[]>();
@@ -571,6 +664,10 @@
         <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
         <span>Add Project</span>
       </Button>
+      <Button variant="default" onclick={() => void openImportPicker()}>
+        <FolderOpen class="h-3.5 w-3.5" strokeWidth={1.85} />
+        <span>Discover &amp; Import</span>
+      </Button>
       <Button variant="accent" loading={scanning} onclick={() => void handleScan()}>
         {#if scanning}
           <Loader2 class="h-3.5 w-3.5 animate-spin" />
@@ -636,7 +733,18 @@
         </button>
       </div>
     </div>
-    <p class="text-xs text-muted">{statusLine}</p>
+    <div class="flex items-center gap-2">
+      {#if ignoredSlugs.length > 0}
+        <button
+          type="button"
+          onclick={() => void openImportPicker()}
+          class="cursor-pointer rounded-[6px] border border-rule bg-surface px-2.5 py-1 font-code text-[11px] text-muted hover:border-rule-strong hover:text-ink"
+        >
+          Ignored ({ignoredSlugs.length})
+        </button>
+      {/if}
+      <p class="text-xs text-muted">{statusLine}</p>
+    </div>
   </div>
 
   {#if duplicateGroups.length > 0}
@@ -645,16 +753,23 @@
         Found {duplicateGroups.length} potential duplicate {duplicateGroups.length === 1 ? "project" : "projects"}
         ({duplicateGroups.map((g) => g.list.map((r) => r.slug).join(" / ")).join(", ")}).
       </span>
-      <Button
-        variant="ghost"
-        size="sm"
-        onclick={() => {
-          const dup = duplicateGroups[0]?.list[1];
-          if (dup) void handleDeleteProject(dup);
-        }}
-      >
-        Remove duplicate ({duplicateGroups[0]?.list[1]?.slug})
-      </Button>
+      <div class="flex items-center gap-1.5">
+        <Button
+          variant="ghost"
+          size="sm"
+          onclick={() => {
+            const dup = duplicateGroups[0]?.list[1];
+            if (dup) void handleDeleteProject(dup);
+          }}
+        >
+          Remove ({duplicateGroups[0]?.list[1]?.slug})
+        </Button>
+        {#if duplicateGroups.length > 1 || (duplicateGroups[0]?.list.length ?? 0) > 2}
+          <Button variant="danger" size="sm" onclick={() => void removeAllDuplicates()}>
+            Remove All Duplicates
+          </Button>
+        {/if}
+      </div>
     </div>
   {/if}
 
@@ -956,6 +1071,7 @@
   </Dialog.Portal>
 </Dialog.Root>
 
+
 <Dialog.Root bind:open={addOpen}>
   <Dialog.Portal>
     <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
@@ -1188,6 +1304,131 @@
             {/if}
           </div>
         {/if}
+      </div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
+
+<Dialog.Root bind:open={pickerOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="taku-overlay-anim fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]" />
+    <Dialog.Content
+      class="taku-overlay-anim fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(94vw,760px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[var(--radius-overlay)] border border-rule-strong bg-overlay text-ink shadow-[var(--shadow-overlay)]"
+    >
+      <div class="flex items-center justify-between border-b border-rule px-5 py-3.5">
+        <div>
+          <Dialog.Title class="font-editorial text-xl font-medium text-ink">
+            Discover &amp; Import Projects
+          </Dialog.Title>
+          <p class="font-code text-[11px] text-muted">
+            Pick what to import, ignore unwanted repos permanently, and skip duplicates.
+          </p>
+        </div>
+        <Dialog.Close
+          class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+          aria-label="Close import picker"
+        >
+          <X class="h-4 w-4" strokeWidth={1.85} />
+        </Dialog.Close>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-rule px-5 py-2.5 text-xs">
+        <Input
+          type="search"
+          surface="sunken"
+          bind:value={pickerQuery}
+          placeholder="Filter discovered repos..."
+          class="h-8 w-56 text-xs"
+        />
+        <div class="flex items-center gap-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            onclick={() => {
+              selectedImportSlugs = candidates
+                .filter((c) => !c.already_imported && !c.duplicate_of && !c.ignored)
+                .map((c) => c.repo.slug);
+            }}
+          >
+            Select All New
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onclick={() => {
+              selectedImportSlugs = [];
+            }}
+          >
+            Clear
+          </Button>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto px-5 py-3">
+        {#if discovering}
+          <div class="flex items-center gap-2 py-8 text-xs text-muted">
+            <Loader2 class="h-4 w-4 animate-spin text-accent" />
+            <span>Scanning dev roots...</span>
+          </div>
+        {:else if filteredCandidates.length === 0}
+          <p class="py-8 text-center text-xs text-muted">No matching repositories found.</p>
+        {:else}
+          <ul class="divide-y divide-rule">
+            {#each filteredCandidates as cand (cand.repo.slug)}
+              <li class="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs">
+                <label class="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked={selectedImportSlugs.includes(cand.repo.slug)}
+                    disabled={cand.ignored}
+                    onchange={() => toggleImportSlug(cand.repo.slug)}
+                    class="mt-0.5 h-3.5 w-3.5 accent-accent"
+                  />
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class={cand.ignored ? "font-medium text-muted line-through" : "font-medium text-ink"}>
+                        {cand.repo.name || cand.repo.slug}
+                      </span>
+                      {#if cand.ignored}
+                        <Badge variant="muted">ignored</Badge>
+                      {:else if cand.already_imported}
+                        <Badge variant="ok">imported</Badge>
+                      {:else if cand.duplicate_of}
+                        <Badge variant="warn">dup of {cand.duplicate_of}</Badge>
+                      {:else}
+                        <Badge variant="accent">new</Badge>
+                      {/if}
+                    </div>
+                    <div class="truncate font-code text-[10px] text-muted">{cand.repo.repo_path || cand.repo.slug}</div>
+                  </div>
+                </label>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onclick={() => void toggleIgnoreCandidate(cand)}
+                >
+                  {cand.ignored ? "Unignore" : "Ignore"}
+                </Button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+
+      <div class="flex items-center justify-between border-t border-rule px-5 py-3 text-xs">
+        <span class="font-code text-muted tabular-nums">{selectedImportSlugs.length} selected</span>
+        <div class="flex items-center gap-2">
+          <Button variant="ghost" size="sm" onclick={() => (pickerOpen = false)}>Cancel</Button>
+          <Button
+            variant="accent"
+            size="sm"
+            loading={importingSelected}
+            disabled={selectedImportSlugs.length === 0}
+            onclick={() => void handleImportSelected()}
+          >
+            Import Selected ({selectedImportSlugs.length})
+          </Button>
+        </div>
       </div>
     </Dialog.Content>
   </Dialog.Portal>
