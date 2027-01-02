@@ -61,7 +61,7 @@ function errText(message: string) {
 
 const server = new McpServer({
 	name: "taku",
-	version: "0.8.0-beta",
+	version: "0.9.0-beta",
 });
 
 // 1. vault_search

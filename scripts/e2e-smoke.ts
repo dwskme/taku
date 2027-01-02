@@ -689,7 +689,7 @@ async function runMcpSmoke(vaultDir: string) {
 				params: {
 					protocolVersion: "2025-11-25",
 					capabilities: {},
-					clientInfo: { name: "taku-e2e", version: "0.8.0-beta" },
+					clientInfo: { name: "taku-e2e", version: "0.9.0-beta" },
 				},
 			}),
 			JSON.stringify({
@@ -766,7 +766,7 @@ async function runMcpSmoke(vaultDir: string) {
 
 const tempVault = mkdtempSync(join(tmpdir(), "taku-e2e-"));
 try {
-	console.log(`Running Taku v0.8.0-beta live E2E smoke on ${baseUrl} (vault: ${tempVault})`);
+	console.log(`Running Taku v0.9.0-beta live E2E smoke on ${baseUrl} (vault: ${tempVault})`);
 	await runHttpSmoke(tempVault);
 	await runMcpSmoke(tempVault);
 	console.log("ALL LIVE E2E CHECKS PASSED");

@@ -486,7 +486,7 @@ export function listPlugins(config: TakuConfig): {
 		{
 			id: "taku-mcp",
 			name: "Taku Studio MCP Server",
-			version: "0.8.0-beta",
+			version: "0.9.0-beta",
 			source: "builtin",
 			kind: "mcp-server",
 			enabled: takuMcpEnabled,
