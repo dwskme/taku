@@ -440,3 +440,175 @@ export function syncGithubIssuesToBoard(
 		total: listed.issues.length,
 	};
 }
+
+export interface GithubPrItem {
+	number: number;
+	title: string;
+	state: string;
+	url: string;
+	headRefName: string;
+	updatedAt: string;
+}
+
+export interface GithubRunItem {
+	databaseId: number;
+	name: string;
+	status: string;
+	conclusion: string;
+	url: string;
+	headBranch: string;
+	updatedAt: string;
+}
+
+export interface GitWorktreeItem {
+	path: string;
+	head: string;
+	branch: string;
+}
+
+export function listGithubPrs(input: {
+	repo?: string;
+	path?: string;
+	limit?: number;
+}): { available: boolean; reason?: string; repo?: string; items: GithubPrItem[] } {
+	const resolved = resolveGithubRepoSlug(input);
+	if ("error" in resolved) {
+		return { available: false, reason: resolved.error, items: [] };
+	}
+	try {
+		const proc = Bun.spawnSync(
+			[
+				"gh",
+				"pr",
+				"list",
+				"--repo",
+				resolved.repo,
+				"--limit",
+				String(input.limit ?? 10),
+				"--json",
+				"number,title,state,url,headRefName,updatedAt",
+			],
+			{ stdout: "pipe", stderr: "pipe" },
+		);
+		if (proc.exitCode !== 0) {
+			return {
+				available: false,
+				repo: resolved.repo,
+				reason: new TextDecoder().decode(proc.stderr).trim() || "gh pr list failed",
+				items: [],
+			};
+		}
+		const items = JSON.parse(new TextDecoder().decode(proc.stdout) || "[]") as GithubPrItem[];
+		return { available: true, repo: resolved.repo, items };
+	} catch (err) {
+		return {
+			available: false,
+			repo: resolved.repo,
+			reason: err instanceof Error ? err.message : "gh unavailable",
+			items: [],
+		};
+	}
+}
+
+export function listGithubRuns(input: {
+	repo?: string;
+	path?: string;
+	limit?: number;
+}): { available: boolean; reason?: string; repo?: string; items: GithubRunItem[] } {
+	const resolved = resolveGithubRepoSlug(input);
+	if ("error" in resolved) {
+		return { available: false, reason: resolved.error, items: [] };
+	}
+	try {
+		const proc = Bun.spawnSync(
+			[
+				"gh",
+				"run",
+				"list",
+				"--repo",
+				resolved.repo,
+				"--limit",
+				String(input.limit ?? 8),
+				"--json",
+				"databaseId,name,status,conclusion,url,headBranch,updatedAt",
+			],
+			{ stdout: "pipe", stderr: "pipe" },
+		);
+		if (proc.exitCode !== 0) {
+			return {
+				available: false,
+				repo: resolved.repo,
+				reason: new TextDecoder().decode(proc.stderr).trim() || "gh run list failed",
+				items: [],
+			};
+		}
+		const items = JSON.parse(new TextDecoder().decode(proc.stdout) || "[]") as GithubRunItem[];
+		return { available: true, repo: resolved.repo, items };
+	} catch (err) {
+		return {
+			available: false,
+			repo: resolved.repo,
+			reason: err instanceof Error ? err.message : "gh unavailable",
+			items: [],
+		};
+	}
+}
+
+export function parseWorktreePorcelain(raw: string): GitWorktreeItem[] {
+	const blocks = raw
+		.trim()
+		.split(/\n\s*\n/)
+		.filter(Boolean);
+	const items: GitWorktreeItem[] = [];
+	for (const block of blocks) {
+		let path = "";
+		let head = "";
+		let branch = "";
+		for (const line of block.split(/\r?\n/)) {
+			if (line.startsWith("worktree ")) path = line.slice(9).trim();
+			else if (line.startsWith("HEAD ")) head = line.slice(5).trim();
+			else if (line.startsWith("branch ")) {
+				branch = line.slice(7).trim().replace(/^refs\/heads\//, "");
+			}
+		}
+		if (path) items.push({ path, head, branch: branch || "detached" });
+	}
+	return items;
+}
+
+export function listGitWorktrees(repoPath: string): GitWorktreeItem[] {
+	if (!repoPath) return [];
+	const abs = expandHome(repoPath);
+	if (!existsSync(abs)) return [];
+	try {
+		const proc = Bun.spawnSync(["git", "-C", abs, "worktree", "list", "--porcelain"], {
+			stdout: "pipe",
+			stderr: "ignore",
+		});
+		if (proc.exitCode !== 0) return [];
+		return parseWorktreePorcelain(new TextDecoder().decode(proc.stdout));
+	} catch {
+		return [];
+	}
+}
+
+export function draftReleaseNotes(tag: string, commits: string[]): string {
+	const features: string[] = [];
+	const fixes: string[] = [];
+	const other: string[] = [];
+	for (const raw of commits) {
+		const line = raw.trim();
+		if (!line) continue;
+		if (/^feat(?:\([^)]+\))?:/i.test(line)) features.push(`- ${line}`);
+		else if (/^fix(?:\([^)]+\))?:/i.test(line)) fixes.push(`- ${line}`);
+		else other.push(`- ${line}`);
+	}
+	const sections: string[] = [`# Release ${tag || "unreleased"}`, ""];
+	if (features.length > 0) sections.push("## Features", ...features, "");
+	if (fixes.length > 0) sections.push("## Fixes", ...fixes, "");
+	if (other.length > 0) sections.push("## Other", ...other, "");
+	if (features.length === 0 && fixes.length === 0 && other.length === 0) {
+		sections.push("No commit entries provided.", "");
+	}
+	return sections.join("\n").trim();
+}

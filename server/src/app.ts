@@ -35,8 +35,12 @@ import { emitEvent, subscribeEvents } from "./events.ts";
 import {
 	closeGithubIssue,
 	createGithubIssue,
+	draftReleaseNotes,
 	editGithubRepo,
 	listGithubIssues,
+	listGithubPrs,
+	listGithubRuns,
+	listGitWorktrees,
 	syncGithubIssuesToBoard,
 	viewGithubRepo,
 } from "./github.ts";
@@ -957,6 +961,51 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 
 	app.get("/api/workflows/morning-triage", (c) => {
 		return c.json(buildMorningTriage(config, db));
+	});
+
+	app.get("/api/github/prs", (c) => {
+		return c.json(listGithubPrs({ repo: c.req.query("repo"), path: c.req.query("path") }));
+	});
+
+	app.get("/api/github/runs", (c) => {
+		return c.json(listGithubRuns({ repo: c.req.query("repo"), path: c.req.query("path") }));
+	});
+
+	app.get("/api/projects/:slug/worktrees", (c) => {
+		const slug = c.req.param("slug");
+		const project = getProject(config.vaultPath, slug);
+		return c.json({ project: slug, worktrees: listGitWorktrees(project?.repo_path ?? "") });
+	});
+
+	app.post("/api/github/release/queue", async (c) => {
+		const body = (await c.req.json()) as {
+			project: string;
+			tag: string;
+			commits?: string[];
+			notes?: string;
+		};
+		const project = getProject(config.vaultPath, body.project);
+		const tag = (body.tag ?? "").trim();
+		if (!tag) return c.json({ error: "Release tag is required" }, 400);
+		const commits =
+			Array.isArray(body.commits) && body.commits.length > 0
+				? body.commits
+				: readRecentGitCommits(project?.repo_path ?? "", 15);
+		const notes = body.notes?.trim() || draftReleaseNotes(tag, commits);
+		const item = enqueueApproval(
+			db,
+			"github.release",
+			body.project,
+			JSON.stringify({
+				project: body.project,
+				tag,
+				notes,
+				repo_url: project?.repo_url ?? "",
+			}),
+			"ui",
+		);
+		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
+		return c.json({ ok: true, approval: item, notes });
 	});
 
 	app.get("/api/obsidian/backlinks/:slug", (c) => {

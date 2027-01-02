@@ -1980,3 +1980,30 @@ export async function checkObsidianConflict(
     body: JSON.stringify({ path, client_mtime_ms: clientMtimeMs }),
   });
 }
+
+export interface GitWorktreeItem {
+  path: string;
+  head: string;
+  branch: string;
+}
+
+export async function fetchProjectWorktrees(
+  slug: string,
+): Promise<ApiResult<{ project: string; worktrees: GitWorktreeItem[] }>> {
+  return requestJson<{ project: string; worktrees: GitWorktreeItem[] }>(
+    `/api/projects/${encodeURIComponent(slug)}/worktrees`,
+  );
+}
+
+export async function queueGithubRelease(payload: {
+  project: string;
+  tag: string;
+  commits?: string[];
+  notes?: string;
+}): Promise<ApiResult<{ ok: boolean; notes: string }>> {
+  return requestJson<{ ok: boolean; notes: string }>("/api/github/release/queue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}

@@ -41,9 +41,11 @@
     fetchCampaignBundle,
     fetchGitHubIssues,
     fetchProjectGitDiff,
+    fetchProjectWorktrees,
     fetchProjectWorkspace,
     generateAutoAdr,
     generateLaunchKit,
+    queueGithubRelease,
     updateProject,
     updateTask,
   } from "../lib/api";
@@ -100,6 +102,21 @@
   let creatingIssue = $state(false);
   let launchKit = $state<LaunchKitResult | null>(null);
   let runningWorkflow = $state<string | null>(null);
+  let worktreeCount = $state(0);
+
+  async function handleQueueRelease() {
+    runningWorkflow = "release";
+    const tag = workspace?.project.latest_tag?.trim() || "v0.1.0";
+    const res = await queueGithubRelease({ project: slug, tag });
+    runningWorkflow = null;
+    if (res.ok) {
+      toast.success(`Release ${tag} queued in Approvals`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Release queue failed (${res.status})`);
+    }
+  }
 
   async function handleLaunchKit() {
     runningWorkflow = "kit";
@@ -159,13 +176,15 @@
 
   async function loadWorkspace() {
     loading = true;
-    const [res, diffRes] = await Promise.all([
+    const [res, diffRes, wtRes] = await Promise.all([
       fetchProjectWorkspace(slug),
       fetchProjectGitDiff(slug),
+      fetchProjectWorktrees(slug),
     ]);
     loading = false;
 
     if (diffRes.ok) gitDiff = diffRes.data;
+    if (wtRes.ok) worktreeCount = wtRes.data.worktrees.length;
 
     if (res.ok) {
       workspace = res.data;
@@ -415,6 +434,18 @@
           <ExternalLink class="h-3.5 w-3.5" strokeWidth={1.85} />
           <span>Campaign Bundle</span>
         </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          loading={runningWorkflow === "release"}
+          onclick={() => void handleQueueRelease()}
+        >
+          <GitBranch class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Queue Release</span>
+        </Button>
+        {#if worktreeCount > 1}
+          <Badge variant="muted">{worktreeCount} worktrees</Badge>
+        {/if}
       </div>
     </header>
 
