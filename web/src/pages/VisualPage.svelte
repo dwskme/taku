@@ -47,6 +47,7 @@
   import { cn } from "../lib/cn";
   import { obsidianUrl } from "../lib/obsidian";
   import { app } from "../lib/state.svelte";
+  import { buildSocialCardSvg as createSocialCardSvg, svgToPngDataUrl } from "../lib/visual-svg";
 
   const VISUAL_TOOLS: readonly VisualTool[] = ["d2", "typst", "freeze", "takumi"];
   const CORE_CLIS = ["takumi", "typst", "d2", "freeze", "qmd"];
@@ -85,6 +86,17 @@ engine -> vault: Read / Write + FTS5`;
   });
 
   async function applyVisualPreset(preset: VisualPresetSummary) {
+    if (preset.id === "og-1200x630") {
+      labMode = "card";
+      cardRatio = "wide";
+      cardKicker = defaultKicker();
+      cardHeadline = defaultHeadline();
+      cardSub = "Local-first engineering note";
+      cardFooter = defaultFooter();
+      presetOutput = null;
+      toast.success("Loaded 1200×630 Social Card studio");
+      return;
+    }
     const res = await renderVisualPreset({
       preset_id: preset.id,
       title: app.activeProject ? `${app.activeProject} overview` : "Taku Studio",
@@ -137,11 +149,11 @@ engine -> vault: Read / Write + FTS5`;
 
   function buildNodeCanvasSvg(): string {
     const cs = getComputedStyle(document.documentElement);
-    const bg = cs.getPropertyValue("--bg").trim() || "#09090b";
-    const surface = cs.getPropertyValue("--surface").trim() || "#131316";
-    const rule = cs.getPropertyValue("--rule-strong").trim() || "#3a3a44";
-    const ink = cs.getPropertyValue("--ink").trim() || "#f4f4f6";
-    const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+    const bg = cs.getPropertyValue("--bg").trim() || "#17191f";
+    const surface = cs.getPropertyValue("--surface").trim() || "#1f222a";
+    const rule = cs.getPropertyValue("--rule-strong").trim() || "#42495c";
+    const ink = cs.getPropertyValue("--ink").trim() || "#eaedf3";
+    const accent = cs.getPropertyValue("--accent").trim() || "#6c96f0";
     const byId = new Map(canvasNodes.map((n) => [n.id, n]));
     const lines = canvasEdges
       .map((e) => {
@@ -200,8 +212,8 @@ engine -> vault: Read / Write + FTS5`;
     ctx.lineWidth = sketchTool === "eraser" ? 18 : 2.5;
     ctx.strokeStyle =
       sketchTool === "eraser"
-        ? cs.getPropertyValue("--surface").trim() || "#131316"
-        : cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+        ? cs.getPropertyValue("--surface").trim() || "#1f222a"
+        : cs.getPropertyValue("--accent").trim() || "#6c96f0";
     ctx.lineTo(x, y);
     ctx.stroke();
   }
@@ -236,12 +248,43 @@ engine -> vault: Read / Write + FTS5`;
     }
   }
 
+  function defaultKicker(): string {
+    if (app.activeProject) return app.activeProject;
+    const domain = app.profile.blog_domain?.trim();
+    if (domain && domain !== "example.dev") return domain;
+    return app.profile.handle?.trim() || "studio.local";
+  }
+
+  function defaultHeadline(): string {
+    const proj = app.availableProjects.find((p) => p.slug === app.activeProject);
+    if (proj?.title) return `${proj.title} — build notes.`;
+    if (app.activeProject) return `${app.activeProject} — build notes.`;
+    return "Local-first personal studio with zero lock-in.";
+  }
+
+  function defaultFooter(): string {
+    const who = app.profile.name?.trim() || "Studio Author";
+    return app.activeProject ? `${app.activeProject} / ${who}` : who;
+  }
+
+  function defaultCodeFilename(): string {
+    const slug = app.activeProject ? slugifyTitle(app.activeProject) : "studio";
+    return `src/${slug}.ts`;
+  }
+
+  function defaultCodeBody(): string {
+    const slug = app.activeProject ? slugifyTitle(app.activeProject) : "studio";
+    return `export async function summarize(slug = "${slug}") {\n  const note = await readVaultProject(slug);\n  return { slug, status: note.status, updated: note.updated };\n}`;
+  }
+
   // 1. Editorial / Social Card Studio state
-  let cardKicker = $state(app.profile.blog_domain || "taku.local");
-  let cardHeadline = $state("Local-first personal studio with zero lock-in.");
-  let cardSub = $state("Plain Markdown vault, SQLite FTS5 index, and 20 deterministic MCP tools.");
-  let cardFooter = $state("Taku v0.9.0-beta");
+  let cardEdited = $state(false);
+  let cardKicker = $state(defaultKicker());
+  let cardHeadline = $state(defaultHeadline());
+  let cardSub = $state("Plain Markdown vault, SQLite FTS5 index, and deterministic MCP tools.");
+  let cardFooter = $state(defaultFooter());
   let cardRatio = $state<"wide" | "square">("wide");
+  let exportingPng = $state(false);
   let confirmDeleteDecisionSlug = $state<string | null>(null);
   let confirmDeleteVisualPath = $state<string | null>(null);
 
@@ -276,12 +319,10 @@ engine -> vault: Read / Write + FTS5`;
   }
 
   // 2. Code Art Card state
-  let codeFilename = $state("server/src/mcp.ts");
+  let codeEdited = $state(false);
+  let codeFilename = $state(defaultCodeFilename());
   let codeLang = $state("TypeScript");
-  let codeBody = $state(`server.tool("vault_search", { query: z.string() }, async ({ query }) => {
-  const hits = searchRecords(db, query, 12);
-  return { content: [{ type: "text", text: JSON.stringify(hits, null, 2) }] };
-});`);
+  let codeBody = $state(defaultCodeBody());
 
   // 3. Data Chart Builder state
   let chartTitle = $state("Weekly Shipping Cadence");
@@ -320,9 +361,20 @@ engine -> vault: Read / Write + FTS5`;
   let name = $state("architecture");
 
   $effect(() => {
+    void app.profile;
+    void app.availableProjects;
     if (app.activeProject) {
       project = app.activeProject;
       decProject = app.activeProject;
+    }
+    if (!cardEdited) {
+      cardKicker = defaultKicker();
+      cardHeadline = defaultHeadline();
+      cardFooter = defaultFooter();
+    }
+    if (!codeEdited) {
+      codeFilename = defaultCodeFilename();
+      codeBody = defaultCodeBody();
     }
   });
   let source = $state(STARTER_D2);
@@ -395,39 +447,45 @@ engine -> vault: Read / Write + FTS5`;
   }
 
   function buildSocialCardSvg(): string {
-    const cs = getComputedStyle(document.documentElement);
-    const bg = cs.getPropertyValue("--surface").trim() || "#131316";
-    const rule = cs.getPropertyValue("--rule-strong").trim() || "#3a3a44";
-    const ink = cs.getPropertyValue("--ink").trim() || "#f4f4f6";
-    const muted = cs.getPropertyValue("--muted").trim() || "#90909c";
-    const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
-    const w = cardRatio === "wide" ? 1200 : 1080;
-    const h = cardRatio === "wide" ? 630 : 1080;
-
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
-  <rect width="${w}" height="${h}" fill="${bg}"/>
-  <rect x="36" y="36" width="${w - 72}" height="${h - 72}" rx="12" fill="none" stroke="${rule}" stroke-width="2"/>
-  <rect x="84" y="88" width="48" height="4" rx="2" fill="${accent}"/>
-  <text x="84" y="132" fill="${muted}" font-family="IBM Plex Mono, monospace" font-size="22">${escapeXml(cardKicker)}</text>
-  <foreignObject x="84" y="176" width="${w - 168}" height="${h - 320}">
-    <div xmlns="http://www.w3.org/1999/xhtml" style="color:${ink};font-family:Newsreader,Georgia,serif;font-size:62px;line-height:1.12;font-weight:500;">${escapeXml(cardHeadline)}</div>
-    <div xmlns="http://www.w3.org/1999/xhtml" style="margin-top:28px;color:${muted};font-family:Geist,sans-serif;font-size:28px;line-height:1.5;">${escapeXml(cardSub)}</div>
-  </foreignObject>
-  <text x="84" y="${h - 76}" fill="${muted}" font-family="IBM Plex Mono, monospace" font-size="20">${escapeXml(cardFooter)}</text>
-</svg>`;
+    return createSocialCardSvg({
+      kicker: cardKicker,
+      headline: cardHeadline,
+      sub: cardSub,
+      footer: cardFooter,
+      ratio: cardRatio,
+    });
   }
 
   function exportSocialCardSvg() {
     downloadSvg(buildSocialCardSvg(), `${slugifyTitle(cardHeadline)}.svg`);
   }
 
+  async function exportSocialCardPng() {
+    if (exportingPng) return;
+    exportingPng = true;
+    try {
+      const width = cardRatio === "wide" ? 1200 : 1080;
+      const height = cardRatio === "wide" ? 630 : 1080;
+      const dataUrl = await svgToPngDataUrl(buildSocialCardSvg(), width, height);
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      a.download = `${slugifyTitle(cardHeadline)}.png`;
+      a.click();
+      toast.success(`Exported ${slugifyTitle(cardHeadline)}.png (${width}×${height})`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "PNG export failed");
+    } finally {
+      exportingPng = false;
+    }
+  }
+
   function buildCodeCardSvg(): string {
     const cs = getComputedStyle(document.documentElement);
-    const bg = cs.getPropertyValue("--bg").trim() || "#09090b";
-    const surface = cs.getPropertyValue("--surface").trim() || "#131316";
-    const rule = cs.getPropertyValue("--rule-strong").trim() || "#3a3a44";
-    const ink = cs.getPropertyValue("--ink").trim() || "#f4f4f6";
-    const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+    const bg = cs.getPropertyValue("--bg").trim() || "#17191f";
+    const surface = cs.getPropertyValue("--surface").trim() || "#1f222a";
+    const rule = cs.getPropertyValue("--rule-strong").trim() || "#42495c";
+    const ink = cs.getPropertyValue("--ink").trim() || "#eaedf3";
+    const accent = cs.getPropertyValue("--accent").trim() || "#6c96f0";
     const lines = codeBody.split(/\r?\n/);
     const height = Math.max(320, 140 + lines.length * 28);
     const textLines = lines
@@ -454,11 +512,11 @@ engine -> vault: Read / Write + FTS5`;
 
   function buildChartSvg(): string {
     const cs = getComputedStyle(document.documentElement);
-    const surface = cs.getPropertyValue("--surface").trim() || "#131316";
-    const rule = cs.getPropertyValue("--rule").trim() || "#26262c";
-    const ink = cs.getPropertyValue("--ink").trim() || "#f4f4f6";
-    const muted = cs.getPropertyValue("--muted").trim() || "#90909c";
-    const accent = cs.getPropertyValue("--accent").trim() || "#dc1f3a";
+    const surface = cs.getPropertyValue("--surface").trim() || "#1f222a";
+    const rule = cs.getPropertyValue("--rule").trim() || "#2f3442";
+    const ink = cs.getPropertyValue("--ink").trim() || "#eaedf3";
+    const muted = cs.getPropertyValue("--muted").trim() || "#939cae";
+    const accent = cs.getPropertyValue("--accent").trim() || "#6c96f0";
     const rows = parsedChart.rows;
     const maxVal = parsedChart.maxVal;
     const w = 720;
@@ -523,6 +581,7 @@ engine -> vault: Read / Write + FTS5`;
       project: slugifyTitle(project),
       name: slugifyTitle(name),
       source,
+      theme: app.isDark ? "ink" : "paper",
     });
     rendering = false;
 
@@ -679,20 +738,44 @@ engine -> vault: Read / Write + FTS5`;
         <div class="space-y-4">
           <div class="space-y-1.5">
             <label for="card-kicker" class="text-xs font-medium text-ink-2">Source / Handle</label>
-            <Input id="card-kicker" surface="sunken" bind:value={cardKicker} class="font-code text-xs" />
+            <Input
+              id="card-kicker"
+              surface="sunken"
+              bind:value={cardKicker}
+              oninput={() => (cardEdited = true)}
+              class="font-code text-xs"
+            />
           </div>
           <div class="space-y-1.5">
             <label for="card-head" class="text-xs font-medium text-ink-2">Headline</label>
-            <Textarea id="card-head" rows={2} surface="sunken" bind:value={cardHeadline} />
+            <Textarea
+              id="card-head"
+              rows={2}
+              surface="sunken"
+              bind:value={cardHeadline}
+              oninput={() => (cardEdited = true)}
+            />
           </div>
           <div class="space-y-1.5">
             <label for="card-sub" class="text-xs font-medium text-ink-2">Supporting line</label>
-            <Textarea id="card-sub" rows={3} surface="sunken" bind:value={cardSub} />
+            <Textarea
+              id="card-sub"
+              rows={3}
+              surface="sunken"
+              bind:value={cardSub}
+              oninput={() => (cardEdited = true)}
+            />
           </div>
           <div class="grid grid-cols-2 gap-3">
             <div class="space-y-1.5">
               <label for="card-foot" class="text-xs font-medium text-ink-2">Footer tag</label>
-              <Input id="card-foot" surface="sunken" bind:value={cardFooter} class="font-code text-xs" />
+              <Input
+                id="card-foot"
+                surface="sunken"
+                bind:value={cardFooter}
+                oninput={() => (cardEdited = true)}
+                class="font-code text-xs"
+              />
             </div>
             <div class="space-y-1.5">
               <span class="block text-xs font-medium text-ink-2">Aspect</span>
@@ -719,7 +802,11 @@ engine -> vault: Read / Write + FTS5`;
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <Button variant="accent" onclick={exportSocialCardSvg}>
+            <Button variant="accent" loading={exportingPng} onclick={() => void exportSocialCardPng()}>
+              <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Export PNG ({cardRatio === "wide" ? "1200×630" : "1080×1080"})</span>
+            </Button>
+            <Button variant="default" onclick={exportSocialCardSvg}>
               <Download class="h-3.5 w-3.5" strokeWidth={1.85} />
               <span>Export SVG</span>
             </Button>
@@ -763,16 +850,35 @@ engine -> vault: Read / Write + FTS5`;
           <div class="grid grid-cols-2 gap-3">
             <div class="space-y-1.5">
               <label for="code-file" class="text-xs font-medium text-ink-2">Filename</label>
-              <Input id="code-file" surface="sunken" bind:value={codeFilename} class="font-code text-xs" />
+              <Input
+                id="code-file"
+                surface="sunken"
+                bind:value={codeFilename}
+                oninput={() => (codeEdited = true)}
+                class="font-code text-xs"
+              />
             </div>
             <div class="space-y-1.5">
               <label for="code-lang" class="text-xs font-medium text-ink-2">Language</label>
-              <Input id="code-lang" surface="sunken" bind:value={codeLang} class="font-code text-xs" />
+              <Input
+                id="code-lang"
+                surface="sunken"
+                bind:value={codeLang}
+                oninput={() => (codeEdited = true)}
+                class="font-code text-xs"
+              />
             </div>
           </div>
           <div class="space-y-1.5">
             <label for="code-src" class="text-xs font-medium text-ink-2">Snippet</label>
-            <Textarea id="code-src" rows={9} surface="sunken" bind:value={codeBody} class="font-code text-xs" />
+            <Textarea
+              id="code-src"
+              rows={9}
+              surface="sunken"
+              bind:value={codeBody}
+              oninput={() => (codeEdited = true)}
+              class="font-code text-xs"
+            />
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <Button variant="accent" onclick={exportCodeCardSvg}>
