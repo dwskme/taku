@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	defaultTomlSettings,
+	refreshRuntimeConfig,
 	resolveConfig,
 	resolveEffectiveProfile,
 } from "./config.ts";
@@ -70,5 +71,81 @@ test("resolveEffectiveProfile merges default, persona, and taku.project.toml", (
 		expect(resolved.personas.length).toBe(2);
 	} finally {
 		rmSync(repoDir, { recursive: true, force: true });
+	}
+});
+
+test("resolveConfig(override) and refreshRuntimeConfig mutate devRoots in place while keeping core bindings immutable (#71)", () => {
+	const dir = mkdtempSync(join(tmpdir(), "taku-refresh-cfg-"));
+	const cfgPath = join(dir, "taku.toml");
+	const prevDevRoots = process.env.TAKU_DEV_ROOTS;
+	const prevVaultDir = process.env.TAKU_VAULT_DIR;
+	const prevPort = process.env.TAKU_PORT;
+
+	try {
+		delete process.env.TAKU_DEV_ROOTS;
+		delete process.env.TAKU_VAULT_DIR;
+		delete process.env.TAKU_PORT;
+
+		writeFileSync(
+			cfgPath,
+			[
+				"[studio]",
+				'host = "127.0.0.1"',
+				"port = 4199",
+				`vault_path = "${join(dir, "vault-initial")}"`,
+				`index_db_path = "${join(dir, "index-initial.db")}"`,
+				"",
+				"[radar]",
+				`dev_roots = ["${join(dir, "roots-a")}"]`,
+				'ignore_dirs = ["node_modules"]',
+				"",
+			].join("\n"),
+			"utf8",
+		);
+
+		const runtime = resolveConfig(cfgPath);
+		expect(runtime.configPath).toBe(cfgPath);
+		expect(runtime.devRoots).toEqual([join(dir, "roots-a")]);
+		const initialVaultPath = runtime.vaultPath;
+		const initialDbPath = runtime.dbPath;
+		const initialHost = runtime.host;
+		const initialPort = runtime.port;
+
+		// Update taku.toml with new dev_roots AND attempts to change port/vault_path/index_db_path/host
+		writeFileSync(
+			cfgPath,
+			[
+				"[studio]",
+				'host = "0.0.0.0"',
+				"port = 5555",
+				`vault_path = "${join(dir, "vault-changed")}"`,
+				`index_db_path = "${join(dir, "index-changed.db")}"`,
+				"",
+				"[radar]",
+				`dev_roots = ["${join(dir, "roots-b")}", "${join(dir, "roots-c")}"]`,
+				'ignore_dirs = ["node_modules", "dist"]',
+				"",
+			].join("\n"),
+			"utf8",
+		);
+
+		const sameRef = refreshRuntimeConfig(runtime);
+		expect(sameRef).toBe(runtime);
+		expect(runtime.devRoots).toEqual([join(dir, "roots-b"), join(dir, "roots-c")]);
+		expect(runtime.ignoreDirs).toEqual(["node_modules", "dist"]);
+		// Core server bindings must remain immutable
+		expect(runtime.configPath).toBe(cfgPath);
+		expect(runtime.vaultPath).toBe(initialVaultPath);
+		expect(runtime.dbPath).toBe(initialDbPath);
+		expect(runtime.host).toBe(initialHost);
+		expect(runtime.port).toBe(initialPort);
+	} finally {
+		if (prevDevRoots === undefined) delete process.env.TAKU_DEV_ROOTS;
+		else process.env.TAKU_DEV_ROOTS = prevDevRoots;
+		if (prevVaultDir === undefined) delete process.env.TAKU_VAULT_DIR;
+		else process.env.TAKU_VAULT_DIR = prevVaultDir;
+		if (prevPort === undefined) delete process.env.TAKU_PORT;
+		else process.env.TAKU_PORT = prevPort;
+		rmSync(dir, { recursive: true, force: true });
 	}
 });
