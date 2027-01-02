@@ -2197,3 +2197,28 @@ export interface DoctorReport {
 export async function fetchVaultDoctor(): Promise<ApiResult<DoctorReport>> {
   return requestJson<DoctorReport>("/api/doctor");
 }
+
+export interface PlaybookDefinition {
+  id: string;
+  name: string;
+  description: string;
+  requires_approval: boolean;
+  steps: Array<{ id: string; check: string; on_yes: string; on_no: string }>;
+}
+
+export async function fetchPlaybooks(): Promise<ApiResult<PlaybookDefinition[]>> {
+  return requestJson<PlaybookDefinition[]>("/api/playbooks");
+}
+
+export async function routePlaybook(
+  id: string,
+  answers: Record<string, boolean>,
+): Promise<
+  ApiResult<{ playbook: string; path: string[]; next_action: string; requires_approval: boolean }>
+> {
+  return requestJson(`/api/playbooks/${encodeURIComponent(id)}/route`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ answers }),
+  });
+}

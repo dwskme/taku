@@ -63,6 +63,7 @@ import {
 } from "./labs.ts";
 import { clearLogs, logEvent, readLogs } from "./logger.ts";
 import { MCP_PLAYBOOKS, MCP_TOOLS } from "./mcp-catalog.ts";
+import { evaluatePlaybookDecision, PLAYBOOK_CATALOG } from "./playbooks.ts";
 import { buildVoiceoverScript, VIDEO_STYLE_PRESETS } from "./media-kit.ts";
 import { listTomlPlugins, parsePluginToml } from "./plugin-sdk.ts";
 import { checkFileConflict, findBacklinks } from "./obsidian.ts";
@@ -1017,6 +1018,16 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/playbooks", (c) => {
+		return c.json(PLAYBOOK_CATALOG);
+	});
+
+	app.post("/api/playbooks/:id/route", async (c) => {
+		const id = c.req.param("id");
+		const body = (await c.req.json()) as { answers?: Record<string, boolean> };
+		return c.json(evaluatePlaybookDecision(id, body.answers ?? {}));
 	});
 
 	app.get("/api/doctor", (c) => {
