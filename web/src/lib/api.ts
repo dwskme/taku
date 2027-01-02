@@ -2119,3 +2119,37 @@ export async function generateVoiceoverScript(payload: {
     },
   );
 }
+
+export async function fetchHybridSearch(query: string): Promise<
+  ApiResult<{
+    query: string;
+    engine: "fts5" | "qmd+fts5";
+    qmd_available: boolean;
+    hits: SearchHit[];
+  }>
+> {
+  return requestJson(`/api/library/hybrid-search?q=${encodeURIComponent(query)}`);
+}
+
+export async function fetchGraphStats(): Promise<
+  ApiResult<{
+    nodes: number;
+    edges: number;
+    top_nodes: Array<{ id: string; label: string; degree: number }>;
+  }>
+> {
+  return requestJson("/api/graph/stats");
+}
+
+export async function ingestLibraryText(payload: {
+  title: string;
+  source_url?: string;
+  text: string;
+  tags?: string[];
+}): Promise<ApiResult<{ ok: boolean; note: LibraryNote }>> {
+  return requestJson("/api/library/ingest", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
