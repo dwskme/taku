@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { expandHome } from "./config.ts";
 import type { ProjectRecord, RadarRepo } from "./types.ts";
 
 export interface RadarCandidate {
@@ -14,7 +15,32 @@ function ignoredFile(vaultPath: string): string {
 }
 
 function normalizeKey(raw: string): string {
-	return raw.trim().toLowerCase().replace(/\/+$/, "");
+	const trimmed = raw.trim();
+	if (!trimmed) return "";
+	if (trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("/")) {
+		return resolve(expandHome(trimmed)).toLowerCase();
+	}
+	return trimmed.toLowerCase().replace(/\/+$/, "");
+}
+
+export function isProjectIgnored(
+	ignored: Set<string>,
+	project: { slug: string; repo_path?: string },
+): boolean {
+	if (ignored.size === 0) return false;
+	const slugKey = normalizeKey(project.slug);
+	const pathKey = project.repo_path?.trim() ? normalizeKey(project.repo_path) : "";
+	if ((slugKey && ignored.has(slugKey)) || (pathKey && ignored.has(pathKey))) {
+		return true;
+	}
+	for (const entry of ignored) {
+		const norm = normalizeKey(entry);
+		if (!norm) continue;
+		if ((slugKey && norm === slugKey) || (pathKey && norm === pathKey)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 export function loadIgnoredRepos(vaultPath: string): string[] {
@@ -90,7 +116,7 @@ export function annotateDiscoveredRepos(
 		if (pathKey && !seenPaths.has(pathKey)) seenPaths.set(pathKey, repo.slug);
 		if (titleKey && !seenTitles.has(titleKey)) seenTitles.set(titleKey, repo.slug);
 
-		const ignoredFlag = ignoredSet.has(slugKey) || (Boolean(pathKey) && ignoredSet.has(pathKey));
+		const ignoredFlag = isProjectIgnored(ignoredSet, repo);
 		return {
 			repo,
 			already_imported,

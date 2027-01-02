@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -121,7 +122,21 @@ export function ensureVaultDirs(vaultPath: string): void {
 		".taku",
 	];
 	for (const d of dirs) {
-		mkdirSync(join(vaultPath, d), { recursive: true });
+		const target = join(vaultPath, d);
+		if (existsSync(target)) continue;
+		try {
+			lstatSync(target);
+			continue;
+		} catch {
+			// Not a dangling symlink; create directory.
+		}
+		try {
+			mkdirSync(target, { recursive: true });
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") {
+				throw err;
+			}
+		}
 	}
 }
 
@@ -140,6 +155,7 @@ export function renderProjectMarkdown(p: ProjectRecord): string {
 	if (p.pinned) data.pinned = true;
 	if (p.tags && p.tags.length > 0) data.tags = p.tags;
 	if (p.links && p.links.length > 0) data.links = p.links;
+	if (p.source) data.source = p.source;
 	return matter.stringify(p.body ? `${p.body.trim()}\n` : "", data);
 }
 
@@ -169,6 +185,7 @@ export function projectFromMarkdown(slug: string, raw: string): ProjectRecord {
 		pinned: fm.pinned === true || fm.pinned === "true",
 		tags: parseTechList(fm.tags),
 		links,
+		source: fm.source === "manual" || fm.source === "scan" ? fm.source : undefined,
 	};
 }
 

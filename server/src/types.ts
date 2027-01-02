@@ -48,6 +48,7 @@ export interface ProjectRecord {
 	pinned?: boolean;
 	tags?: string[];
 	links?: ProjectLink[];
+	source?: "manual" | "scan";
 }
 
 export interface ProjectUpsert {
@@ -65,6 +66,7 @@ export interface ProjectUpsert {
 	pinned?: boolean;
 	tags?: string[];
 	links?: ProjectLink[];
+	source?: "manual" | "scan";
 }
 
 export type TaskStatus = "backlog" | "todo" | "in_progress" | "done";
@@ -284,6 +286,25 @@ export interface VisualRenderRequest {
 	project: string;
 	name: string;
 	source: string;
+	theme?: "ink" | "paper";
+}
+
+export interface MediaRenderRequest {
+	project: string;
+	tool: "vhs" | "ffmpeg";
+	input_file?: string;
+	output_file?: string;
+}
+
+export interface MediaRenderResult {
+	ok: boolean;
+	status: "rendered" | "failed" | "missing_cli";
+	tool: "vhs" | "ffmpeg";
+	output_path: string;
+	log_tail: string;
+	job: JobRun;
+	install_hint?: string;
+	error?: string;
 }
 
 export interface VisualRenderResult {

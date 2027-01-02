@@ -283,8 +283,8 @@ export function saveSettings(
 	return { path: configPath, settings: merged };
 }
 
-export function resolveConfig(): TakuConfig {
-	const configPath = resolveConfigPath();
+export function resolveConfig(configPathOverride?: string): TakuConfig {
+	const configPath = configPathOverride ? expandHome(configPathOverride) : resolveConfigPath();
 	const { settings } = loadSettings(configPath);
 
 	const envVault = process.env.TAKU_VAULT_DIR || process.env.TAKU_VAULT_PATH;
@@ -324,4 +324,16 @@ export function resolveConfig(): TakuConfig {
 		enableReminders,
 		agyBin: expandHome(process.env.TAKU_AGY_BIN || join(homedir(), ".local", "bin", "agy")),
 	};
+}
+
+export function refreshRuntimeConfig(config: TakuConfig): TakuConfig {
+	const next = resolveConfig(config.configPath);
+	config.devRoots = next.devRoots;
+	config.ignoreDirs = next.ignoreDirs;
+	config.siteRoot = next.siteRoot;
+	config.brandKitPath = next.brandKitPath;
+	config.kirokuDbPath = next.kirokuDbPath;
+	config.kirokuEnabled = next.kirokuEnabled;
+	config.enableReminders = next.enableReminders;
+	return config;
 }
