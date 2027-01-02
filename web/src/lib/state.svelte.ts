@@ -172,6 +172,7 @@ class AppStore {
   askOpen = $state(false);
   askContext = $state("");
   askPrompt = $state("");
+  askTaskId = $state<string | null>(null);
 
   logsOpen = $state(false);
   errorLogCount = $state(0);
@@ -306,7 +307,15 @@ class AppStore {
 
   openAsk(context = "", prompt = ""): void {
     this.askContext = context;
+    this.askTaskId = null;
     if (prompt) this.askPrompt = prompt;
+    this.askOpen = true;
+  }
+
+  openAskForTask(taskId: string): void {
+    this.askTaskId = taskId;
+    this.askContext = "";
+    this.askPrompt = "";
     this.askOpen = true;
   }
 
