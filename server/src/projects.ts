@@ -1,10 +1,11 @@
 import type { Database } from "bun:sqlite";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
 import { expandHome } from "./config.ts";
 import { upsertRecord } from "./db.ts";
 import { type GithubRepoInfo, parseGithubRemoteUrl, viewGithubRepo } from "./github.ts";
 import { listDecisions } from "./labs.ts";
+import { radarRepoToProject, scanRepoDir } from "./radar.ts";
 import { listTasks } from "./tasks.ts";
 import type {
 	ContentRecord,
@@ -73,11 +74,94 @@ export function createOrUpdateProject(
 						...(l.kind ? { kind: String(l.kind).trim() } : {}),
 					}))
 			: (existing?.links ?? []),
+		source: draft.source ?? existing?.source ?? "manual",
 	};
+
+	const absRepoDir = record.repo_path.trim() ? expandHome(record.repo_path.trim()) : "";
+	if (absRepoDir && existsSync(absRepoDir)) {
+		try {
+			if (statSync(absRepoDir).isDirectory()) {
+				const scanned = scanRepoDir(absRepoDir, basename(absRepoDir));
+				if (scanned) {
+					if (!record.summary.trim() && scanned.summary) {
+						record.summary = scanned.summary;
+					}
+					if (record.tech.length === 0 && scanned.tech.length > 0) {
+						record.tech = scanned.tech;
+					}
+					if (!record.latest_tag.trim() && scanned.latest_tag) {
+						record.latest_tag = scanned.latest_tag;
+					}
+					if (!record.body.trim()) {
+						const scannedProj = radarRepoToProject(scanned);
+						if (scannedProj.body.trim()) {
+							record.body = scannedProj.body;
+						}
+					}
+				}
+			}
+		} catch {
+			// Ignore unreadable repo directory during save.
+		}
+	}
 
 	writeProject(vaultPath, record);
 	upsertRecord(db, projectToVaultRecord(record));
 	return record;
+}
+
+function readRepoFileExcerpt(absDir: string, candidates: string[], maxChars: number): string {
+	for (const candidate of candidates) {
+		const full = join(absDir, candidate);
+		if (!existsSync(full)) continue;
+		try {
+			const raw = readFileSync(full, "utf8").trim();
+			if (!raw) continue;
+			return raw.length > maxChars ? raw.slice(0, maxChars) : raw;
+		} catch {
+			return "";
+		}
+	}
+	return "";
+}
+
+export function readProjectGrounding(vaultPath: string, slug: string): string {
+	validateSlug(slug);
+	const project = getProject(vaultPath, slug);
+	if (!project || !project.repo_path?.trim()) return "";
+
+	const headerLines = [`# ${project.title}`];
+	if (project.summary.trim()) headerLines.push(`Summary: ${project.summary.trim()}`);
+	if (project.tech.length > 0) headerLines.push(`Tech: ${project.tech.join(", ")}`);
+	if (project.latest_tag.trim()) headerLines.push(`Latest tag: ${project.latest_tag.trim()}`);
+
+	const sections: string[] = [headerLines.join("\n")];
+	const absDir = expandHome(project.repo_path.trim());
+
+	if (existsSync(absDir)) {
+		const readme = readRepoFileExcerpt(absDir, ["README.md", "readme.md", "Readme.md"], 2000);
+		if (readme) sections.push(`## README\n${readme}`);
+
+		const changelog = readRepoFileExcerpt(absDir, ["CHANGELOG.md", "changelog.md"], 1000);
+		if (changelog) sections.push(`## CHANGELOG\n${changelog}`);
+
+		const manifest = readRepoFileExcerpt(
+			absDir,
+			["package.json", "Cargo.toml", "pyproject.toml"],
+			1000,
+		);
+		if (manifest) sections.push(`## Manifest\n${manifest}`);
+
+		if (existsSync(join(absDir, ".git"))) {
+			const commitsRes = runGitCmd(absDir, ["log", "-n", "8", "--oneline"]);
+			if (commitsRes.ok && commitsRes.out) {
+				sections.push(`## Recent Commits\n${commitsRes.out}`);
+			}
+		}
+	}
+
+	const combined = sections.join("\n\n");
+	return combined.length > 5000 ? combined.slice(0, 5000) : combined;
 }
 
 function readLocalReadme(repoPath: string): string {

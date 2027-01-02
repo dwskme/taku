@@ -3,20 +3,22 @@ import { existsSync } from "node:fs";
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { readDailyBrief, updateDailyFocus } from "./adapters.ts";
-import { upsertRecord } from "./db.ts";
+import { loadAiRouting } from "./ai-routing.ts";
 import { emitEvent } from "./events.ts";
 import { listDecisions } from "./labs.ts";
 import { logEvent, readLogs } from "./logger.ts";
+import { readProjectGrounding } from "./projects.ts";
 import {
 	failQueueJob,
 	finishQueueJob,
 	registerJobCancel,
 	startQueueJob,
 } from "./queue.ts";
-import { radarRepoToProject, scanDevRoots } from "./radar.ts";
+import { scanDevRoots, upsertScannedProject } from "./radar.ts";
+import { isProjectIgnored, loadIgnoredRepos } from "./radar-prefs.ts";
 import { createTask, listTasks } from "./tasks.ts";
 import type { TakuConfig } from "./types.ts";
-import { listContent, projectToVaultRecord, writeProject } from "./vault.ts";
+import { listContent, listProjects } from "./vault.ts";
 
 export interface VaultSnapshot {
 	contentPaths: Set<string>;
@@ -159,6 +161,7 @@ function captureVaultSnapshot(config: TakuConfig, db: Database): VaultSnapshot {
 export interface AiPromptRequest {
 	prompt: string;
 	context?: string;
+	project?: string;
 	mode?: "ask" | "draft" | "brief" | "review";
 	tier?: "auto" | "instant" | "local" | "pro";
 	model?: string;
@@ -220,12 +223,13 @@ function matchInstantCommand(
 			icon: "radar",
 			summary: "Scanned local dev_roots",
 			run: () => {
-				const repos = scanDevRoots(config.devRoots, config.ignoreDirs);
+				const ignored = new Set(loadIgnoredRepos(config.vaultPath));
+				const repos = scanDevRoots(config.devRoots, config.ignoreDirs).filter(
+					(repo) => !isProjectIgnored(ignored, repo),
+				);
 				for (const repo of repos) {
-					const proj = radarRepoToProject(repo);
 					try {
-						writeProject(config.vaultPath, proj);
-						upsertRecord(db, projectToVaultRecord(proj));
+						upsertScannedProject(config.vaultPath, db, repo);
 					} catch {}
 				}
 				emitEvent("vault.changed", { event: "radar_scan", scanned: repos.length });
@@ -319,6 +323,24 @@ function inferPlannedTools(prompt: string): Array<{ name: string; icon: string; 
 	return tools.slice(0, 3);
 }
 
+function resolveGroundedSlug(vaultPath: string, req: AiPromptRequest): string {
+	const explicit = req.project?.trim();
+	if (explicit && /^[A-Za-z0-9_-]+$/.test(explicit)) return explicit;
+	const ctx = req.context?.trim();
+	if (!ctx) return "";
+	try {
+		const projects = listProjects(vaultPath);
+		const byExact = projects.find((p) => p.slug.toLowerCase() === ctx.toLowerCase());
+		if (byExact) return byExact.slug;
+		const match = ctx.match(/(?:project|slug|repo)\s*[:=]\s*["'`]?([A-Za-z0-9_-]+)/i);
+		if (match?.[1]) {
+			const byMatch = projects.find((p) => p.slug.toLowerCase() === match[1].toLowerCase());
+			if (byMatch) return byMatch.slug;
+		}
+	} catch {}
+	return "";
+}
+
 function buildCompactPrompt(req: AiPromptRequest, config: TakuConfig): string {
 	const mode = req.mode ?? "ask";
 	const instructions = [
@@ -331,6 +353,15 @@ function buildCompactPrompt(req: AiPromptRequest, config: TakuConfig): string {
 	].join("\n");
 
 	const parts = [`[Taku System]\n${instructions}`];
+	const slug = resolveGroundedSlug(config.vaultPath, req);
+	if (slug) {
+		try {
+			const grounding = readProjectGrounding(config.vaultPath, slug);
+			if (grounding) {
+				parts.push(`[Project Grounding: ${slug}]\n${grounding}`);
+			}
+		} catch {}
+	}
 	if (req.context?.trim()) {
 		parts.push(`[Context]\n${req.context.trim()}`);
 	}
@@ -463,8 +494,15 @@ export async function handleAiPrompt(
 
 	// Tier 2: Optional local Ollama (http://127.0.0.1:11434/api/generate, 0 Pro quota).
 	if (tier === "local") {
-		const ollamaUrl = process.env.TAKU_OLLAMA_URL || "http://127.0.0.1:11434/api/generate";
-		const ollamaModel = body.ollama_model || process.env.TAKU_OLLAMA_MODEL || "llama3.2";
+		const routing = loadAiRouting(config.vaultPath);
+		const ollamaProfile = routing.providers.find((p) => p.id === "ollama");
+		const ollamaBase = (ollamaProfile?.base_url || "http://127.0.0.1:11434").replace(/\/+$/, "");
+		const ollamaUrl = process.env.TAKU_OLLAMA_URL || `${ollamaBase}/api/generate`;
+		const ollamaModel =
+			body.ollama_model?.trim() ||
+			process.env.TAKU_OLLAMA_MODEL ||
+			ollamaProfile?.default_model ||
+			"qwen2.5:7b";
 
 		return streamSSE(c, async (stream) => {
 			await stream.writeSSE({

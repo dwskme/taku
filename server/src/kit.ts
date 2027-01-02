@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
-import { existsSync } from "node:fs";
+import { loadAiRouting, resolveAgyBin } from "./ai-routing.ts";
 import { upsertRecord } from "./db.ts";
 import { emitEvent } from "./events.ts";
+import { readProjectGrounding } from "./projects.ts";
 import { finishQueueJob, startQueueJob } from "./queue.ts";
 import { createTask } from "./tasks.ts";
 import { lintContentProse, type ProseLintResult } from "./templates.ts";
@@ -205,32 +206,84 @@ export async function generateMoodKit(
 	let body = built.body;
 	let usedAi = false;
 
-	if (req.use_ai && existsSync(config.agyBin)) {
-		try {
-			const prompt = [
-				`Rewrite this ${mood} post for ${platform} in crisp, active human voice (zero AI clichés like delve/seamless/game-changer, no fabricated metrics).`,
-				`Keep it under 180 words and preserve all facts:\n\n${built.body}`,
-			].join("\n");
-			const proc = Bun.spawnSync(
-				[
-					config.agyBin,
-					"-p",
-					prompt,
-					"--output-format",
-					"text",
-					"--disable-slash-commands",
-					"--effort",
-					"low",
-				],
-				{ stdout: "pipe", stderr: "pipe", timeout: 25_000 },
-			);
-			const out = new TextDecoder().decode(proc.stdout).trim();
-			if (proc.exitCode === 0 && out) {
-				body = out;
-				usedAi = true;
+	const policy = loadAiRouting(config.vaultPath);
+	const shouldUseAi =
+		req.use_ai === false
+			? false
+			: req.use_ai === true || policy.active_provider !== "instant";
+
+	if (shouldUseAi) {
+		const chosenProvider =
+			policy.active_provider !== "instant"
+				? policy.active_provider
+				: policy.matrix.draft.provider;
+		const grounding = projectSlug ? readProjectGrounding(config.vaultPath, projectSlug) : "";
+		const promptParts = [
+			`Rewrite this ${mood} post for ${platform} in crisp, active human voice (zero AI clichés like delve/seamless/game-changer, no fabricated metrics).`,
+			`Keep it under 180 words and preserve all facts.`,
+		];
+		if (grounding) {
+			promptParts.push(`\nProject Grounding (${projectSlug}):\n${grounding}`);
+		}
+		promptParts.push(`\nDraft to rewrite:\n${built.body}`);
+		const prompt = promptParts.join("\n");
+
+		if (chosenProvider === "agy") {
+			const agyBin = resolveAgyBin();
+			if (agyBin) {
+				try {
+					const proc = Bun.spawnSync(
+						[
+							agyBin,
+							"-p",
+							prompt,
+							"--output-format",
+							"text",
+							"--disable-slash-commands",
+							"--effort",
+							"low",
+						],
+						{ stdout: "pipe", stderr: "pipe", timeout: 25_000 },
+					);
+					const out = new TextDecoder().decode(proc.stdout).trim();
+					if (proc.exitCode === 0 && out) {
+						body = out;
+						usedAi = true;
+					}
+				} catch {
+					// Fall back cleanly to deterministic Humanizer output.
+				}
 			}
-		} catch {
-			// Fall back cleanly to deterministic Humanizer output.
+		} else if (chosenProvider === "ollama") {
+			const ollamaProfile = policy.providers.find((p) => p.id === "ollama");
+			const baseUrl = (
+				ollamaProfile?.base_url ||
+				policy.endpoints.ollama ||
+				"http://127.0.0.1:11434"
+			).replace(/\/+$/, "");
+			const model =
+				policy.matrix.draft.model?.trim() ||
+				ollamaProfile?.default_model ||
+				"qwen2.5:7b";
+			const timeoutMs = Math.min(ollamaProfile?.timeout_ms || 12_000, 12_000);
+			try {
+				const res = await fetch(`${baseUrl}/api/generate`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ model, prompt, stream: false }),
+					signal: AbortSignal.timeout(timeoutMs),
+				});
+				if (res.ok) {
+					const data = (await res.json()) as { response?: string };
+					const out = data.response?.trim();
+					if (out) {
+						body = out;
+						usedAi = true;
+					}
+				}
+			} catch {
+				// Fall back cleanly to deterministic Humanizer output.
+			}
 		}
 	}
 
