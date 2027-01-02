@@ -198,3 +198,13 @@ export function listQueue(): { items: QueueItem[]; active_count: number } {
 		active_count: activeCount(),
 	};
 }
+
+export function clearQueue(): { ok: true; cleared: number; remaining: number } {
+	const before = queueItems.length;
+	const active = queueItems.filter((i) => isActiveStatus(i.status));
+	queueItems.length = 0;
+	queueItems.push(...active);
+	const cleared = before - active.length;
+	emitEvent("queue.updated", { cleared, active_count: activeCount() });
+	return { ok: true, cleared, remaining: active.length };
+}

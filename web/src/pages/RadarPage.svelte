@@ -42,6 +42,7 @@
     fetchGitHubRepo,
     fetchProjects,
     fetchWeeklyDigest,
+    importGitProject,
     patchGitHubRepo,
     repoDisplayName,
     repoLatestCommit,
@@ -166,24 +167,47 @@
   let newProjSummary = $state("");
   let newProjTech = $state("");
   let newProjPath = $state("");
+  let newProjGitUrl = $state("");
   let creatingProj = $state(false);
+  let visibleLimit = $state(25);
+
+  const duplicateGroups = $derived.by(() => {
+    const byKey = new Map<string, RadarRepo[]>();
+    for (const r of repos) {
+      const key = (r.repo_path?.trim() || repoDisplayName(r)).toLowerCase();
+      if (!key) continue;
+      const list = byKey.get(key) ?? [];
+      list.push(r);
+      byKey.set(key, list);
+    }
+    return [...byKey.entries()]
+      .filter(([, list]) => list.length > 1)
+      .map(([key, list]) => ({ key, list }));
+  });
 
   async function handleCreateProject(e: SubmitEvent) {
     e.preventDefault();
-    if (!newProjTitle.trim() || creatingProj) return;
+    const gitUrl = newProjGitUrl.trim();
+    if ((!newProjTitle.trim() && !gitUrl) || creatingProj) return;
     creatingProj = true;
-    const slug = slugifyTitle(newProjTitle);
-    const res = await createProject({
-      slug,
-      title: newProjTitle.trim(),
-      summary: newProjSummary.trim(),
-      repo_path: newProjPath.trim() || undefined,
-      tech: newProjTech
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-      status: "active",
-    });
+
+    const res = gitUrl
+      ? await importGitProject({
+          git_url: gitUrl,
+          title: newProjTitle.trim() || undefined,
+          summary: newProjSummary.trim() || undefined,
+        })
+      : await createProject({
+          slug: slugifyTitle(newProjTitle),
+          title: newProjTitle.trim(),
+          summary: newProjSummary.trim(),
+          repo_path: newProjPath.trim() || undefined,
+          tech: newProjTech
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          status: "active",
+        });
     creatingProj = false;
 
     if (res.ok) {
@@ -194,6 +218,8 @@
           summary: res.data.summary,
           tech: res.data.tech ?? [],
           repo_path: res.data.repo_path,
+          pinned: Boolean(res.data.pinned),
+          status: res.data.status || "active",
         },
         ...repos.filter((r) => r.slug !== res.data.slug),
       ];
@@ -201,8 +227,9 @@
       newProjSummary = "";
       newProjTech = "";
       newProjPath = "";
+      newProjGitUrl = "";
       addOpen = false;
-      toast.success(`Added project ${res.data.title}`);
+      toast.success(gitUrl ? `Imported ${res.data.title} from Git URL` : `Added project ${res.data.title}`);
       return;
     }
     if (res.offline) toast.info("Backend offline");
@@ -298,6 +325,8 @@
     });
     return list;
   });
+
+  const visibleRepos = $derived(filteredRepos.slice(0, visibleLimit));
 
   function extractTopics(info: GitHubRepoInfo | null): string[] {
     if (!info) return [];
@@ -610,6 +639,25 @@
     <p class="text-xs text-muted">{statusLine}</p>
   </div>
 
+  {#if duplicateGroups.length > 0}
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-panel)] border border-warn/40 bg-warn-soft px-4 py-2.5 text-xs text-warn">
+      <span>
+        Found {duplicateGroups.length} potential duplicate {duplicateGroups.length === 1 ? "project" : "projects"}
+        ({duplicateGroups.map((g) => g.list.map((r) => r.slug).join(" / ")).join(", ")}).
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        onclick={() => {
+          const dup = duplicateGroups[0]?.list[1];
+          if (dup) void handleDeleteProject(dup);
+        }}
+      >
+        Remove duplicate ({duplicateGroups[0]?.list[1]?.slug})
+      </Button>
+    </div>
+  {/if}
+
   {#if loadingRepos}
     <div class="divide-y divide-rule border-t border-b border-rule" aria-busy="true">
       {#each [1, 2, 3] as n (n)}
@@ -705,8 +753,8 @@
       </table>
     </div>
   {:else}
-    <div class="divide-y divide-rule border-t border-b border-rule">
-      {#each filteredRepos as repo (repo.slug)}
+    <div class="max-h-[68vh] divide-y divide-rule overflow-y-auto border-t border-b border-rule">
+      {#each visibleRepos as repo (repo.slug)}
         <div
           role="listitem"
           draggable="true"
@@ -771,9 +819,11 @@
             <button
               type="button"
               onclick={() => void handlePinProject(repo)}
-              title="Pin project"
-              aria-label={`Pin ${repoDisplayName(repo)}`}
-              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
+              title={repo.pinned ? "Unpin project" : "Pin project"}
+              aria-label={repo.pinned ? `Unpin ${repoDisplayName(repo)}` : `Pin ${repoDisplayName(repo)}`}
+              class={repo.pinned
+                ? "flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] bg-accent-soft text-accent-ink hover:bg-raised"
+                : "flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"}
             >
               <Pin class="h-3.5 w-3.5" strokeWidth={1.85} />
             </button>
@@ -799,6 +849,13 @@
         </div>
       {/each}
     </div>
+    {#if filteredRepos.length > visibleLimit}
+      <div class="flex justify-center pt-2">
+        <Button variant="default" size="sm" onclick={() => (visibleLimit += 25)}>
+          Show 25 more ({filteredRepos.length - visibleLimit} remaining)
+        </Button>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -922,8 +979,12 @@
           Track any project — local git repo, writing series, client engagement, or research track.
         </Dialog.Description>
         <div class="space-y-1.5">
+          <label for="new-proj-git" class="text-xs font-medium text-ink-2">Import from Git URL (optional)</label>
+          <Input id="new-proj-git" surface="sunken" bind:value={newProjGitUrl} placeholder="https://github.com/owner/repo" class="font-code text-xs" />
+        </div>
+        <div class="space-y-1.5">
           <label for="new-proj-title" class="text-xs font-medium text-ink-2">Project name</label>
-          <Input id="new-proj-title" required surface="sunken" bind:value={newProjTitle} placeholder="Q2 Architecture Book" />
+          <Input id="new-proj-title" required={!newProjGitUrl.trim()} surface="sunken" bind:value={newProjTitle} placeholder="Q2 Architecture Book" />
         </div>
         <div class="space-y-1.5">
           <label for="new-proj-sum" class="text-xs font-medium text-ink-2">Summary</label>

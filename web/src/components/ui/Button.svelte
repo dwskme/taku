@@ -23,15 +23,15 @@
 
   const variantClasses: Record<NonNullable<Props["variant"]>, string> = {
     default:
-      "border border-rule-strong bg-raised/70 text-ink shadow-[var(--shadow-control)] hover:bg-raised hover:border-rule-strong",
+      "border border-rule-strong/80 bg-surface text-ink shadow-[var(--shadow-control)] hover:bg-raised hover:border-rule-strong",
     primary:
       "border border-ink bg-ink text-canvas shadow-[var(--shadow-control)] hover:opacity-90",
     accent:
       "border border-accent bg-accent text-accent-on shadow-[var(--shadow-accent)] hover:bg-accent-hover hover:border-accent-hover",
     ghost:
-      "border border-transparent bg-transparent text-muted hover:bg-raised hover:text-ink",
+      "border border-transparent bg-transparent text-muted hover:bg-raised/80 hover:text-ink",
     danger:
-      "border border-danger/35 bg-danger-soft text-danger hover:bg-danger hover:text-accent-on hover:border-danger",
+      "border border-danger/30 bg-danger-soft text-danger hover:bg-danger hover:text-accent-on hover:border-danger",
   };
 
   const sizeClasses: Record<NonNullable<Props["size"]>, string> = {

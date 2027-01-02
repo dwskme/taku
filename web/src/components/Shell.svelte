@@ -18,6 +18,7 @@
     Kanban,
     Layers,
     Menu,
+    Moon,
     PanelLeftClose,
     PanelLeftOpen,
     PenLine,
@@ -28,6 +29,7 @@
     ShieldCheck,
     SlidersHorizontal,
     Sparkles,
+    Sun,
     Terminal,
     X,
   } from "lucide-svelte";
@@ -55,6 +57,7 @@
   import LogsDrawer from "./ui/LogsDrawer.svelte";
   import QueueDrawer from "./ui/QueueDrawer.svelte";
   import QuickComposerModal from "./ui/QuickComposerModal.svelte";
+  import SelectMenu from "./ui/SelectMenu.svelte";
 
   interface Props {
     children: Snippet;
@@ -305,22 +308,21 @@
       <Kbd>⌘K</Kbd>
     </button>
 
-    <div class="mb-4 flex items-center gap-1.5 rounded-[var(--radius-control)] border border-rule bg-sunken px-2.5 py-1">
-      <FolderGit2 class="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.85} />
-      <select
+    <div class="mb-4 flex items-center gap-1.5">
+      <FolderGit2 class="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
+      <SelectMenu
         value={app.activeProject}
-        onchange={(e) => app.setActiveProject(e.currentTarget.value)}
-        aria-label="Active project session"
-        class="h-6 min-w-0 flex-1 cursor-pointer bg-transparent font-code text-xs text-ink"
-      >
-        <option value="">All Projects</option>
-        {#if app.activeProject && !app.availableProjects.some((p) => p.slug === app.activeProject)}
-          <option value={app.activeProject}>{app.activeProject}</option>
-        {/if}
-        {#each app.availableProjects as p (p.slug)}
-          <option value={p.slug}>{p.title}</option>
-        {/each}
-      </select>
+        ariaLabel="Active project session"
+        placeholder="All Projects"
+        onchange={(val) => app.setActiveProject(val)}
+        options={[
+          { value: "", label: "All Projects" },
+          ...(app.activeProject && !app.availableProjects.some((p) => p.slug === app.activeProject)
+            ? [{ value: app.activeProject, label: app.activeProject }]
+            : []),
+          ...app.availableProjects.map((p) => ({ value: p.slug, label: p.title })),
+        ]}
+      />
     </div>
   {/if}
 
@@ -518,7 +520,7 @@
       </button>
 
       <div
-        class="flex items-center justify-between gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken px-2 py-1.5"
+        class="grid grid-cols-2 gap-1 rounded-[var(--radius-control)] border border-rule bg-sunken p-1"
         role="group"
         aria-label="Color theme"
       >
@@ -530,13 +532,18 @@
             aria-pressed={app.theme === t.id}
             title={`${t.label} — ${t.vibe}`}
             class={cn(
-              "flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border transition-[transform,border-color] duration-110 hover:scale-105 active:scale-95",
+              "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] text-xs font-medium transition-[background-color,color] duration-110",
               app.theme === t.id
-                ? "border-accent ring-2 ring-accent/40"
-                : "border-rule-strong opacity-80 hover:opacity-100",
+                ? "bg-surface text-ink shadow-[var(--shadow-control)]"
+                : "text-muted hover:text-ink",
             )}
           >
-            <span class={cn("h-4 w-4 rounded-full", t.swatchClass)} aria-hidden="true"></span>
+            {#if t.dark}
+              <Moon class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            {:else}
+              <Sun class="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            {/if}
+            <span>{t.label}</span>
           </button>
         {/each}
       </div>

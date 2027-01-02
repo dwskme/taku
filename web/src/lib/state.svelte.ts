@@ -53,7 +53,7 @@ export const DEFAULT_PROFILE: ProfileConfig = {
   blog_domain: "example.dev",
 };
 
-export type Theme = "blood" | "midnight" | "swiss" | "industrial" | "forest" | "mocha";
+export type Theme = "ink" | "paper";
 
 export interface ThemeMeta {
   id: Theme;
@@ -65,46 +65,18 @@ export interface ThemeMeta {
 
 export const THEMES: readonly ThemeMeta[] = [
   {
-    id: "blood",
-    label: "Blood",
-    vibe: "Obsidian + crimson signal",
+    id: "ink",
+    label: "Ink",
+    vibe: "Calm high-contrast dark",
     dark: true,
-    swatchClass: "swatch-blood",
+    swatchClass: "swatch-ink",
   },
   {
-    id: "midnight",
-    label: "Midnight",
-    vibe: "Cool graphite + cobalt",
-    dark: true,
-    swatchClass: "swatch-midnight",
-  },
-  {
-    id: "swiss",
-    label: "Swiss",
-    vibe: "Gallery white + vermilion",
+    id: "paper",
+    label: "Paper",
+    vibe: "Crisp high-contrast light",
     dark: false,
-    swatchClass: "swatch-swiss",
-  },
-  {
-    id: "industrial",
-    label: "Industrial",
-    vibe: "Warm grey + signal orange",
-    dark: false,
-    swatchClass: "swatch-industrial",
-  },
-  {
-    id: "forest",
-    label: "Forest",
-    vibe: "Deep moss + emerald",
-    dark: true,
-    swatchClass: "swatch-forest",
-  },
-  {
-    id: "mocha",
-    label: "Mocha",
-    vibe: "Velvet slate + warm peach",
-    dark: true,
-    swatchClass: "swatch-mocha",
+    swatchClass: "swatch-paper",
   },
 ] as const;
 
@@ -143,14 +115,14 @@ function readInitialPath(): string {
 }
 
 function normalizeTheme(raw: string | null): Theme {
-  if (raw === "obsidian") return "blood";
-  if (raw === "alabaster") return "swiss";
-  if (raw && VALID_THEMES.has(raw)) return raw as Theme;
-  return "blood";
+  if (raw === "paper" || raw === "swiss" || raw === "industrial" || raw === "alabaster") {
+    return "paper";
+  }
+  return "ink";
 }
 
 function readInitialTheme(): Theme {
-  if (typeof window === "undefined") return "blood";
+  if (typeof window === "undefined") return "ink";
   return normalizeTheme(window.localStorage.getItem(THEME_KEY));
 }
 
@@ -217,7 +189,7 @@ class AppStore {
 
   quickComposerOpen = $state(false);
 
-  isDark = $derived(this.theme !== "swiss" && this.theme !== "industrial");
+  isDark = $derived(this.theme === "ink");
   pendingApprovals = $derived(this.approvals.filter((a) => a.status === "pending"));
   pendingCount = $derived(
     this.approvalsLoaded ? this.pendingApprovals.length : (this.health?.pending_approvals ?? 0),

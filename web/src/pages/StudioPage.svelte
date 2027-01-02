@@ -1143,10 +1143,13 @@
                   <div class="whitespace-pre-wrap text-sm leading-relaxed text-ink">
                     {#if liLint.overFold && !liExpanded}
                       <span>{cleanBody.slice(0, liLint.foldIndex)}</span>
+                      <span class="my-2 block border-t border-dashed border-warn/60 pt-1 font-code text-[10px] text-warn">
+                        210-char fold cutoff
+                      </span>
                       <button
                         type="button"
                         onclick={() => (liExpanded = true)}
-                        class="ml-1 cursor-pointer font-code text-xs text-accent-ink hover:underline"
+                        class="cursor-pointer font-code text-xs text-accent-ink hover:underline"
                       >
                         ...see more
                       </button>

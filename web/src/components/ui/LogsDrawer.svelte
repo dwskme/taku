@@ -77,6 +77,9 @@
           <Dialog.Title class="font-editorial text-xl font-medium tracking-[-0.01em] text-ink">
             Diagnostic Logs
           </Dialog.Title>
+          {#if app.errorLogCount > 0}
+            <Badge variant="danger">{app.errorLogCount} err</Badge>
+          {/if}
         </div>
         <div class="flex items-center gap-1.5">
           <Button variant="ghost" size="sm" onclick={() => void loadLogs()}>

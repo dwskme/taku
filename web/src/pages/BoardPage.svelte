@@ -403,7 +403,7 @@
         {#if tasksFor(col.id).length === 0}
           <p class="px-4 py-6 text-xs text-muted">Drop a task here or add one above.</p>
         {:else}
-          <ul class="divide-y divide-rule">
+          <ul class="max-h-[64vh] divide-y divide-rule overflow-y-auto">
             {#each tasksFor(col.id) as task (task.id)}
               <li
                 draggable="true"

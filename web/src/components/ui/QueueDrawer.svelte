@@ -1,20 +1,37 @@
 <script lang="ts">
   import { Dialog } from "bits-ui";
-  import { Activity, Loader2, RefreshCw, Square, X } from "lucide-svelte";
+  import { Activity, Loader2, RefreshCw, Square, Trash2, X } from "lucide-svelte";
   import { toast } from "svelte-sonner";
-  import { cancelQueueJobApi } from "../../lib/api";
+  import { cancelQueueJobApi, clearQueueApi } from "../../lib/api";
   import { cn } from "../../lib/cn";
   import { app } from "../../lib/state.svelte";
   import Badge from "./Badge.svelte";
   import Button from "./Button.svelte";
 
   let refreshing = $state(false);
+  let clearing = $state(false);
   let cancelingId = $state<string | null>(null);
 
   async function refresh() {
     refreshing = true;
     await app.refreshQueue();
     refreshing = false;
+  }
+
+  async function handleClearQueue() {
+    if (clearing) return;
+    clearing = true;
+    const res = await clearQueueApi();
+    clearing = false;
+    if (res.ok) {
+      await app.refreshQueue();
+      toast.success(`Cleared ${res.data.cleared} finished jobs`);
+    } else if (res.offline) {
+      app.queueItems = app.queueItems.filter((j) => isActive(j.status));
+      toast.info("Cleared locally (backend offline)");
+    } else {
+      toast.error(`Clear failed (${res.status})`);
+    }
   }
 
   async function cancelJob(id: string) {
@@ -68,8 +85,18 @@
           {/if}
         </div>
         <div class="flex items-center gap-1.5">
-          <Button variant="ghost" size="sm" onclick={() => void refresh()}>
+          <Button variant="ghost" size="sm" onclick={() => void refresh()} aria-label="Refresh queue">
             <RefreshCw class={cn("h-3.5 w-3.5", refreshing && "animate-spin")} strokeWidth={1.85} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={clearing}
+            disabled={app.queueItems.length === 0}
+            onclick={() => void handleClearQueue()}
+          >
+            <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+            <span>Clear</span>
           </Button>
           <Dialog.Close
             class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
