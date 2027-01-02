@@ -2063,3 +2063,32 @@ export async function validatePluginToml(
     },
   );
 }
+
+export interface VisualPresetSummary {
+  id: string;
+  name: string;
+  tool: "takumi" | "typst" | "d2" | "mermaid";
+  dimensions: string;
+  extension: string;
+  hint: string;
+}
+
+export async function fetchVisualPresets(): Promise<ApiResult<VisualPresetSummary[]>> {
+  return requestJson<VisualPresetSummary[]>("/api/visual/presets");
+}
+
+export async function renderVisualPreset(payload: {
+  preset_id: string;
+  title: string;
+  subtitle?: string;
+  theme?: "ink" | "paper";
+}): Promise<ApiResult<{ preset_id: string; tool: string; source: string; filename: string }>> {
+  return requestJson<{ preset_id: string; tool: string; source: string; filename: string }>(
+    "/api/visual/presets/render",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
