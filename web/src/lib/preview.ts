@@ -107,3 +107,36 @@ export function splitXThread(text: string): string[] {
   }
   return posts;
 }
+
+export function cleanReadme(raw: string, repoUrl = ""): string {
+  if (!raw) return "";
+  const baseRepo = repoUrl
+    ? repoUrl
+        .trim()
+        .replace(/\/+$/, "")
+        .replace(/\.git$/i, "")
+    : "";
+  const stripRelPrefix = (rel: string) => rel.trim().replace(/^\.\//, "").replace(/^\/+/, "");
+
+  return raw
+    .replace(/<img\s+[^>]*src=["'](?!https?:\/\/|data:)[^"']*["'][^>]*\/?>/gi, "")
+    .replace(/<p[^>]*align=["']center["'][^>]*>\s*<\/p>/gi, "")
+    .replace(/^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/gim, "> **$1:**")
+    .replace(
+      /<a\b[^>]*\bhref=(["'])(?!https?:\/\/|#|mailto:|tel:|\/\/)([^"']+)\1[^>]*>([\s\S]*?)<\/a>/gi,
+      (_m, _q: string, rel: string, inner: string) => {
+        const text = inner.replace(/<[^>]+>/g, "").trim();
+        if (!text) return "";
+        const cleanRel = stripRelPrefix(rel);
+        return baseRepo ? `[${text}](${baseRepo}/blob/HEAD/${cleanRel})` : text;
+      },
+    )
+    .replace(
+      /(?<!!)\[((?:[^[\]]|\[[^\]]*\])+)\]\((?!https?:\/\/|#|mailto:|tel:|\/\/)([^)]+)\)/g,
+      (_m, label: string, rel: string) => {
+        const cleanRel = stripRelPrefix(rel);
+        return baseRepo ? `[${label}](${baseRepo}/blob/HEAD/${cleanRel})` : label;
+      },
+    )
+    .trim();
+}

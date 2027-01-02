@@ -1,7 +1,7 @@
 <script lang="ts">
   import SvelteMarkdown from "@humanspeak/svelte-markdown";
   import NumberFlow from "@number-flow/svelte";
-  import { Dialog } from "bits-ui";
+  import { Dialog, Popover } from "bits-ui";
   import {
     Archive,
     ArrowUpDown,
@@ -13,6 +13,7 @@
     LayoutGrid,
     List,
     Loader2,
+    MoreHorizontal,
     Newspaper,
     PenLine,
     Pin,
@@ -32,6 +33,7 @@
   import {
     type GitHubIssue,
     type GitHubRepoInfo,
+    type ProjectRecord,
     type RadarCandidate,
     type RadarRepo,
     type WeeklyDigestResponse,
@@ -178,11 +180,13 @@
   let visibleLimit = $state(25);
   let pickerOpen = $state(false);
   let discovering = $state(false);
+  let discoverError = $state<string | null>(null);
   let importingSelected = $state(false);
   let candidates = $state<RadarCandidate[]>([]);
   let ignoredSlugs = $state<string[]>([]);
   let pickerQuery = $state("");
   let selectedImportSlugs = $state<string[]>([]);
+  let openMenuSlug = $state<string | null>(null);
 
   const filteredCandidates = $derived.by(() => {
     const q = pickerQuery.trim().toLowerCase();
@@ -203,6 +207,7 @@
 
   async function openImportPicker() {
     discovering = true;
+    discoverError = null;
     pickerOpen = true;
     const res = await discoverRadarCandidates();
     discovering = false;
@@ -213,8 +218,12 @@
         .filter((c) => !c.already_imported && !c.duplicate_of && !c.ignored)
         .map((c) => c.repo.slug);
     } else if (res.offline) {
+      candidates = [];
+      discoverError = "Backend offline. Start taku-backend to discover repositories.";
       toast.info("Backend offline");
     } else {
+      candidates = [];
+      discoverError = `Discover failed (${res.status}): ${res.error}`;
       toast.error(`Discover failed (${res.status})`);
     }
   }
@@ -249,7 +258,13 @@
       pickerOpen = false;
       toast.success(`Imported ${res.data.imported} project(s)`);
       const next = await fetchProjects();
-      if (next.ok) repos = next.data.map((p) => ({ ...p, tech: p.tech ?? [] }));
+      if (next.ok) {
+        repos = next.data.filter((p) => p.slug !== "_template").map(mapProjectToRepo);
+        statusLine =
+          repos.length > 0
+            ? "Loaded indexed project cards from StudioVault."
+            : "No indexed projects yet. Run a scan or add a project.";
+      }
     } else if (res.offline) {
       toast.info("Backend offline");
     } else {
@@ -322,6 +337,7 @@
       newProjPath = "";
       newProjGitUrl = "";
       addOpen = false;
+      statusLine = "Loaded indexed project cards from StudioVault.";
       toast.success(gitUrl ? `Imported ${res.data.title} from Git URL` : `Added project ${res.data.title}`);
       return;
     }
@@ -330,13 +346,19 @@
   }
 
   async function handleArchiveProject(repo: RadarRepo) {
+    const nextStatus = repo.status === "archived" ? "active" : "archived";
     const res = await updateProject(repo.slug, {
       title: repoDisplayName(repo),
       summary: repo.summary,
-      status: "archived",
+      status: nextStatus,
     });
     if (res.ok) {
-      toast.success(`Archived ${repoDisplayName(repo)}`);
+      repos = repos.map((r) => (r.slug === repo.slug ? { ...r, status: nextStatus } : r));
+      toast.success(
+        nextStatus === "archived"
+          ? `Archived ${repoDisplayName(repo)}`
+          : `Restored ${repoDisplayName(repo)}`,
+      );
     } else if (res.offline) {
       toast.info("Backend offline");
     }
@@ -432,25 +454,27 @@
     return [];
   }
 
+  function mapProjectToRepo(p: ProjectRecord): RadarRepo {
+    return {
+      slug: p.slug,
+      name: p.title || p.slug,
+      summary: p.summary,
+      tech: p.tech ?? [],
+      latest_tag: p.latest_tag,
+      latest_commit: p.updated ? `updated ${p.updated}` : "",
+      repo_path: p.repo_path,
+      pinned: Boolean(p.pinned),
+      status: p.status || "active",
+    };
+  }
+
   $effect(() => {
     let active = true;
     void fetchProjects().then((res) => {
       if (!active) return;
       loadingRepos = false;
       if (res.ok && res.data.length > 0) {
-        repos = res.data
-          .filter((p) => p.slug !== "_template")
-          .map((p) => ({
-            slug: p.slug,
-            name: p.title || p.slug,
-            summary: p.summary,
-            tech: p.tech ?? [],
-            latest_tag: p.latest_tag,
-            latest_commit: p.updated ? `updated ${p.updated}` : "",
-            repo_path: p.repo_path,
-            pinned: Boolean(p.pinned),
-            status: p.status || "active",
-          }));
+        repos = res.data.filter((p) => p.slug !== "_template").map(mapProjectToRepo);
         statusLine = "Loaded indexed project cards from StudioVault.";
       } else if (!res.ok && res.offline) {
         repos = STARTER_REPOS;
@@ -470,29 +494,45 @@
     scanning = true;
     statusLine = "Scanning configured dev roots...";
     const res = await scanRadar();
+    if (!res.ok) {
+      scanning = false;
+      if (res.offline) {
+        statusLine = "Backend offline. Start taku-backend on 127.0.0.1:4177 to scan.";
+        toast.info("Backend offline");
+        return;
+      }
+      statusLine = `Scan failed (${res.status}): ${res.error}`;
+      toast.error(`Scan failed (${res.status})`);
+      return;
+    }
+
+    const next = await fetchProjects();
     scanning = false;
 
-    if (res.ok) {
-      if (res.data.repos.length > 0) {
-        repos = res.data.repos;
+    if (next.ok) {
+      repos = next.data.filter((p) => p.slug !== "_template").map(mapProjectToRepo);
+      if (res.data.scanned > 0) {
         statusLine = `Scanned ${res.data.scanned} repositories and updated StudioVault.`;
         toast.success(`Scanned ${res.data.scanned} repositories`);
+      } else if (repos.length > 0) {
+        statusLine = "No repositories found in dev roots. Showing indexed vault projects.";
+        toast.info("No repositories found in dev roots");
       } else {
-        repos = STARTER_REPOS;
-        statusLine = "Zero repositories found in dev roots. Showing starter list.";
+        statusLine = "No repositories found in dev roots. Add a project or update dev roots in Settings.";
         toast.info("No repositories found in dev roots");
       }
       return;
     }
 
-    if (res.offline) {
-      statusLine = "Backend offline. Start taku-backend on 127.0.0.1:4177 to scan.";
+    if (next.offline) {
+      repos = STARTER_REPOS;
+      statusLine = "Backend offline. Showing starter repositories.";
       toast.info("Backend offline");
       return;
     }
 
-    statusLine = `Scan failed (${res.status}): ${res.error}`;
-    toast.error(`Scan failed (${res.status})`);
+    statusLine = `Scan completed, but failed to reload projects (${next.status}): ${next.error}`;
+    toast.error(`Reload failed (${next.status})`);
   }
 
   async function openGitHubInspector(repo: RadarRepo) {
@@ -785,14 +825,39 @@
         </div>
       {/each}
     </div>
-  {:else if filteredRepos.length === 0}
+  {:else if repos.length === 0}
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-b border-rule py-6">
       <p class="text-sm text-muted">
-        No repositories match "{filterQuery}".
+        No indexed projects yet. Run a scan or add a project.
       </p>
-      <Button variant="ghost" size="sm" onclick={() => (filterQuery = "")}>
-        <span>Clear filter</span>
-      </Button>
+      <div class="flex items-center gap-2">
+        <Button variant="default" size="sm" onclick={() => (addOpen = true)}>
+          <Plus class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Add Project</span>
+        </Button>
+        <Button variant="accent" size="sm" loading={scanning} onclick={() => void handleScan()}>
+          <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Scan Repositories</span>
+        </Button>
+      </div>
+    </div>
+  {:else if filteredRepos.length === 0}
+    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-b border-rule py-6">
+      {#if filterQuery.trim()}
+        <p class="text-sm text-muted">
+          No repositories match "{filterQuery.trim()}".
+        </p>
+        <Button variant="ghost" size="sm" onclick={() => (filterQuery = "")}>
+          <span>Clear filter</span>
+        </Button>
+      {:else}
+        <p class="text-sm text-muted">
+          No {folderFilter} projects yet.
+        </p>
+        <Button variant="ghost" size="sm" onclick={() => (folderFilter = "all")}>
+          <span>Show all</span>
+        </Button>
+      {/if}
     </div>
   {:else if viewMode === "table"}
     <div class="overflow-x-auto border-t border-b border-rule">
@@ -931,35 +996,61 @@
               <PenLine class="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
               <span>Draft</span>
             </Button>
-            <button
-              type="button"
-              onclick={() => void handlePinProject(repo)}
-              title={repo.pinned ? "Unpin project" : "Pin project"}
-              aria-label={repo.pinned ? `Unpin ${repoDisplayName(repo)}` : `Pin ${repoDisplayName(repo)}`}
-              class={repo.pinned
-                ? "flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] bg-accent-soft text-accent-ink hover:bg-raised"
-                : "flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"}
+            <Popover.Root
+              open={openMenuSlug === repo.slug}
+              onOpenChange={(open) => {
+                openMenuSlug = open ? repo.slug : null;
+              }}
             >
-              <Pin class="h-3.5 w-3.5" strokeWidth={1.85} />
-            </button>
-            <button
-              type="button"
-              onclick={() => void handleArchiveProject(repo)}
-              title="Archive project"
-              aria-label={`Archive ${repoDisplayName(repo)}`}
-              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-raised hover:text-ink"
-            >
-              <Archive class="h-3.5 w-3.5" strokeWidth={1.85} />
-            </button>
-            <button
-              type="button"
-              onclick={() => void handleDeleteProject(repo)}
-              title="Remove project"
-              aria-label={`Remove ${repoDisplayName(repo)}`}
-              class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] text-muted hover:bg-danger-soft hover:text-danger"
-            >
-              <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
-            </button>
+              <Popover.Trigger
+                aria-label={`More actions for ${repoDisplayName(repo)}`}
+                title="More actions"
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-control)] border border-rule bg-surface text-muted transition-colors duration-100 hover:border-rule-strong hover:bg-raised hover:text-ink"
+              >
+                <MoreHorizontal class="h-3.5 w-3.5" strokeWidth={1.85} />
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  sideOffset={6}
+                  align="end"
+                  class="taku-overlay-anim z-[60] w-40 rounded-[var(--radius-overlay)] border border-rule-strong bg-overlay p-1 text-xs text-ink shadow-[var(--shadow-overlay)]"
+                >
+                  <button
+                    type="button"
+                    onclick={() => {
+                      openMenuSlug = null;
+                      void handlePinProject(repo);
+                    }}
+                    class="flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-control)] px-2.5 py-1.5 text-left text-ink-2 hover:bg-raised hover:text-ink"
+                  >
+                    <Pin class="h-3.5 w-3.5" strokeWidth={1.85} />
+                    <span>{repo.pinned ? "Unpin" : "Pin"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => {
+                      openMenuSlug = null;
+                      void handleArchiveProject(repo);
+                    }}
+                    class="flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-control)] px-2.5 py-1.5 text-left text-ink-2 hover:bg-raised hover:text-ink"
+                  >
+                    <Archive class="h-3.5 w-3.5" strokeWidth={1.85} />
+                    <span>{repo.status === "archived" ? "Restore" : "Archive"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => {
+                      openMenuSlug = null;
+                      void handleDeleteProject(repo);
+                    }}
+                    class="flex w-full cursor-pointer items-center gap-2 rounded-[var(--radius-control)] px-2.5 py-1.5 text-left text-danger hover:bg-danger-soft"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
+                    <span>Remove</span>
+                  </button>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
           </div>
         </div>
       {/each}
@@ -1370,8 +1461,23 @@
             <Loader2 class="h-4 w-4 animate-spin text-accent" />
             <span>Scanning dev roots...</span>
           </div>
+        {:else if discoverError}
+          <div
+            role="alert"
+            class="my-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-danger/40 bg-danger-soft px-4 py-3 text-xs text-danger"
+          >
+            <span>{discoverError}</span>
+            <Button variant="default" size="sm" onclick={() => void openImportPicker()}>
+              <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Retry</span>
+            </Button>
+          </div>
         {:else if filteredCandidates.length === 0}
-          <p class="py-8 text-center text-xs text-muted">No matching repositories found.</p>
+          <p class="py-8 text-center text-xs text-muted">
+            {pickerQuery.trim()
+              ? "No matching repositories found."
+              : "No repositories discovered in configured dev roots."}
+          </p>
         {:else}
           <ul class="divide-y divide-rule">
             {#each filteredCandidates as cand (cand.repo.slug)}

@@ -50,6 +50,7 @@
     updateTask,
   } from "../lib/api";
   import { obsidianUrl } from "../lib/obsidian";
+  import { cleanReadme } from "../lib/preview";
   import { app } from "../lib/state.svelte";
 
   interface Props {
@@ -70,20 +71,6 @@
   let loading = $state(true);
   let offline = $state(false);
   let activeTab = $state("overview");
-
-  function cleanReadme(raw: string, repoUrl = ""): string {
-    if (!raw) return "";
-    const baseRepo = repoUrl ? repoUrl.replace(/\.git$/, "").replace(/\/$/, "") : "";
-    return raw
-      .replace(/<img\s+[^>]*src=["'](?!https?:\/\/)[^"']*["'][^>]*\/?>/gi, "")
-      .replace(/<p[^>]*align=["']center["'][^>]*>\s*<\/p>/gi, "")
-      .replace(/^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/gim, "> **$1:**")
-      .replace(/\[([^\]]+)\]\((?!https?:\/\/|#|mailto:)([^)]+)\)/g, (_m, label: string, rel: string) => {
-        const cleanRel = rel.replace(/^\.\//, "");
-        return baseRepo ? `[${label}](${baseRepo}/blob/HEAD/${cleanRel})` : `\`${label}\``;
-      })
-      .trim();
-  }
 
   function cleanSummary(raw: string): string {
     return raw
@@ -559,7 +546,12 @@
         <div class="rounded-[var(--radius-panel)] border border-rule bg-surface p-6 shadow-[var(--shadow-panel)]">
           {#if workspace.readme_markdown}
             <div class="taku-markdown space-y-3 text-sm leading-relaxed text-ink-2">
-              <SvelteMarkdown source={cleanReadme(workspace.readme_markdown, workspace.project.repo_url)} />
+              <SvelteMarkdown
+                source={cleanReadme(
+                  workspace.readme_markdown,
+                  workspace.project.repo_url || workspace.github?.url || "",
+                )}
+              />
             </div>
           {:else}
             <p class="text-sm text-muted">
