@@ -338,6 +338,18 @@ function mergePolicy(base: AiRoutingPolicy, raw: Partial<AiRoutingPolicy>): AiRo
 		}
 	}
 	const providers = mergeProviders(base.providers, raw.providers);
+	// When a provider's default_model changes, sync route rows still pointing at its previous default.
+	const prevDefaults = new Map(base.providers.map((p) => [p.id, p.default_model]));
+	for (const prov of providers) {
+		const prevDefault = prevDefaults.get(prov.id);
+		if (!prevDefault || prevDefault === prov.default_model) continue;
+		for (const key of Object.keys(matrix) as AiTaskKind[]) {
+			const row = matrix[key];
+			if (row.provider === prov.id && (!row.model.trim() || row.model === prevDefault)) {
+				matrix[key] = { ...row, model: prov.default_model };
+			}
+		}
+	}
 	const ollamaProfile = providers.find((p) => p.id === "ollama");
 	const mlxProfile = providers.find((p) => p.id === "mlx-serve");
 	const rapidProfile = providers.find((p) => p.id === "rapid-mlx");
@@ -679,7 +691,7 @@ export async function testProviderCompletion(
 		? `${effectiveProfile.base_url.replace(/\/+$/, "")}/api/generate`
 		: `${normalizeOpenAiBase(effectiveProfile.base_url)}/chat/completions`;
 	const body = isOllama
-		? { model: effectiveProfile.default_model, prompt, stream: false }
+		? { model: effectiveProfile.default_model, prompt, stream: false, think: false }
 		: {
 				model: effectiveProfile.default_model,
 				messages: [{ role: "user", content: prompt }],

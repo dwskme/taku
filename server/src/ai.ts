@@ -520,7 +520,23 @@ export async function handleAiPrompt(
 			});
 
 			const ac = new AbortController();
-			stream.onAbort(() => ac.abort());
+			const timeoutMs = Math.max(ollamaProfile?.timeout_ms || 30_000, 30_000);
+			let timedOut = false;
+			let stallTimer = setTimeout(() => {
+				timedOut = true;
+				ac.abort();
+			}, timeoutMs);
+			const resetStallTimer = () => {
+				clearTimeout(stallTimer);
+				stallTimer = setTimeout(() => {
+					timedOut = true;
+					ac.abort();
+				}, timeoutMs);
+			};
+			stream.onAbort(() => {
+				clearTimeout(stallTimer);
+				ac.abort();
+			});
 
 			try {
 				const res = await fetch(ollamaUrl, {
@@ -530,6 +546,8 @@ export async function handleAiPrompt(
 						model: ollamaModel,
 						prompt: buildCompactPrompt(body, config),
 						stream: true,
+						// Disable hidden reasoning loops on thinking models (e.g. qwen3.5:4b) so responses stream immediately.
+						think: false,
 					}),
 					signal: ac.signal,
 				});
@@ -554,16 +572,25 @@ export async function handleAiPrompt(
 				let buf = "";
 				let fullText = "";
 
-				while (true) {
+				let streamDone = false;
+				while (!streamDone) {
 					const { done, value } = await reader.read();
 					if (done) break;
+					resetStallTimer();
 					buf += decoder.decode(value, { stream: true });
 					const lines = buf.split("\n");
 					buf = lines.pop() ?? "";
 					for (const line of lines) {
 						if (!line.trim()) continue;
 						try {
-							const parsed = JSON.parse(line) as { response?: string };
+							const parsed = JSON.parse(line) as {
+								response?: string;
+								done?: boolean;
+								error?: string;
+							};
+							if (parsed.error) {
+								throw new Error(parsed.error);
+							}
 							if (parsed.response) {
 								fullText += parsed.response;
 								await stream.writeSSE({
@@ -571,9 +598,19 @@ export async function handleAiPrompt(
 									data: JSON.stringify({ text: parsed.response }),
 								});
 							}
-						} catch {}
+							if (parsed.done) {
+								streamDone = true;
+								break;
+							}
+						} catch (parseErr) {
+							if (parseErr instanceof Error && !(parseErr instanceof SyntaxError)) {
+								throw parseErr;
+							}
+						}
 					}
 				}
+				clearTimeout(stallTimer);
+				reader.cancel().catch(() => {});
 
 				await stream.writeSSE({
 					event: "tool",
@@ -589,7 +626,10 @@ export async function handleAiPrompt(
 					data: JSON.stringify({ ok: true, tier: "local", exitCode: 0, text: fullText }),
 				});
 			} catch (e) {
-				const errMsg = `Local Ollama unreachable at ${ollamaUrl}. Start Ollama (\`ollama serve\`) or switch tier to Antigravity Pro.`;
+				clearTimeout(stallTimer);
+				const errMsg = timedOut
+					? `Local Ollama (${ollamaModel}) timed out after ${Math.round(timeoutMs / 1000)}s.`
+					: `Local Ollama unreachable at ${ollamaUrl}. Start Ollama (\`ollama serve\`) or switch tier to Antigravity Pro.`;
 				logEvent(config.vaultPath, {
 					level: "warn",
 					source: "ai",
