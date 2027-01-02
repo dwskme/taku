@@ -644,7 +644,8 @@ async function requestJson<T>(
 ): Promise<ApiResult<T>> {
   let res: Response;
   try {
-    res = await fetcher(`${API_BASE}${path}`, {
+    const cleanPath = path.startsWith("/api/") ? path.slice(4) : path;
+    res = await fetcher(`${API_BASE}${cleanPath}`, {
       ...init,
       headers: {
         Accept: "application/json",
@@ -1790,14 +1791,14 @@ export interface TonePreset {
 }
 
 export async function fetchTones(): Promise<ApiResult<TonePreset[]>> {
-  return requestJson<TonePreset[]>("/api/tones");
+  return requestJson<TonePreset[]>("/tones");
 }
 
 export async function saveTone(
   slug: string,
   payload: Omit<TonePreset, "slug" | "source">,
 ): Promise<ApiResult<TonePreset>> {
-  return requestJson<TonePreset>(`/api/tones/${encodeURIComponent(slug)}`, {
+  return requestJson<TonePreset>(`/tones/${encodeURIComponent(slug)}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -1805,7 +1806,7 @@ export async function saveTone(
 }
 
 export async function deleteTone(slug: string): Promise<ApiResult<{ deleted: string }>> {
-  return requestJson<{ deleted: string }>(`/api/tones/${encodeURIComponent(slug)}`, {
+  return requestJson<{ deleted: string }>(`/tones/${encodeURIComponent(slug)}`, {
     method: "DELETE",
   });
 }
@@ -1853,13 +1854,13 @@ export interface AiProbeResult {
 }
 
 export async function fetchAiRouting(): Promise<ApiResult<AiRoutingPolicy>> {
-  return requestJson<AiRoutingPolicy>("/api/ai/routing");
+  return requestJson<AiRoutingPolicy>("/ai/routing");
 }
 
 export async function saveAiRouting(
   patch: Partial<AiRoutingPolicy>,
 ): Promise<ApiResult<AiRoutingPolicy>> {
-  return requestJson<AiRoutingPolicy>("/api/ai/routing", {
+  return requestJson<AiRoutingPolicy>("/ai/routing", {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(patch),
@@ -1869,7 +1870,7 @@ export async function saveAiRouting(
 export async function probeAiProviders(): Promise<
   ApiResult<{ ok: boolean; results: AiProbeResult[] }>
 > {
-  return requestJson<{ ok: boolean; results: AiProbeResult[] }>("/api/ai/probe", {
+  return requestJson<{ ok: boolean; results: AiProbeResult[] }>("/ai/probe", {
     method: "POST",
   });
 }
@@ -1920,7 +1921,7 @@ export async function generateLaunchKit(payload: {
   project: string;
   commits?: string[];
 }): Promise<ApiResult<LaunchKitResult>> {
-  return requestJson<LaunchKitResult>("/api/workflows/launch-kit", {
+  return requestJson<LaunchKitResult>("/workflows/launch-kit", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -1933,7 +1934,7 @@ export async function generateAutoAdr(payload: {
   context?: string;
   save?: boolean;
 }): Promise<ApiResult<AutoAdrResult>> {
-  return requestJson<AutoAdrResult>("/api/workflows/auto-adr", {
+  return requestJson<AutoAdrResult>("/workflows/auto-adr", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -1941,16 +1942,16 @@ export async function generateAutoAdr(payload: {
 }
 
 export async function fetchLogAnalysis(): Promise<ApiResult<LogAnalysisResult>> {
-  return requestJson<LogAnalysisResult>("/api/workflows/log-analysis");
+  return requestJson<LogAnalysisResult>("/workflows/log-analysis");
 }
 
 export async function fetchMorningTriage(): Promise<ApiResult<MorningTriageResult>> {
-  return requestJson<MorningTriageResult>("/api/workflows/morning-triage");
+  return requestJson<MorningTriageResult>("/workflows/morning-triage");
 }
 
 export async function fetchCampaignBundle(slug: string): Promise<ApiResult<CampaignBundleResult>> {
   return requestJson<CampaignBundleResult>(
-    `/api/workflows/campaign-bundle/${encodeURIComponent(slug)}`,
+    `/workflows/campaign-bundle/${encodeURIComponent(slug)}`,
   );
 }
 
@@ -1967,14 +1968,14 @@ export interface ConflictCheckResult {
 }
 
 export async function fetchObsidianBacklinks(slug: string): Promise<ApiResult<ObsidianBacklink[]>> {
-  return requestJson<ObsidianBacklink[]>(`/api/obsidian/backlinks/${encodeURIComponent(slug)}`);
+  return requestJson<ObsidianBacklink[]>(`/obsidian/backlinks/${encodeURIComponent(slug)}`);
 }
 
 export async function checkObsidianConflict(
   path: string,
   clientMtimeMs: number,
 ): Promise<ApiResult<ConflictCheckResult>> {
-  return requestJson<ConflictCheckResult>("/api/obsidian/check-conflict", {
+  return requestJson<ConflictCheckResult>("/obsidian/check-conflict", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ path, client_mtime_ms: clientMtimeMs }),
@@ -1991,7 +1992,7 @@ export async function fetchProjectWorktrees(
   slug: string,
 ): Promise<ApiResult<{ project: string; worktrees: GitWorktreeItem[] }>> {
   return requestJson<{ project: string; worktrees: GitWorktreeItem[] }>(
-    `/api/projects/${encodeURIComponent(slug)}/worktrees`,
+    `/projects/${encodeURIComponent(slug)}/worktrees`,
   );
 }
 
@@ -2001,7 +2002,7 @@ export async function queueGithubRelease(payload: {
   commits?: string[];
   notes?: string;
 }): Promise<ApiResult<{ ok: boolean; notes: string }>> {
-  return requestJson<{ ok: boolean; notes: string }>("/api/github/release/queue", {
+  return requestJson<{ ok: boolean; notes: string }>("/github/release/queue", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -2018,7 +2019,7 @@ export interface PublisherAdapter {
 }
 
 export async function fetchBridgeAdapters(): Promise<ApiResult<PublisherAdapter[]>> {
-  return requestJson<PublisherAdapter[]>("/api/bridge/adapters");
+  return requestJson<PublisherAdapter[]>("/bridge/adapters");
 }
 
 export async function queueBridgePublish(payload: {
@@ -2027,7 +2028,7 @@ export async function queueBridgePublish(payload: {
   title: string;
   body: string;
 }): Promise<ApiResult<{ ok: boolean; approval: ApprovalItem }>> {
-  return requestJson<{ ok: boolean; approval: ApprovalItem }>("/api/bridge/publish", {
+  return requestJson<{ ok: boolean; approval: ApprovalItem }>("/bridge/publish", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -2048,20 +2049,17 @@ export interface TakuPluginManifest {
 }
 
 export async function fetchPluginManifests(): Promise<ApiResult<TakuPluginManifest[]>> {
-  return requestJson<TakuPluginManifest[]>("/api/plugins/manifests");
+  return requestJson<TakuPluginManifest[]>("/plugins/manifests");
 }
 
 export async function validatePluginToml(
   toml: string,
 ): Promise<ApiResult<{ ok: boolean; manifest: TakuPluginManifest }>> {
-  return requestJson<{ ok: boolean; manifest: TakuPluginManifest }>(
-    "/api/plugins/manifests/validate",
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ toml }),
-    },
-  );
+  return requestJson<{ ok: boolean; manifest: TakuPluginManifest }>("/plugins/manifests/validate", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ toml }),
+  });
 }
 
 export interface VisualPresetSummary {
@@ -2074,7 +2072,7 @@ export interface VisualPresetSummary {
 }
 
 export async function fetchVisualPresets(): Promise<ApiResult<VisualPresetSummary[]>> {
-  return requestJson<VisualPresetSummary[]>("/api/visual/presets");
+  return requestJson<VisualPresetSummary[]>("/visual/presets");
 }
 
 export async function renderVisualPreset(payload: {
@@ -2084,7 +2082,7 @@ export async function renderVisualPreset(payload: {
   theme?: "ink" | "paper";
 }): Promise<ApiResult<{ preset_id: string; tool: string; source: string; filename: string }>> {
   return requestJson<{ preset_id: string; tool: string; source: string; filename: string }>(
-    "/api/visual/presets/render",
+    "/visual/presets/render",
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -2103,7 +2101,7 @@ export interface VideoStylePreset {
 }
 
 export async function fetchMediaStyles(): Promise<ApiResult<VideoStylePreset[]>> {
-  return requestJson<VideoStylePreset[]>("/api/media/styles");
+  return requestJson<VideoStylePreset[]>("/media/styles");
 }
 
 export async function generateVoiceoverScript(payload: {
@@ -2111,7 +2109,7 @@ export async function generateVoiceoverScript(payload: {
   beats: Array<{ time: string; label: string; copy: string }>;
 }): Promise<ApiResult<{ markdown: string; estimated_sec: number; word_count: number }>> {
   return requestJson<{ markdown: string; estimated_sec: number; word_count: number }>(
-    "/api/media/voiceover-script",
+    "/media/voiceover-script",
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -2128,7 +2126,7 @@ export async function fetchHybridSearch(query: string): Promise<
     hits: SearchHit[];
   }>
 > {
-  return requestJson(`/api/library/hybrid-search?q=${encodeURIComponent(query)}`);
+  return requestJson(`/library/hybrid-search?q=${encodeURIComponent(query)}`);
 }
 
 export async function fetchGraphStats(): Promise<
@@ -2138,7 +2136,7 @@ export async function fetchGraphStats(): Promise<
     top_nodes: Array<{ id: string; label: string; degree: number }>;
   }>
 > {
-  return requestJson("/api/graph/stats");
+  return requestJson("/graph/stats");
 }
 
 export async function ingestLibraryText(payload: {
@@ -2147,7 +2145,7 @@ export async function ingestLibraryText(payload: {
   text: string;
   tags?: string[];
 }): Promise<ApiResult<{ ok: boolean; note: LibraryNote }>> {
-  return requestJson("/api/library/ingest", {
+  return requestJson("/library/ingest", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -2163,14 +2161,14 @@ export interface ProseLintPack {
 }
 
 export async function fetchLintPacks(): Promise<ApiResult<ProseLintPack[]>> {
-  return requestJson<ProseLintPack[]>("/api/customization/lint-packs");
+  return requestJson<ProseLintPack[]>("/customization/lint-packs");
 }
 
 export async function runPackLint(
   text: string,
   pack: string,
 ): Promise<ApiResult<{ pack: string; issues: string[]; passed: boolean }>> {
-  return requestJson("/api/customization/lint", {
+  return requestJson("/customization/lint", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text, pack }),
@@ -2178,7 +2176,7 @@ export async function runPackLint(
 }
 
 export async function exportPortableConfig(): Promise<ApiResult<Record<string, unknown>>> {
-  return requestJson("/api/customization/export");
+  return requestJson("/customization/export");
 }
 
 export interface DoctorCheck {
@@ -2195,7 +2193,7 @@ export interface DoctorReport {
 }
 
 export async function fetchVaultDoctor(): Promise<ApiResult<DoctorReport>> {
-  return requestJson<DoctorReport>("/api/doctor");
+  return requestJson<DoctorReport>("/doctor");
 }
 
 export interface PlaybookDefinition {
@@ -2207,7 +2205,7 @@ export interface PlaybookDefinition {
 }
 
 export async function fetchPlaybooks(): Promise<ApiResult<PlaybookDefinition[]>> {
-  return requestJson<PlaybookDefinition[]>("/api/playbooks");
+  return requestJson<PlaybookDefinition[]>("/playbooks");
 }
 
 export async function routePlaybook(
@@ -2216,7 +2214,7 @@ export async function routePlaybook(
 ): Promise<
   ApiResult<{ playbook: string; path: string[]; next_action: string; requires_approval: boolean }>
 > {
-  return requestJson(`/api/playbooks/${encodeURIComponent(id)}/route`, {
+  return requestJson(`/playbooks/${encodeURIComponent(id)}/route`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ answers }),
@@ -2229,7 +2227,7 @@ export interface OnboardingStatus {
 }
 
 export async function fetchOnboardingStatus(): Promise<ApiResult<OnboardingStatus>> {
-  return requestJson<OnboardingStatus>("/api/onboarding/status");
+  return requestJson<OnboardingStatus>("/onboarding/status");
 }
 
 export async function createBackupSnapshot(): Promise<
@@ -2241,7 +2239,7 @@ export async function createBackupSnapshot(): Promise<
     snapshot_path: string;
   }>
 > {
-  return requestJson("/api/backup/snapshot", { method: "POST" });
+  return requestJson("/backup/snapshot", { method: "POST" });
 }
 
 export interface TokenLedger {
@@ -2255,14 +2253,14 @@ export interface TokenLedger {
 }
 
 export async function fetchTokenLedger(): Promise<ApiResult<TokenLedger>> {
-  return requestJson<TokenLedger>("/api/security/tokens");
+  return requestJson<TokenLedger>("/security/tokens");
 }
 
 export async function updateTokenLimits(limits: {
   daily_token_cap?: number;
   kill_switch?: boolean;
 }): Promise<ApiResult<TokenLedger>> {
-  return requestJson<TokenLedger>("/api/security/tokens/limits", {
+  return requestJson<TokenLedger>("/security/tokens/limits", {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(limits),
@@ -2274,5 +2272,5 @@ export async function fetchMcpPermissions(): Promise<
     Array<{ name: string; category: string; tier: "read" | "local-write" | "external-gated" }>
   >
 > {
-  return requestJson("/api/security/mcp-permissions");
+  return requestJson("/security/mcp-permissions");
 }

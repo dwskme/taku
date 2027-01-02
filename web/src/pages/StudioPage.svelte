@@ -574,13 +574,21 @@
         <FileCheck2 class="h-3.5 w-3.5" strokeWidth={1.85} />
         <span>Lint</span>
       </Button>
-      <Button variant="ghost" size="sm" onclick={() => void handleReload()}>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Reload draft"
+        title="Reload draft"
+        onclick={() => void handleReload()}
+      >
         <RefreshCw class="h-3.5 w-3.5" strokeWidth={1.85} />
       </Button>
       {#if app.activeDraftId}
         <Button
           variant="danger"
           size="sm"
+          aria-label="Delete draft"
+          title="Delete draft"
           loading={deleting}
           onclick={() => void handleDeleteDraft()}
         >
@@ -1278,7 +1286,7 @@
                     </button>
                   </div>
 
-                  <div class="grid grid-cols-5 gap-2">
+                  <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                     {#each scorecard.axes as axis (axis.name)}
                       <div class="space-y-1">
                         <div class="flex items-center justify-between font-code text-[10px] text-muted tabular-nums">
