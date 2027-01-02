@@ -5,6 +5,7 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { readDailyBrief, readKirokuStatus, updateDailyFocus } from "./adapters.ts";
 import { handleAiPrompt } from "./ai.ts";
+import { PUBLISHER_ADAPTERS, queueBridgePublish } from "./bridge.ts";
 import {
 	type AiRoutingPolicy,
 	loadAiRouting,
@@ -1006,6 +1007,22 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/bridge/adapters", (c) => {
+		return c.json(PUBLISHER_ADAPTERS);
+	});
+
+	app.post("/api/bridge/publish", async (c) => {
+		const body = (await c.req.json()) as {
+			adapter_id: string;
+			target: string;
+			title: string;
+			body: string;
+		};
+		const item = queueBridgePublish(db, body, "ui");
+		emitEvent("approval.created", { id: item.id, action: item.action, target: item.target_path });
+		return c.json({ ok: true, approval: item });
 	});
 
 	app.get("/api/obsidian/backlinks/:slug", (c) => {
