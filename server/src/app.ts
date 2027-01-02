@@ -69,6 +69,7 @@ import {
 	lintContentProse,
 	listTemplates,
 } from "./templates.ts";
+import { deleteTone, listTones, saveTone, type TonePresetInput } from "./tones.ts";
 import { handleToolInstall } from "./tools.ts";
 import type {
 	ContentUpsert,
@@ -863,6 +864,25 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	app.post("/api/ai/generate-kit", async (c) => {
 		const body = (await c.req.json()) as GenerateKitRequest;
 		return c.json(await generateMoodKit(config, db, body));
+	});
+
+	app.get("/api/tones", (c) => {
+		return c.json(listTones(config.vaultPath));
+	});
+
+	app.put("/api/tones/:slug", async (c) => {
+		const slug = c.req.param("slug");
+		const body = (await c.req.json()) as TonePresetInput;
+		const tone = saveTone(config.vaultPath, slug, body);
+		emitEvent("vault.changed", { event: "tone_saved", slug: tone.slug });
+		return c.json(tone);
+	});
+
+	app.delete("/api/tones/:slug", (c) => {
+		const slug = c.req.param("slug");
+		const result = deleteTone(config.vaultPath, slug);
+		emitEvent("vault.changed", { event: "tone_deleted", slug: result.deleted });
+		return c.json(result);
 	});
 
 	app.post("/api/ai/prompt", (c) => handleAiPrompt(c, config, db));

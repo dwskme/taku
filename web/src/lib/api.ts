@@ -1779,3 +1779,33 @@ ${summary}${metaBlock}
 
 Honest limit: [add one concrete trade-off before publishing]`;
 }
+
+export interface TonePreset {
+  slug: string;
+  name: string;
+  visual_theme: "ink" | "paper";
+  summary: string;
+  prompt: string;
+  source: "builtin" | "vault";
+}
+
+export async function fetchTones(): Promise<ApiResult<TonePreset[]>> {
+  return requestJson<TonePreset[]>("/api/tones");
+}
+
+export async function saveTone(
+  slug: string,
+  payload: Omit<TonePreset, "slug" | "source">,
+): Promise<ApiResult<TonePreset>> {
+  return requestJson<TonePreset>(`/api/tones/${encodeURIComponent(slug)}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteTone(slug: string): Promise<ApiResult<{ deleted: string }>> {
+  return requestJson<{ deleted: string }>(`/api/tones/${encodeURIComponent(slug)}`, {
+    method: "DELETE",
+  });
+}
