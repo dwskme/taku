@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { expandHome } from "./config.ts";
 
 export type AiProviderKind =
 	| "instant"
@@ -119,7 +121,7 @@ export function defaultAiProviders(): AiProviderProfile[] {
 			temperature: 0.3,
 			max_tokens: 1024,
 			timeout_ms: 15000,
-			enabled: true,
+			enabled: false,
 		},
 		{
 			id: "rapid-mlx",
@@ -131,7 +133,7 @@ export function defaultAiProviders(): AiProviderProfile[] {
 			temperature: 0.4,
 			max_tokens: 1024,
 			timeout_ms: 15000,
-			enabled: true,
+			enabled: false,
 		},
 		{
 			id: "lmstudio",
@@ -223,14 +225,14 @@ export function defaultAiRouting(): AiRoutingPolicy {
 				hint: "Instant 0–100 score + 3 personas with zero API cost.",
 			},
 			diagram: {
-				provider: "mlx-serve",
-				model: "qwen2.5-coder:7b",
-				hint: "Fast Apple Silicon code/D2/Mermaid generation.",
+				provider: "ollama",
+				model: "qwen2.5:7b",
+				hint: "Local D2/Mermaid generation via Ollama.",
 			},
 			video_script: {
-				provider: "rapid-mlx",
+				provider: "ollama",
 				model: "qwen2.5:7b",
-				hint: "Short 30s beat scripts; keep beats under 2 sentences.",
+				hint: "Short 30s beat scripts via Ollama; keep beats under 2 sentences.",
 			},
 			log_fix: {
 				provider: "agy",
@@ -470,6 +472,26 @@ function whichBinary(name: string): string | null {
 	}
 }
 
+export function resolveAgyBin(): string | null {
+	const envBin = process.env.TAKU_AGY_BIN?.trim();
+	if (envBin) {
+		const expanded = expandHome(envBin);
+		if (existsSync(expanded)) return expanded;
+		const found = whichBinary(expanded);
+		if (found) return found;
+	}
+	const onPath = whichBinary("agy");
+	if (onPath) return onPath;
+	const localBin = join(homedir(), ".local", "bin", "agy");
+	if (existsSync(localBin)) return localBin;
+	return null;
+}
+
+function resolveCliBinary(id: string): string | null {
+	if (id === "agy") return resolveAgyBin();
+	return whichBinary(id);
+}
+
 export async function discoverProviderModels(
 	profile: AiProviderProfile,
 ): Promise<ModelDiscoveryResult> {
@@ -483,12 +505,12 @@ export async function discoverProviderModels(
 		};
 	}
 	if (profile.kind === "cli") {
-		const bin = whichBinary(profile.id);
+		const bin = resolveCliBinary(profile.id);
 		return {
 			ok: Boolean(bin),
 			models: bin ? ["default"] : [],
 			latency_ms: Date.now() - start,
-			detail: bin ? `CLI found at ${bin}` : `CLI '${profile.id}' not in PATH`,
+			detail: bin ? `CLI found at ${bin}` : `CLI '${profile.id}' not found`,
 		};
 	}
 	if (!profile.base_url.trim()) {
@@ -551,28 +573,70 @@ export async function discoverProviderModels(
 export async function testProviderCompletion(
 	profile: AiProviderProfile,
 	prompt = "Reply with OK",
+	override?: { model?: string; base_url?: string },
 ): Promise<ProviderTestResult> {
 	const start = Date.now();
-	if (profile.kind === "builtin") {
+	const effectiveProfile: AiProviderProfile = {
+		...profile,
+		default_model: override?.model?.trim() || profile.default_model,
+		base_url: override?.base_url?.trim() || profile.base_url,
+	};
+	if (effectiveProfile.kind === "builtin") {
 		return {
 			ok: true,
 			latency_ms: Date.now() - start,
 			reply_preview: "OK (instant built-in engine)",
 		};
 	}
-	if (profile.kind === "cli") {
-		const bin = whichBinary(profile.id);
+	if (effectiveProfile.kind === "cli") {
+		const bin = resolveCliBinary(effectiveProfile.id);
 		if (!bin) {
 			return {
 				ok: false,
 				latency_ms: Date.now() - start,
 				reply_preview: "",
-				error: `CLI '${profile.id}' not found in PATH`,
+				error: `CLI '${effectiveProfile.id}' not found`,
 			};
 		}
 		try {
+			if (effectiveProfile.id === "agy") {
+				const timeoutMs = Math.min(effectiveProfile.timeout_ms || 15000, 15000);
+				const proc = Bun.spawnSync([bin, "-p", "Reply OK"], {
+					stdout: "pipe",
+					stderr: "pipe",
+					timeout: timeoutMs,
+				});
+				const stdout = new TextDecoder().decode(proc.stdout).trim();
+				const stderr = new TextDecoder().decode(proc.stderr).trim();
+				if (proc.signalCode || proc.exitCode !== 0) {
+					return {
+						ok: false,
+						latency_ms: Date.now() - start,
+						reply_preview: "",
+						error: proc.signalCode
+							? `agy timed out after ${timeoutMs}ms (${proc.signalCode})`
+							: stderr || `exit ${proc.exitCode ?? 1}`,
+					};
+				}
+				if (!stdout) {
+					return {
+						ok: false,
+						latency_ms: Date.now() - start,
+						reply_preview: "",
+						error: stderr || "agy returned empty output",
+					};
+				}
+				return {
+					ok: true,
+					latency_ms: Date.now() - start,
+					reply_preview: stdout.slice(0, 120),
+				};
+			}
+
 			const proc = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe" });
-			const out = new TextDecoder().decode(proc.stdout).trim() || new TextDecoder().decode(proc.stderr).trim();
+			const out =
+				new TextDecoder().decode(proc.stdout).trim() ||
+				new TextDecoder().decode(proc.stderr).trim();
 			return {
 				ok: proc.exitCode === 0,
 				latency_ms: Date.now() - start,
@@ -588,7 +652,7 @@ export async function testProviderCompletion(
 			};
 		}
 	}
-	if (!profile.base_url.trim()) {
+	if (!effectiveProfile.base_url.trim()) {
 		return {
 			ok: false,
 			latency_ms: Date.now() - start,
@@ -596,42 +660,59 @@ export async function testProviderCompletion(
 			error: "No base_url configured",
 		};
 	}
-	if (profile.kind === "openai-compat" && profile.api_key_env && !process.env[profile.api_key_env]) {
+	if (
+		effectiveProfile.kind === "openai-compat" &&
+		effectiveProfile.api_key_env &&
+		!process.env[effectiveProfile.api_key_env]
+	) {
 		return {
 			ok: false,
 			latency_ms: Date.now() - start,
 			reply_preview: "",
-			error: `Missing env var ${profile.api_key_env}`,
+			error: `Missing env var ${effectiveProfile.api_key_env}`,
 		};
 	}
 
-	const isOllama = profile.id === "ollama" || profile.base_url.includes("11434");
+	const isOllama =
+		effectiveProfile.id === "ollama" || effectiveProfile.base_url.includes("11434");
 	const url = isOllama
-		? `${profile.base_url.replace(/\/+$/, "")}/api/generate`
-		: `${normalizeOpenAiBase(profile.base_url)}/chat/completions`;
+		? `${effectiveProfile.base_url.replace(/\/+$/, "")}/api/generate`
+		: `${normalizeOpenAiBase(effectiveProfile.base_url)}/chat/completions`;
 	const body = isOllama
-		? { model: profile.default_model, prompt, stream: false }
+		? { model: effectiveProfile.default_model, prompt, stream: false }
 		: {
-				model: profile.default_model,
+				model: effectiveProfile.default_model,
 				messages: [{ role: "user", content: prompt }],
 				max_tokens: 16,
 				temperature: 0,
 			};
 
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), Math.min(profile.timeout_ms || 8000, 8000));
+	const timer = setTimeout(
+		() => controller.abort(),
+		Math.min(effectiveProfile.timeout_ms || 8000, 8000),
+	);
 	try {
 		const res = await fetch(url, {
 			method: "POST",
 			signal: controller.signal,
 			headers: {
-				...buildAuthHeaders(profile),
+				...buildAuthHeaders(effectiveProfile),
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify(body),
 		});
 		const latency = Date.now() - start;
 		if (!res.ok) {
+			if (isOllama && res.status === 404) {
+				const discovered = await discoverProviderModels(effectiveProfile);
+				return {
+					ok: false,
+					latency_ms: latency,
+					reply_preview: "",
+					error: `model not installed; available: ${discovered.models.join(", ") || "none"}`,
+				};
+			}
 			return {
 				ok: false,
 				latency_ms: latency,
@@ -643,9 +724,8 @@ export async function testProviderCompletion(
 			response?: string;
 			choices?: Array<{ message?: { content?: string } }>;
 		};
-		const reply = (
-			isOllama ? data.response : data.choices?.[0]?.message?.content
-		)?.trim() || "OK";
+		const reply =
+			(isOllama ? data.response : data.choices?.[0]?.message?.content)?.trim() || "OK";
 		return {
 			ok: true,
 			latency_ms: latency,
@@ -694,12 +774,12 @@ export async function probeAiProviders(policy: AiRoutingPolicy): Promise<AiProbe
 				detail: "Built-in deterministic engine (0 quota)",
 			});
 		} else if (p.kind === "cli") {
-			const bin = whichBinary(p.id);
+			const bin = resolveCliBinary(p.id);
 			results.push({
 				provider: p.id,
 				available: Boolean(bin),
 				mode: "cli",
-				detail: bin ?? "CLI not found in PATH",
+				detail: bin ?? "CLI not found",
 			});
 		} else {
 			const ping = pingMap.get(p.id);

@@ -47,7 +47,7 @@ Commands:
   audit                   Run csl-core policy audit & daily token budget check
   triage                  Build calm max-3 morning plan
   tones                   List writing tone & pre-prompt presets
-  launch-kit <project>    Generate 4-channel launch kit from recent git commits
+  launch-kit <project>    Generate 4-channel launch kit (offline template, 0-quota)
   campaign <project>      Build campaign bundle Markdown for a project
   backup                  Write versioned vault backup snapshot manifest
   search <query>          Instant SQLite FTS5 search across the vault
@@ -63,7 +63,7 @@ Tip: Set TAKU_VAULT_DIR=/tmp/taku-test to run safely against a sandbox vault.`);
 }
 
 async function main() {
-	if (cmd === "help" || cmd === "--help" || cmd === "-h") {
+	if (cmd === "help" || args.includes("--help") || args.includes("-h")) {
 		showHelp();
 		return;
 	}
@@ -118,7 +118,10 @@ async function main() {
 			const project = getProject(config.vaultPath, slug);
 			const commits = readRecentGitCommits(project?.repo_path ?? "", 10);
 			const kit = buildLaunchKit(config.vaultPath, slug, commits);
-			out(kit, `=== LinkedIn ===\n${kit.linkedin}\n\n=== X Thread ===\n${kit.x_thread.join("\n\n")}\n\n=== Reddit ===\n${kit.reddit}`);
+			out(
+				kit,
+				`Launch Kit (offline template, 0-quota) — ${kit.title}\n\n=== LinkedIn ===\n${kit.linkedin}\n\n=== X Thread ===\n${kit.x_thread.join("\n\n")}\n\n=== Reddit ===\n${kit.reddit}\n\n=== Changelog ===\n${kit.changelog.join("\n")}`,
+			);
 			return;
 		}
 		if (cmd === "campaign") {
@@ -182,6 +185,9 @@ async function main() {
 				if (!profile) throw new Error(`Provider '${id}' not found`);
 				const res = await testProviderCompletion(profile);
 				out(res, `${id}: ${res.ok ? `OK (${res.latency_ms}ms) ${res.reply_preview}` : `FAIL (${res.latency_ms}ms) ${res.error}`}`);
+				if (!res.ok) {
+					process.exitCode = 1;
+				}
 				return;
 			}
 			throw new Error(`Unknown ai subcommand: ${sub}`);
