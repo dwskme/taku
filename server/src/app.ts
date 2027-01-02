@@ -65,6 +65,11 @@ import { buildVoiceoverScript, VIDEO_STYLE_PRESETS } from "./media-kit.ts";
 import { listTomlPlugins, parsePluginToml } from "./plugin-sdk.ts";
 import { checkFileConflict, findBacklinks } from "./obsidian.ts";
 import { type GenerateKitRequest, generateMoodKit } from "./kit.ts";
+import {
+	hybridSearchLibrary,
+	ingestPlainTextToLibrary,
+	summarizeGraphStats,
+} from "./library-ops.ts";
 import { createVaultPlugin, deleteVaultPlugin, listPlugins, togglePlugin } from "./plugins.ts";
 import {
 	buildWeeklyDigest,
@@ -1010,6 +1015,27 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		);
 		emitEvent("approval.created", { id: item.id, action: "github.release", target: body.project });
 		return c.json({ ok: true, approval: item, notes });
+	});
+
+	app.get("/api/library/hybrid-search", (c) => {
+		const query = c.req.query("q") ?? "";
+		return c.json(hybridSearchLibrary(db, query, 20));
+	});
+
+	app.get("/api/graph/stats", (c) => {
+		return c.json(summarizeGraphStats(config.vaultPath));
+	});
+
+	app.post("/api/library/ingest", async (c) => {
+		const body = (await c.req.json()) as {
+			title: string;
+			source_url?: string;
+			text: string;
+			tags?: string[];
+		};
+		const note = ingestPlainTextToLibrary(config.vaultPath, db, body);
+		emitEvent("vault.changed", { event: "library_ingested", slug: note.slug });
+		return c.json({ ok: true, note });
 	});
 
 	app.get("/api/media/styles", (c) => {
