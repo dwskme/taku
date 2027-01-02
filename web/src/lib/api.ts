@@ -2180,3 +2180,20 @@ export async function runPackLint(
 export async function exportPortableConfig(): Promise<ApiResult<Record<string, unknown>>> {
   return requestJson("/api/customization/export");
 }
+
+export interface DoctorCheck {
+  id: string;
+  label: string;
+  status: "ok" | "warn" | "error";
+  detail: string;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  checks: DoctorCheck[];
+  summary: string;
+}
+
+export async function fetchVaultDoctor(): Promise<ApiResult<DoctorReport>> {
+  return requestJson<DoctorReport>("/api/doctor");
+}
