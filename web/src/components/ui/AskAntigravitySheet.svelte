@@ -24,7 +24,9 @@
     type AiRoutingPolicy,
     type AiTier,
     type AiToolEvent,
+    type TaskTreeResult,
     fetchAiRouting,
+    runTaskTree,
     saveAiRouting,
     streamAiPrompt,
   } from "../../lib/api";
@@ -67,6 +69,51 @@
   let toolEvents = $state<AiToolEvent[]>([]);
   let errorMsg = $state("");
   let streaming = $state(false);
+  const CHAT_MODES = [
+    { id: "quick", label: "Quick Action", when: "Local commands (add task/focus, check logs) — 0 tokens" },
+    { id: "story", label: "Story Draft", when: "Friction → pivot → lesson post for LinkedIn/X" },
+    { id: "deep", label: "Deep Tech", when: "Architecture, trade-offs & concrete numbers" },
+    { id: "review", label: "Review", when: "Tighten prose, flag hype & weak hooks" },
+    { id: "task", label: "Task Runner", when: "Step-by-step decision tree with human gates" },
+  ] as const;
+
+  let chatMode = $state<(typeof CHAT_MODES)[number]["id"]>("quick");
+  const activeModeHint = $derived(CHAT_MODES.find((m) => m.id === chatMode)?.when ?? "");
+
+  interface ChatMessage {
+    role: "user" | "assistant";
+    text: string;
+    tier?: string;
+  }
+  let messages = $state<ChatMessage[]>([]);
+  let taskTree = $state<TaskTreeResult | null>(null);
+  let runningTree = $state(false);
+
+  async function executeTaskTree(taskId: string, decision?: "approve" | "mark_done" | "skip") {
+    runningTree = true;
+    const res = await runTaskTree(taskId, decision ? { decision } : undefined);
+    runningTree = false;
+    if (res.ok) {
+      taskTree = res.data;
+      chatMode = "task";
+      app.deskVersion += 1;
+      void app.refreshApprovals();
+      if (decision) toast.success(`Task tree: ${decision.replace("_", " ")}`);
+    } else if (res.offline) {
+      toast.info("Backend offline");
+    } else {
+      toast.error(`Task tree failed (${res.status})`);
+    }
+  }
+
+  $effect(() => {
+    if (app.askOpen && app.askTaskId) {
+      const id = app.askTaskId;
+      app.askTaskId = null;
+      void executeTaskTree(id);
+    }
+  });
+
   let copied = $state(false);
   let controller: AbortController | null = null;
   let routing = $state<AiRoutingPolicy | null>(null);
@@ -144,6 +191,20 @@
     if (!clean || streaming) return;
 
     stopStream();
+    const recentHistory = messages
+      .slice(-6)
+      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`)
+      .join("\n\n");
+    const modePrefix =
+      chatMode === "story"
+        ? "[Mode: Story Draft — anchor on concrete friction, pivot, and one honest lesson]\n"
+        : chatMode === "deep"
+          ? "[Mode: Deep Tech — focus on architecture, constraints, and real numbers]\n"
+          : chatMode === "review"
+            ? "[Mode: Review — tighten wording, cut fluff/hype, flag weak openings]\n"
+            : "";
+    messages = [...messages, { role: "user", text: clean }];
+    prompt = "";
     controller = new AbortController();
     streaming = true;
     output = "";
@@ -153,8 +214,10 @@
 
     await streamAiPrompt(
       {
-        prompt: clean,
-        context: app.askContext || undefined,
+        prompt: `${modePrefix}${clean}`,
+        context: [app.askContext, recentHistory ? `Recent conversation:\n${recentHistory}` : ""]
+          .filter(Boolean)
+          .join("\n\n---\n\n") || undefined,
         tier,
         effort,
       },
@@ -174,6 +237,10 @@
         },
         onDone: () => {
           streaming = false;
+          if (output.trim()) {
+            messages = [...messages, { role: "assistant", text: output, tier: activeTierLabel || undefined }];
+            output = "";
+          }
           app.deskVersion += 1;
           void app.refreshHealth();
           void app.refreshApprovals();
@@ -290,6 +357,129 @@
             </div>
             <span class="font-code text-[10px] text-muted">{activeProviderHint}</span>
           </div>
+
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-1">
+              {#each CHAT_MODES as cm (cm.id)}
+                <button
+                  type="button"
+                  onclick={() => (chatMode = cm.id)}
+                  class={cn(
+                    "cursor-pointer rounded-[6px] border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    chatMode === cm.id
+                      ? "border-accent bg-accent-soft text-accent-ink"
+                      : "border-rule bg-surface text-muted hover:border-rule-strong hover:text-ink",
+                  )}
+                >
+                  {cm.label}
+                </button>
+              {/each}
+              {#if messages.length > 0 || taskTree}
+                <button
+                  type="button"
+                  onclick={() => {
+                    messages = [];
+                    taskTree = null;
+                    output = "";
+                  }}
+                  class="ml-auto cursor-pointer font-code text-[11px] text-muted hover:text-ink"
+                >
+                  Clear chat
+                </button>
+              {/if}
+            </div>
+            <p class="font-code text-[11px] text-muted">{activeModeHint}</p>
+          </div>
+
+          {#if taskTree}
+            <div class="space-y-2.5 rounded-[var(--radius-panel)] border border-accent/40 bg-surface p-3.5 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="font-medium text-ink">Task Tree: {taskTree.task_title}</span>
+                  <Badge variant="accent">{taskTree.branch}</Badge>
+                  <Badge variant="muted">{taskTree.token_estimate} tok</Badge>
+                </div>
+                <Badge variant={taskTree.status === "completed" ? "ok" : "warn"}>
+                  {taskTree.status === "completed" ? "done" : "needs you"}
+                </Badge>
+              </div>
+              <ol class="space-y-1.5 border-t border-rule pt-2">
+                {#each taskTree.steps as step (step.id)}
+                  <li class="flex items-start justify-between gap-2 text-[11px]">
+                    <div class="min-w-0">
+                      <span class="font-medium text-ink">{step.label}</span>
+                      <span class="ml-1.5 text-muted">{step.detail}</span>
+                    </div>
+                    <Badge
+                      variant={step.status === "done"
+                        ? "ok"
+                        : step.status === "needs_human"
+                          ? "warn"
+                          : "muted"}
+                    >
+                      {step.model_tier}
+                    </Badge>
+                  </li>
+                {/each}
+              </ol>
+              {#if taskTree.status === "awaiting_human"}
+                <div class="space-y-2 border-t border-rule pt-2.5">
+                  <p class="text-[11px] text-ink-2">{taskTree.human_prompt}</p>
+                  <div class="flex flex-wrap gap-1.5">
+                    {#if taskTree.choices?.includes("approve")}
+                      <Button
+                        variant="accent"
+                        size="sm"
+                        loading={runningTree}
+                        onclick={() => taskTree && void executeTaskTree(taskTree.task_id, "approve")}
+                      >
+                        Approve &amp; Queue
+                      </Button>
+                    {/if}
+                    <Button
+                      variant="default"
+                      size="sm"
+                      loading={runningTree}
+                      onclick={() => taskTree && void executeTaskTree(taskTree.task_id, "mark_done")}
+                    >
+                      Mark Done
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={runningTree}
+                      onclick={() => taskTree && void executeTaskTree(taskTree.task_id, "skip")}
+                    >
+                      Skip
+                    </Button>
+                  </div>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          {#if messages.length > 0}
+            <div class="max-h-56 space-y-2 overflow-y-auto rounded-[var(--radius-panel)] border border-rule bg-sunken/60 p-3">
+              {#each messages as msg, i (`${msg.role}-${i}`)}
+                <div
+                  class={cn(
+                    "rounded-[var(--radius-control)] px-3 py-2 text-xs leading-relaxed",
+                    msg.role === "user"
+                      ? "ml-8 bg-accent-soft text-ink"
+                      : "mr-6 border border-rule bg-surface text-ink-2",
+                  )}
+                >
+                  <div class="mb-0.5 flex items-center justify-between font-code text-[10px] text-muted">
+                    <span>{msg.role === "user" ? "You" : "Taku AI"}</span>
+                    {#if msg.tier}
+                      <span>{msg.tier}</span>
+                    {/if}
+                  </div>
+                  <div class="whitespace-pre-wrap">{msg.text}</div>
+                </div>
+              {/each}
+            </div>
+          {/if}
 
           <Textarea
             rows={4}

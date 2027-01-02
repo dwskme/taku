@@ -7,6 +7,7 @@
     Kanban,
     Loader2,
     Plus,
+    Sparkles,
     Trash2,
   } from "lucide-svelte";
   import { toast } from "svelte-sonner";
@@ -464,6 +465,16 @@
                   </div>
 
                   <div class="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onclick={() => app.openAskForTask(task.id)}
+                      title="Run task with AI decision tree"
+                      aria-label="Run task with AI"
+                      class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-accent/40 bg-accent-soft px-1.5 font-code text-[10px] font-medium text-accent-ink hover:opacity-90"
+                    >
+                      <Sparkles class="h-3 w-3" strokeWidth={1.85} />
+                      <span>Run</span>
+                    </button>
                     {#if task.status === "done"}
                       <button
                         type="button"

@@ -90,6 +90,7 @@ import { cancelQueueJob, clearQueue, finishQueueJob, listQueue, startQueueJob } 
 import { radarRepoToProject, scanDevRoots } from "./radar.ts";
 import { createSnippet, deleteSnippet, listSnippets, type SnippetCreate } from "./snippets.ts";
 import { createTask, deleteTask, listTasks, updateTask } from "./tasks.ts";
+import { runTaskDecisionTree } from "./task-runner.ts";
 import {
 	type ContentTemplateInput,
 	createTemplate,
@@ -953,6 +954,20 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 		const profile = policy.providers.find((p) => p.id === id);
 		if (!profile) return c.json({ error: `Provider '${id}' not found` }, 404);
 		return c.json(await testProviderCompletion(profile));
+	});
+
+	app.post("/api/tasks/:id/run-tree", async (c) => {
+		const id = c.req.param("id");
+		const body = (await c.req.json().catch(() => ({}))) as {
+			decision?: "approve" | "mark_done" | "skip";
+			note?: string;
+		};
+		const result = runTaskDecisionTree(config.vaultPath, db, id, body);
+		emitEvent("vault.changed", { event: "task_tree", id, status: result.status });
+		if (result.status === "completed" && body.decision === "approve") {
+			emitEvent("approval.created", { action: "task_tree", target: id });
+		}
+		return c.json(result);
 	});
 
 	app.get("/api/security/mcp2cli", (c) => {

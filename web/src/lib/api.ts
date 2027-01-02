@@ -1908,6 +1908,39 @@ export async function runCslPolicyAudit(): Promise<ApiResult<CslAuditReport>> {
   return requestJson<CslAuditReport>("/security/csl-audit");
 }
 
+export interface TaskTreeStep {
+  id: string;
+  label: string;
+  model_tier: "instant" | "local-small" | "pro";
+  status: "done" | "needs_human" | "pending" | "skipped";
+  detail: string;
+  requires_human?: boolean;
+  choices?: string[];
+}
+
+export interface TaskTreeResult {
+  task_id: string;
+  task_title: string;
+  branch: "draft" | "adr" | "release" | "general";
+  status: "completed" | "awaiting_human";
+  steps: TaskTreeStep[];
+  artifact_path?: string;
+  human_prompt?: string;
+  choices?: string[];
+  token_estimate: number;
+}
+
+export async function runTaskTree(
+  id: string,
+  opts?: { decision?: "approve" | "mark_done" | "skip"; note?: string },
+): Promise<ApiResult<TaskTreeResult>> {
+  return requestJson<TaskTreeResult>(`/tasks/${encodeURIComponent(id)}/run-tree`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(opts ?? {}),
+  });
+}
+
 export interface AiProbeResult {
   provider: AiProviderKind;
   available: boolean;
