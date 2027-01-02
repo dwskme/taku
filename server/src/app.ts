@@ -77,6 +77,14 @@ import {
 } from "./templates.ts";
 import { deleteTone, listTones, saveTone, type TonePresetInput } from "./tones.ts";
 import { handleToolInstall } from "./tools.ts";
+import {
+	analyzeLogRootCause,
+	buildCampaignBundle,
+	buildLaunchKit,
+	buildMorningTriage,
+	draftAutoAdr,
+	readRecentGitCommits,
+} from "./workflows.ts";
 import type {
 	ContentUpsert,
 	DecisionCreate,
@@ -909,6 +917,51 @@ export function createApp(config: TakuConfig, db: Database): Hono {
 	});
 
 	app.post("/api/ai/prompt", (c) => handleAiPrompt(c, config, db));
+
+	app.post("/api/workflows/launch-kit", async (c) => {
+		const body = (await c.req.json()) as { project: string; commits?: string[] };
+		const project = getProject(config.vaultPath, body.project);
+		const commits =
+			Array.isArray(body.commits) && body.commits.length > 0
+				? body.commits
+				: readRecentGitCommits(project?.repo_path ?? "", 10);
+		return c.json(buildLaunchKit(config.vaultPath, body.project, commits));
+	});
+
+	app.post("/api/workflows/auto-adr", async (c) => {
+		const body = (await c.req.json()) as {
+			project: string;
+			title?: string;
+			context?: string;
+			save?: boolean;
+		};
+		const result = draftAutoAdr(
+			config.vaultPath,
+			body.project,
+			body.title ?? "",
+			body.context ?? "",
+			Boolean(body.save),
+		);
+		if (result.saved) {
+			upsertRecord(db, decisionToVaultRecord(result.saved));
+			emitEvent("vault.changed", { event: "decision_created", slug: result.saved.slug });
+		}
+		return c.json(result);
+	});
+
+	app.get("/api/workflows/log-analysis", (c) => {
+		const logs = readLogs(config.vaultPath, { limit: 100 });
+		return c.json(analyzeLogRootCause(logs.entries));
+	});
+
+	app.get("/api/workflows/morning-triage", (c) => {
+		return c.json(buildMorningTriage(config, db));
+	});
+
+	app.get("/api/workflows/campaign-bundle/:slug", (c) => {
+		const slug = c.req.param("slug");
+		return c.json(buildCampaignBundle(config.vaultPath, slug));
+	});
 
 	return app;
 }

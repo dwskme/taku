@@ -2,7 +2,13 @@
   import { Dialog } from "bits-ui";
   import { AlertTriangle, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-svelte";
   import { toast } from "svelte-sonner";
-  import { type LogEntry, clearLogs, fetchLogs } from "../../lib/api";
+  import {
+    type LogAnalysisResult,
+    type LogEntry,
+    clearLogs,
+    fetchLogAnalysis,
+    fetchLogs,
+  } from "../../lib/api";
   import { cn } from "../../lib/cn";
   import { app } from "../../lib/state.svelte";
   import Badge from "./Badge.svelte";
@@ -14,6 +20,16 @@
   let query = $state("");
   let loading = $state(false);
   let offline = $state(false);
+  let analysis = $state<LogAnalysisResult | null>(null);
+  let analyzing = $state(false);
+
+  async function handleAnalyze() {
+    analyzing = true;
+    const res = await fetchLogAnalysis();
+    analyzing = false;
+    if (res.ok) analysis = res.data;
+    else if (res.offline) toast.info("Backend offline");
+  }
 
   async function loadLogs() {
     loading = true;
@@ -85,6 +101,10 @@
           <Button variant="ghost" size="sm" onclick={() => void loadLogs()}>
             <RefreshCw class={cn("h-3.5 w-3.5", loading && "animate-spin")} strokeWidth={1.85} />
           </Button>
+          <Button variant="ghost" size="sm" loading={analyzing} onclick={() => void handleAnalyze()}>
+            <Sparkles class="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
+            <span>Analyze</span>
+          </Button>
           <Button variant="ghost" size="sm" onclick={() => void handleClear()}>
             <Trash2 class="h-3.5 w-3.5" strokeWidth={1.85} />
             <span>Clear</span>
@@ -136,6 +156,38 @@
       </div>
 
       <div class="flex-1 overflow-y-auto px-6 py-4">
+        {#if analysis}
+          <div class="mb-4 space-y-2 rounded-[var(--radius-panel)] border border-accent/40 bg-surface p-3.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-medium text-ink">Root-cause summary</span>
+              <button
+                type="button"
+                onclick={() => (analysis = null)}
+                class="cursor-pointer font-code text-[11px] text-muted hover:text-ink"
+              >
+                dismiss
+              </button>
+            </div>
+            <p class="font-code text-[11px] text-ink-2">{analysis.summary}</p>
+            <ul class="list-disc space-y-0.5 pl-4 text-[11px] text-muted">
+              {#each analysis.actions as act (act)}
+                <li>{act}</li>
+              {/each}
+            </ul>
+            <Button
+              variant="accent"
+              size="sm"
+              onclick={() => {
+                if (!analysis) return;
+                app.logsOpen = false;
+                app.openAsk("", analysis.ai_prompt);
+              }}
+            >
+              <Sparkles class="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Ask AI to fix</span>
+            </Button>
+          </div>
+        {/if}
         {#if offline}
           <p class="border-t border-b border-rule py-5 text-sm text-muted">
             Backend offline. Start <span class="font-code text-ink-2">taku-backend</span> to inspect
