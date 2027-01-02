@@ -1941,6 +1941,46 @@ export async function runTaskTree(
   });
 }
 
+export interface RadarCandidate {
+  repo: RadarRepo;
+  already_imported: boolean;
+  duplicate_of?: string;
+  ignored: boolean;
+}
+
+export async function discoverRadarCandidates(): Promise<
+  ApiResult<{ candidates: RadarCandidate[]; ignored: string[] }>
+> {
+  return requestJson("/radar/discover", { method: "POST" });
+}
+
+export async function importSelectedRadar(payload: {
+  slugs: string[];
+  ignore_slugs?: string[];
+}): Promise<ApiResult<{ ok: boolean; imported: number; ignored: string[] }>> {
+  return requestJson("/radar/import-selected", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchIgnoredRadar(): Promise<ApiResult<{ ignored: string[] }>> {
+  return requestJson("/radar/ignored");
+}
+
+export async function ignoreRadarRepos(slugs: string[]): Promise<ApiResult<{ ignored: string[] }>> {
+  return requestJson("/radar/ignored", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ slugs }),
+  });
+}
+
+export async function unignoreRadarRepo(slug: string): Promise<ApiResult<{ ignored: string[] }>> {
+  return requestJson(`/radar/ignored/${encodeURIComponent(slug)}`, { method: "DELETE" });
+}
+
 export interface AiProbeResult {
   provider: AiProviderKind;
   available: boolean;
