@@ -2007,3 +2007,29 @@ export async function queueGithubRelease(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export interface PublisherAdapter {
+  id: string;
+  name: string;
+  kind: "local" | "webhook" | "mcp-token";
+  requires_approval: true;
+  requires_token: boolean;
+  hint: string;
+}
+
+export async function fetchBridgeAdapters(): Promise<ApiResult<PublisherAdapter[]>> {
+  return requestJson<PublisherAdapter[]>("/api/bridge/adapters");
+}
+
+export async function queueBridgePublish(payload: {
+  adapter_id: string;
+  target: string;
+  title: string;
+  body: string;
+}): Promise<ApiResult<{ ok: boolean; approval: ApprovalItem }>> {
+  return requestJson<{ ok: boolean; approval: ApprovalItem }>("/api/bridge/publish", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
