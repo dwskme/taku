@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
+  type AiToolEvent,
   approveItem,
   buildProjectDraft,
   contentRecordToMarkdown,
@@ -17,16 +18,20 @@ import {
   fetchProjects,
   fetchToolsStatus,
   formatCopyBundle,
+  generateKit,
   mediaFileUrl,
   mediaFileUrlFromPath,
   queuePublishSite,
   rejectItem,
+  renderMediaAsset,
   renderVisual,
   saveContent,
   scanRadar,
   searchVault,
   seedDemoWorkspace,
   slugifyTitle,
+  streamAiPrompt,
+  testProviderCompletion,
   toggleOrAddFocus,
   triggerHook,
 } from "./api";
@@ -231,7 +236,7 @@ describe("taku api client", () => {
     expect(parsed.errors).toEqual([]);
     expect(parsed.frontmatter.title).toBe("Kiroku");
     expect(parsed.frontmatter.project).toBe("kiroku");
-    expect(parsed.body).toContain("Stack: TypeScript · SQLite");
+    expect(parsed.body).toContain("Stack: TypeScript, SQLite");
 
     expect(slugifyTitle("Why Taku splits vault!")).toBe("why-taku-splits-vault");
     expect(formatCopyBundle("x", "T", "a\n\nb", ["First", "Second"])).toBe(
@@ -416,5 +421,134 @@ describe("taku api client", () => {
       expect(tail).not.toMatch(/["`]\/api\//);
       expect(text).toContain('path.startsWith("/api/") ? path.slice(4) : path');
     });
+  });
+
+  test("v1 readiness client helpers preserve SSE statuses, overrides, renderMediaAsset, and generateKit (#72, #73, #74)", async () => {
+    // 1. consumeSsePost via streamAiPrompt preserves verified_done / no_op / failed and artifact_path
+    const sseBody = [
+      'event: start\ndata: {"tier":"pro"}\n\n',
+      'event: tool\ndata: {"name":"content_create","status":"verified_done","artifact_path":"content/linkedin/post.md"}\n\n',
+      'event: tool\ndata: {"name":"task_manage","status":"no_op","summary":"No change"}\n\n',
+      'event: tool\ndata: {"name":"gh_issue","status":"failed","summary":"Exit 1"}\n\n',
+      'event: chunk\ndata: {"text":"Done."}\n\n',
+      'event: done\ndata: {"ok":true}\n\n',
+    ].join("");
+    const encoder = new TextEncoder();
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(sseBody));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
+    );
+
+    const tools: AiToolEvent[] = [];
+    const chunks: string[] = [];
+    let doneCalled = false;
+    try {
+      await streamAiPrompt(
+        { prompt: "Draft post", tier: "local", ollama_model: "qwen2.5:7b", project: "taku" },
+        {
+          onTool: (t) => tools.push(t),
+          onChunk: (c) => chunks.push(c),
+          onDone: () => {
+            doneCalled = true;
+          },
+        },
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    expect(tools).toHaveLength(3);
+    expect(tools[0]?.status).toBe("verified_done");
+    expect(tools[0]?.artifact_path).toBe("content/linkedin/post.md");
+    expect(tools[1]?.status).toBe("no_op");
+    expect(tools[2]?.status).toBe("failed");
+    expect(chunks).toEqual(["Done."]);
+    expect(doneCalled).toBe(true);
+
+    // 2. testProviderCompletion forwards { model, base_url }
+    const testProvRes = await testProviderCompletion(
+      "ollama",
+      { model: "llama3.2:latest", base_url: "http://127.0.0.1:11434" },
+      async (url, init) => {
+        expect(url).toBe("/api/ai/providers/ollama/test");
+        expect(init?.method).toBe("POST");
+        expect(JSON.parse(String(init?.body ?? "{}"))).toEqual({
+          model: "llama3.2:latest",
+          base_url: "http://127.0.0.1:11434",
+        });
+        return jsonResponse({ ok: true, latency_ms: 12, reply_preview: "OK" });
+      },
+    );
+    expect(testProvRes.ok).toBe(true);
+
+    // 3. renderMediaAsset posts to /api/media/render
+    const mediaRenderRes = await renderMediaAsset(
+      { project: "taku", tool: "vhs", input_file: "demo.tape", output_file: "demo.gif" },
+      async (url, init) => {
+        expect(url).toBe("/api/media/render");
+        expect(init?.method).toBe("POST");
+        expect(JSON.parse(String(init?.body ?? "{}"))).toEqual({
+          project: "taku",
+          tool: "vhs",
+          input_file: "demo.tape",
+          output_file: "demo.gif",
+        });
+        return jsonResponse({
+          ok: true,
+          status: "rendered",
+          tool: "vhs",
+          output_path: "media/taku/demo.gif",
+          log_tail: "ok",
+          job: {
+            id: "job-1",
+            job_name: "media:vhs:taku",
+            status: "ok",
+            log_tail: "ok",
+            started_at: "2027-01-02",
+            finished_at: "2027-01-02",
+          },
+        });
+      },
+    );
+    expect(mediaRenderRes.ok).toBe(true);
+    if (mediaRenderRes.ok) {
+      expect(mediaRenderRes.data.status).toBe("rendered");
+    }
+
+    // 4. generateKit sends use_ai and preserves used_ai
+    const kitRes = await generateKit(
+      { thought: "Shipped v1", project: "taku", mood: "ship-log", use_ai: true },
+      async (url, init) => {
+        expect(url).toBe("/api/ai/generate-kit");
+        expect(init?.method).toBe("POST");
+        expect(JSON.parse(String(init?.body ?? "{}"))).toEqual({
+          thought: "Shipped v1",
+          project: "taku",
+          mood: "ship-log",
+          use_ai: true,
+        });
+        return jsonResponse({
+          title: "taku: Shipped v1",
+          platform: "linkedin",
+          mood: "ship-log",
+          project: "taku",
+          tags: ["ship-log"],
+          body: "Shipped v1 cleanly.",
+          suggested_tasks: [],
+          used_ai: false,
+        });
+      },
+    );
+    expect(kitRes.ok).toBe(true);
+    if (kitRes.ok) {
+      expect(kitRes.data.used_ai).toBe(false);
+    }
   });
 });
